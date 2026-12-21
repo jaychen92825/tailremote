@@ -217,12 +217,18 @@
           </svg>
           <span class="btnLabel" data-i18n="toolbar.sound">Sound</span>
         </button>
-        <button id="mouseButton" class="touch-only" aria-pressed="false" aria-label="Toggle mouse buttons" data-i18n-aria="toolbar.mouseAria">
-          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <button id="mouseButton" class="touch-only" data-input-mode="mouse" aria-label="Input mode: Mouse. Tap to switch." title="Input mode: Mouse. Tap to switch.">
+          <svg class="icon inputMouseIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="4" y="2" width="8" height="12" rx="4" />
             <path d="M8 2v4.25" />
           </svg>
-          <span class="btnLabel" data-i18n="toolbar.mouse">Mouse</span>
+          <svg class="icon inputTouchIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 8.5V3.75a1.5 1.5 0 0 1 3 0v3l1.8.5a3 3 0 0 1 2.2 2.9v.6A3.5 3.5 0 0 1 9.5 14H8a3 3 0 0 1-2.4-1.2L3.25 9.5a1.2 1.2 0 0 1 1.9-1.45L6 9" />
+          </svg>
+          <svg class="icon inputDirectIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 2.5v10l3-2.5L8 14l2-1-2-4 4-.8-9-5.7Z" />
+          </svg>
+          <span class="btnLabel">Mouse</span>
         </button>
         <button id="updateButton" class="iconOnly" hidden aria-haspopup="dialog" aria-expanded="false" aria-label="Update host" data-i18n-aria="update.buttonAria" title="Update host" data-i18n-title="update.buttonAria">
           <svg class="icon update-idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

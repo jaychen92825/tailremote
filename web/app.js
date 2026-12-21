@@ -381,6 +381,7 @@ function startViewer() {
       }
     }
     if (!isSelectionCurrent(generation)) return;
+    if (display && display.id !== next.id) input?.releaseAll?.();
     const prevSession = getCurrent();
     const prevCodec = prefs?.codec;
     const prevHdrActive = Boolean(prefs?.hdr && display?.hdr);
@@ -398,6 +399,7 @@ function startViewer() {
     } else {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
+    if (!['mouse', 'direct', 'touchscreen'].includes(prefs.touch)) prefs.touch = DEFAULTS.touch;
     prefs.hdr = Boolean(prefs.hdr);
     prefs.fps = streamMode(prefs).fps;
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
@@ -440,7 +442,7 @@ function startViewer() {
           fps: mode.fps,
           maxBitrateMbps: mode.maxBitrateMbps,
           updateBitrate: true,
-          showCursor: touchViewer && prefs.touch === 'touch',
+          showCursor: false,
         });
         prevSession.switching = switchReq.catch(() => {});
         try {
@@ -599,8 +601,9 @@ function startViewer() {
     stage,
     touchCursor: $('touchCursor'),
     softKeyboard: $('softKeyboard'),
-    mode: () => (prefs?.touch === 'direct' ? 'direct' : 'mouse'),
+    mode: () => prefs?.touch || DEFAULTS.touch,
     getHost,
+    getDisplay,
     getSwapCtrlCmd,
     send: (data) => getCurrent()?.sendInput(data) ?? false,
     cancelPending: () => getCurrent()?.sendInput.cancelPending?.(),
@@ -684,7 +687,10 @@ function startViewer() {
     }
     displaySwitcher?.refresh();
     refreshBadges();
-    if (prefs) refreshSound();
+    if (prefs) {
+      refreshSound();
+      refreshTouchMode(false);
+    }
     refreshPin();
     const activeFS = Boolean(document.fullscreenElement);
     setLabel('full', activeFS ? t('toolbar.exitFullscreen') : t('toolbar.fullscreen'));

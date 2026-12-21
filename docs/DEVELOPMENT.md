@@ -78,3 +78,39 @@ On the viewer machine (Chrome + Node.js 22+):
 ```sh
 HEADED=1 node tests/e2e/viewer.mjs "$HOST_URL/display/virtual" --fixture
 ```
+
+## Experimental touchscreen interaction (fork)
+
+In the web viewer on a phone or tablet, tap the input mode button to cycle
+**Mouse → Touch → Direct → Mouse**. This is opt-in; existing saved Mouse and
+Direct preferences retain their behavior. No host protocol changes are needed.
+
+| Gesture in Touch mode | Behavior |
+| --- | --- |
+| Tap | Absolute click, without waiting for the legacy double-tap zoom timer |
+| One-finger swipe | Scroll the remote control under the initial touch point, even when the viewer is zoomed |
+| Fast swipe / touch again | Inertial scrolling / immediately stop local inertia |
+| Hold without moving, then release | Right-click (context menu) |
+| Hold, then move | Left-button drag until lift/cancel |
+| Two-finger pinch (macOS host) | Remote magnify using the existing host event; app support varies |
+| Two-finger pinch (other hosts) | Local viewer zoom |
+| Two-finger parallel drag while zoomed | Local viewer pan |
+| Three-finger drag or pinch | Local viewer pan or zoom, including on macOS |
+
+The hold delay is 420 ms and the swipe threshold is 8 CSS pixels. macOS wheel
+deltas use an approximate display-to-viewer scale; scroll behavior is application-dependent.
+The mode is **touch gesture emulation**, not raw multi-contact touchscreen
+injection. In particular, the macOS magnify path reuses the upstream event
+implementation; it is not a newly implemented digitizer or accessibility driver.
+
+Unit tests exercise actual touch handlers with a deterministic clock and the
+existing binary input encoder:
+
+```sh
+node --test tests/*.test.mjs
+```
+
+Before using in production, verify on a physical phone and real host: Chrome/
+Safari scrolling and inertia, Finder file drag, text selection through
+hold-and-drag, right-click, zoom in/out, screen switching, connection loss,
+and mode switching. Compare both legacy modes as a regression check.

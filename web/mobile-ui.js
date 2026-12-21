@@ -40,7 +40,7 @@ export function installMobileUI({
 
   let draggingCount = 0;
 
-  function refreshTouchMode() {
+  function refreshTouchMode(syncPointer = true) {
     if (!touchViewer) {
       mouseDock.hidden = true;
       if (dockKeyboard) dockKeyboard.hidden = true;
@@ -48,7 +48,8 @@ export function installMobileUI({
     }
     const prefs = getPrefs();
     if (!prefs) return;
-    const mouseOn = prefs.touch !== 'direct';
+    const mode = ['mouse', 'touchscreen', 'direct'].includes(prefs.touch) ? prefs.touch : 'mouse';
+    const mouseOn = mode === 'mouse';
     const kbOpen = !keyBar.hidden;
     if (draggingCount === 0) {
       mouseDock.style.transition = '';
@@ -62,9 +63,16 @@ export function installMobileUI({
       dockKeyboard.setAttribute('aria-pressed', String(kbOpen));
       dockKeyboard.hidden = false;
     }
-    mouseButton.setAttribute('aria-pressed', String(mouseOn));
-    if (mouseOn) input.showCursor();
-    else input.syncCursor();
+    mouseButton.dataset.inputMode = mode;
+    const modeName = t(mode === 'touchscreen' ? 'toolbar.touchMode' : mode === 'direct' ? 'toolbar.directMode' : 'toolbar.mouse');
+    mouseButton.querySelector('.btnLabel').textContent = modeName;
+    const modeLabel = t('toolbar.inputModeAria', { mode: modeName });
+    mouseButton.setAttribute('aria-label', modeLabel);
+    mouseButton.title = modeLabel;
+    if (syncPointer) {
+      if (mouseOn) input.showCursor();
+      else input.syncCursor();
+    }
   }
 
   mouseButton.addEventListener('pointerdown', () => {
@@ -75,7 +83,9 @@ export function installMobileUI({
     input.flushPendingTap?.();
     const prefs = getPrefs();
     if (!prefs) return;
-    prefs.touch = prefs.touch === 'direct' ? 'mouse' : 'direct';
+    input.releaseAll();
+    const modes = ['mouse', 'touchscreen', 'direct'];
+    prefs.touch = modes[(modes.indexOf(prefs.touch) + 1) % modes.length];
     save();
     refreshTouchMode();
     restoreStageFocus?.(mouseButton);

@@ -82,6 +82,9 @@ const EN_DICT = {
   "toolbar.unmute": "Unmute remote sound",
   "toolbar.mouse": "Mouse",
   "toolbar.mouseAria": "Toggle mouse buttons",
+  "toolbar.touchMode": "Touch",
+  "toolbar.directMode": "Direct",
+  "toolbar.inputModeAria": "Input mode: {mode}. Tap to switch.",
   "toolbar.keys": "Keys",
   "toolbar.fullscreen": "Full screen",
   "toolbar.exitFullscreen": "Exit full screen",
@@ -180,6 +183,18 @@ const EN_DICT = {
   "update.failed": "Host update failed.",
 };
 
+// The upstream CDN doesn't yet carry these fork-only strings. Keep a small
+// built-in fallback so the mode selector is localized even with a cached pack.
+const TOUCH_MODE_DICT = {
+  'zh-Hans': { 'toolbar.touchMode': '触屏', 'toolbar.directMode': '直连', 'toolbar.inputModeAria': '输入模式：{mode}。轻点切换。' },
+  'zh-Hant': { 'toolbar.touchMode': '觸控', 'toolbar.directMode': '直連', 'toolbar.inputModeAria': '輸入模式：{mode}。點一下切換。' },
+  ja: { 'toolbar.touchMode': 'タッチ', 'toolbar.directMode': '直接', 'toolbar.inputModeAria': '入力モード：{mode}。タップで切り替え。' },
+  ko: { 'toolbar.touchMode': '터치', 'toolbar.directMode': '직접', 'toolbar.inputModeAria': '입력 모드: {mode}. 탭하여 전환.' },
+  de: { 'toolbar.touchMode': 'Touch', 'toolbar.directMode': 'Direkt', 'toolbar.inputModeAria': 'Eingabemodus: {mode}. Antippen zum Wechseln.' },
+  fr: { 'toolbar.touchMode': 'Tactile', 'toolbar.directMode': 'Direct', 'toolbar.inputModeAria': 'Mode de saisie : {mode}. Touchez pour changer.' },
+  es: { 'toolbar.touchMode': 'Táctil', 'toolbar.directMode': 'Directo', 'toolbar.inputModeAria': 'Modo de entrada: {mode}. Toca para cambiar.' },
+  pt: { 'toolbar.touchMode': 'Toque', 'toolbar.directMode': 'Direto', 'toolbar.inputModeAria': 'Modo de entrada: {mode}. Toque para alternar.' },
+};
 const packs = Object.create(null);
 const inFlight = new Map();
 const listeners = new Set();
@@ -317,7 +332,7 @@ if (currentLang !== 'en') {
 
 export function t(key, vars) {
   const table = packs[currentLang];
-  let text = (table && table[key]) ?? (Object.prototype.hasOwnProperty.call(EN_DICT, key) ? EN_DICT[key] : key);
+  let text = (table && table[key]) ?? TOUCH_MODE_DICT[currentLang]?.[key] ?? (Object.prototype.hasOwnProperty.call(EN_DICT, key) ? EN_DICT[key] : key);
   if (vars) {
     for (const [k, v] of Object.entries(vars)) {
       text = text.replaceAll('{' + k + '}', String(v));

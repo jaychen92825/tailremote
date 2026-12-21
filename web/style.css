@@ -626,7 +626,7 @@ body.view-mode {
   transform: rotate(0deg);
 }
 #toolbar #pinBarButton[aria-pressed='true'],
-#toolbar #mouseButton[aria-pressed='true'] {
+#toolbar #mouseButton[data-input-mode='mouse'] {
   background: rgba(59, 130, 246, 0.28);
   color: #93c5fd;
 }
@@ -2045,4 +2045,18 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
     transition-duration: 0.01ms !important;
     transition-delay: 0s !important;
   }
+}
+
+/* The mode button is a three-way selector, not a mouse on/off toggle. */
+#toolbar #mouseButton .icon { display: none; }
+#toolbar #mouseButton[data-input-mode='mouse'] .inputMouseIcon,
+#toolbar #mouseButton[data-input-mode='touchscreen'] .inputTouchIcon,
+#toolbar #mouseButton[data-input-mode='direct'] .inputDirectIcon { display: block; }
+#toolbar #mouseButton[data-input-mode='touchscreen'] {
+  background: rgba(59, 130, 246, 0.28);
+  color: #93c5fd;
+}
+@media (any-pointer: coarse), (max-width: 720px) {
+  #toolbar #mouseButton .btnLabel { display: inline; font-size: 12px; }
+  #toolbar #mouseButton[data-input-mode] .icon { display: none; }
 }

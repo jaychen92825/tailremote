@@ -19,6 +19,8 @@ export function installTouchInput({
   touchCursor,
   softKeyboard,
   mode,
+  remoteMagnify = () => false,
+  touchScrollScale = () => 1,
   state,
   modifiers,
   pointAt,
@@ -88,7 +90,7 @@ export function installTouchInput({
   function renderCursor() {
     if (!touchViewer || !touchCursor) return;
     const { frame, viewport } = zoom;
-    const visible = Boolean(!hardwarePointer && mode() !== 'direct' && frame && viewport);
+    const visible = Boolean(!hardwarePointer && mode() === 'mouse' && frame && viewport);
     touchCursor.hidden = !visible;
     if (!visible) {
       if (mouseDock?.classList.contains('cursor-under')) mouseDock.classList.remove('cursor-under');
@@ -240,6 +242,9 @@ export function installTouchInput({
   const INERTIA_MAX_IDLE_MS = 65;
   const INERTIA_BOUNCE_MIN = 220;
   const INERTIA_BOUNCE_CAP = 520;
+  const TOUCH_PRESS_MS = 420;
+  const TOUCH_SLOP = 8;
+  const TOUCH_PAIR_SLOP = 12;
   const THUMB_ZOOM_WINDOW_MS = 150;
   const THUMB_ZOOM_RADIUS = 32;
   let inertiaRaf = 0;
@@ -249,6 +254,7 @@ export function installTouchInput({
   let inertiaVy = 0;
   let inertiaScrollX = 0.5;
   let inertiaScrollY = 0.5;
+  let inertiaScrollScale = 1;
   let pendingTap = null;
   let pendingTapTimer = null;
 
@@ -265,8 +271,9 @@ export function installTouchInput({
     state.pos = tap.target;
     pulseCursorClick();
     pointer('move', 0, tap.mods, 0, direct);
-    pointer('down', 0, tap.mods, 0, direct);
-    pointer('up', 0, tap.mods, 0, direct);
+    const button = tap.button ?? 0;
+    pointer('down', button, tap.mods, 0, direct);
+    pointer('up', button, tap.mods, 0, direct);
   }
 
   function flushPendingTap() {
@@ -324,7 +331,7 @@ export function installTouchInput({
       const stepY = inertiaVy * scale;
       if (inertiaKind === 'scroll') {
         if (Math.hypot(stepX, stepY) >= 0.05) {
-          send({ type: 'wheel', x: inertiaScrollX, y: inertiaScrollY, dx: -stepX, dy: -stepY, modifiers: modifiers() });
+          send({ type: 'wheel', x: inertiaScrollX, y: inertiaScrollY, dx: -stepX * inertiaScrollScale, dy: -stepY * inertiaScrollScale, modifiers: modifiers() });
         }
       } else {
         const prevLeft = beforeFrame.left;
@@ -366,7 +373,7 @@ export function installTouchInput({
     inertiaRaf = requestAnimationFrame(stepPanInertia);
   }
 
-  function startInertia(kind, vx, vy) {
+  function startInertia(kind, vx, vy, scrollScale = 1) {
     const speed = Math.hypot(vx, vy);
     if (speed < INERTIA_MIN_SPEED) return;
     if (kind === 'pan' && !zoom.isZoomed && zoom.keyboardInset <= 0) return;
@@ -380,6 +387,7 @@ export function installTouchInput({
     inertiaVy = vy;
     inertiaScrollX = state.pos.x;
     inertiaScrollY = state.pos.y;
+    inertiaScrollScale = scrollScale;
     inertiaLastTs = 0;
     if (!inertiaRaf) inertiaRaf = requestAnimationFrame(stepPanInertia);
   }
@@ -463,8 +471,127 @@ export function installTouchInput({
 
   function endDrag() {
     stopEdgeAutoPan();
-    if (gesture?.drag) pointer('up', 0, modifiers());
+    if (gesture?.drag) {
+      pointer('up', 0, modifiers());
+      gesture.drag = false;
+    }
     clearTimeout(holdTimer);
+  }
+
+
+  // Touchscreen mode interprets the gesture before sending any button-down.
+  // In particular, a swipe must never become a desktop selection drag.
+  function startTouchscreen(g, touches) {
+    g.target = pointAt(g.start.x, g.start.y);
+    const scale = touchScrollScale();
+    g.scrollScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+    if (g.target) state.pos = g.target;
+    if (g.count >= 2) {
+      g.kind = 'touchPair';
+      g.span = span(touches);
+      g.startSpan = g.span;
+      return;
+    }
+    g.kind = 'touchPress';
+    if (!g.target) return;
+    holdTimer = setTimeout(() => {
+      if (gesture !== g || g.kind !== 'touchPress' || state.buttons) return;
+      g.kind = 'touchHold';
+      try { navigator.vibrate?.(10); } catch {}
+    }, TOUCH_PRESS_MS);
+  }
+
+  function finishTouchMagnify(g, emitWire = true) {
+    if (g?.kind !== 'touchMagnify') return;
+    if (emitWire) send({ type: 'magnify', phase: 'end', ...g.magnifyPoint, amount: 0 });
+    g.kind = 'touchFinished';
+  }
+
+  function moveTouchscreen(g, touches, p, dx, dy) {
+    if (g.count >= 2) {
+      const distance = span(touches);
+      if (g.kind === 'touchPair') {
+        const spread = Math.abs(distance - g.startSpan);
+        const travel = Math.hypot(p.x - g.start.x, p.y - g.start.y);
+        if (Math.max(spread, travel) < TOUCH_PAIR_SLOP) return;
+        const pinch = spread >= travel * 0.7 && spread >= 10;
+        if (pinch && g.count === 2 && g.target && remoteMagnify()) {
+          g.kind = 'touchMagnify';
+          g.magnifyPoint = g.target;
+          send({ type: 'magnify', phase: 'begin', ...g.magnifyPoint, amount: 0 });
+        } else if (pinch) {
+          g.kind = 'pinch';
+          g.pinchStartScale = zoom.scale;
+          g.pinchStartSpan = g.startSpan;
+        } else if (g.count >= 3 || zoom.isZoomed) {
+          g.kind = 'pan';
+        } else if (g.target) {
+          g.kind = 'scroll';
+        } else {
+          g.kind = 'touchFinished';
+        }
+      }
+      if (g.kind === 'touchMagnify' && g.span > 0 && distance > 0) {
+        const amount = distance / g.span - 1;
+        if (Number.isFinite(amount) && amount) {
+          send({ type: 'magnify', phase: 'change', ...g.magnifyPoint, amount });
+        }
+      } else if (g.kind === 'pinch' && g.pinchStartSpan > 0) {
+        zoom.zoomAt(g.pinchStartScale * distance / g.pinchStartSpan, g.last, p, true);
+      } else if (g.kind === 'scroll') {
+        send({ type: 'wheel', ...g.target, dx: -dx * g.scrollScale, dy: -dy * g.scrollScale, modifiers: modifiers() });
+        trackVelocity(g, dx, dy);
+      } else if (g.kind === 'pan') {
+        zoom.panBy(dx, dy);
+      }
+      g.span = distance;
+    } else {
+      if (!g.target) return;
+      if (g.kind === 'touchPress' || g.kind === 'touchHold') {
+        if (Math.hypot(p.x - g.start.x, p.y - g.start.y) < TOUCH_SLOP) return;
+        clearTimeout(holdTimer);
+        if (g.kind === 'touchHold') {
+          g.kind = 'touchDrag';
+          g.drag = true;
+          state.pos = g.target;
+          pointer('move', 0, modifiers());
+          pointer('down', 0, modifiers());
+        } else {
+          g.kind = 'scroll';
+        }
+      }
+      if (g.kind === 'scroll') {
+        send({ type: 'wheel', ...g.target, dx: -dx * g.scrollScale, dy: -dy * g.scrollScale, modifiers: modifiers() });
+        trackVelocity(g, dx, dy);
+      } else if (g.kind === 'touchDrag') {
+        const next = pointAt(p.x, p.y, true);
+        if (next) state.pos = next;
+        pointer('move', 0, modifiers());
+      }
+    }
+    g.moved = true;
+    g.last = p;
+    if (g.drag) updateEdgeAutoPan();
+  }
+
+  function finishTouchscreen(g, remaining) {
+    if (g.drag) {
+      endDrag();
+    } else if (g.kind === 'touchMagnify') {
+      finishTouchMagnify(g);
+    } else if (g.kind === 'pinch' || g.kind === 'pan') {
+      zoom.settle?.();
+    } else if (remaining === 0 && g.kind === 'scroll') {
+      if (g.lastSpeed >= INERTIA_MIN_SPEED && performance.now() - g.velTs <= INERTIA_MAX_IDLE_MS) {
+        state.pos = g.target;
+        startInertia('scroll', g.vx, g.vy, g.scrollScale);
+      }
+    } else if (remaining === 0 && g.target && !g.caughtInertia &&
+               (g.kind === 'touchPress' || g.kind === 'touchHold')) {
+      commitTap({ target: g.target, mods: modifiers(), button: g.kind === 'touchHold' ? 2 : 0 }, emitPendingTap);
+    }
+    // Do not reinterpret the one finger left after a multi-touch gesture as a tap.
+    gesture = null;
   }
 
   stage.addEventListener(
@@ -476,18 +603,20 @@ export function installTouchInput({
         renderCursor();
       }
       if (event.cancelable) event.preventDefault();
-      const caughtInertia = Boolean(inertiaRaf && Math.hypot(inertiaVx, inertiaVy) >= INERTIA_CATCH_SPEED);
+      const caughtInertia = Boolean(inertiaRaf && (mode() === 'touchscreen' || Math.hypot(inertiaVx, inertiaVy) >= INERTIA_CATCH_SPEED));
       stopPanInertia();
       zoom.stopSettle?.();
       endDrag();
+      finishTouchMagnify(gesture);
       const touches = event.targetTouches;
       const count = touches.length;
       if (!count) return;
       const p = center(touches);
-      const direct = mode() === 'direct' && !state.buttons;
+      const touchscreen = mode() === 'touchscreen' && !state.buttons;
+      const direct = (mode() === 'direct' || touchscreen) && !state.buttons;
       const now = performance.now();
       const zoomArm = Boolean(
-        direct &&
+        direct && !touchscreen &&
         count === 1 &&
         !caughtInertia &&
         pendingTap &&
@@ -505,6 +634,7 @@ export function installTouchInput({
         last: p,
         start: p,
         direct,
+        touchscreen,
         moved: false,
         drag: false,
         caughtInertia,
@@ -517,6 +647,10 @@ export function installTouchInput({
         lastSpeed: 0,
         velTs: now,
       };
+      if (touchscreen) {
+        startTouchscreen(gesture, touches);
+        return;
+      }
       if (count >= 3) {
         gesture.kind = 'pan';
       } else if (count === 2) {
@@ -570,6 +704,10 @@ export function installTouchInput({
       const dx = p.x - g.last.x,
         dy = p.y - g.last.y;
       const travel = Math.hypot(dx, dy);
+      if (g.touchscreen) {
+        moveTouchscreen(g, touches, p, dx, dy);
+        return;
+      }
       if (g.count === 2) {
         const distance = span(touches);
         if (g.kind === 'pair') {
@@ -649,6 +787,10 @@ export function installTouchInput({
       if (event.cancelable) event.preventDefault();
       stopEdgeAutoPan();
       clearTimeout(holdTimer);
+      if (gesture.touchscreen) {
+        finishTouchscreen(gesture, event.targetTouches.length);
+        return;
+      }
       if (event.targetTouches.length) return;
       if (gesture.drag) endDrag();
       else if (gesture.kind === 'oneHandZoom') {
@@ -716,6 +858,7 @@ export function installTouchInput({
     stopPanInertia();
     zoom.settle?.();
     endDrag();
+    finishTouchMagnify(gesture);
     gesture = null;
   });
 
@@ -743,7 +886,8 @@ export function installTouchInput({
     clearHudAvoidance: () => statsHud?.classList.remove('cursor-near'),
     moveMouse,
     flushPendingTap,
-    cancelGesture() {
+    cancelGesture(emitWire = true) {
+      finishTouchMagnify(gesture, emitWire);
       clearPendingTap();
       mouseLastTs = 0;
       mouseVelEma = 0;

@@ -9,7 +9,7 @@ export { canSwapCtrlCmd };
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
+export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getDisplay, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
   const rawTransmit = send;
   let wireButtons = 0;
   let flushPendingTapRef = null;
@@ -639,6 +639,15 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     touchCursor,
     softKeyboard,
     mode,
+    remoteMagnify: () => getHost?.()?.platform === 'macos',
+    // macOS pixel wheel events are measured in display points. Account for
+    // the viewer's scale so content feels closer to following the finger.
+    touchScrollScale: () => {
+      const width = getDisplay?.()?.width;
+      const frameWidth = zoom.frame?.width;
+      if (getHost?.()?.platform !== 'macos' || !(width > 0 && frameWidth > 0)) return 1;
+      return Math.max(0.25, Math.min(6, width / frameWidth));
+    },
     state,
     modifiers,
     pointAt,
@@ -691,7 +700,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     }
     state.buttons = 0;
     wireButtons = 0;
-    cancelGesture();
+    cancelGesture(emitWire);
   }
   function sendSas() {
     releaseAll();
