@@ -143,6 +143,16 @@ enum WindowAX {
         set(element, kAXMainAttribute, kCFBooleanTrue)
     }
 
+    /// The app's focused standard window: its number and frame.
+    static func focusedWindow(pid: pid_t) -> (id: UInt32, frame: CGRect?)? {
+        guard let value = attribute(application(pid), kAXFocusedWindowAttribute),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        let element = value as! AXUIElement
+        AXUIElementSetMessagingTimeout(element, timeout)
+        guard isStandard(element), let id = windowID(element) else { return nil }
+        return (id: id, frame: frame(element))
+    }
+
     /// Asks the app to become the active app through accessibility. Unlike
     /// NSRunningApplication.activate, this is not refused because TailRemote
     /// itself is not the active app (macOS 14 and later only let the active
@@ -273,6 +283,8 @@ final class PlatformWindows {
         var mainHeight: Double?
         /// Font steps (Command-plus presses) applied on the phone, undone on Put back.
         var zoom: Int? = nil
+        /// Filled the virtual display: switching back to it fits it again.
+        var filled: Bool? = nil
 
         var key: String { PlatformWindows.key(pid: pid, window: window) }
         var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
@@ -558,7 +570,6 @@ final class PlatformWindows {
     func move(pid: Int32, window: UInt32, to displayID: CGDirectDisplayID, displayKey: String, fill: Bool,
               fontSteps: Int = 0) async throws -> [String: Any] {
         try requireTrusted()
-        var area = Self.usableArea(displayID)
         let key = Self.key(pid: pid, window: window)
         let alreadyRecorded = placements[key] != nil
         // Look and remember the original place before changing anything.
@@ -583,39 +594,9 @@ final class PlatformWindows {
             placements[key]?.display = displayKey
             persist()
         }
-        let fitsVirtual = fill && isVirtualDisplay(displayID)
-        // Another window had widened the virtual display: start again from its base width.
-        if fitsVirtual, let wide = widened, wide.display == displayID, wide.window != key {
-            if await resizeDisplay(displayID, Int(wide.base.width), Int(wide.base.height)) {
-                widened = nil
-                area = await settledArea(displayID)
-            }
-        }
-        let firstArea = area
-        var placed: CGRect? = await background {
-            guard let element = WindowAX.element(pid: pid, window: window) else { return nil }
-            WindowAX.setFlag(element, WindowAX.fullScreenAttribute, false, seconds: 3)
-            WindowAX.setFlag(element, kAXMinimizedAttribute, false, seconds: 3)
-            return WindowAX.place(element, in: firstArea, fill: fill)
-        }
-        // The app will not get as small as the screen (its minimum size):
-        // switch the virtual display to a wider mode of the same shape, so the
-        // window still fits whole and the picture just gets smaller, instead
-        // of the window running off the edge. Capped at twice the base width.
-        if fitsVirtual, let now = placed, now.width > area.width + 2 || now.height > area.height + 2,
-           let wider = Self.widerMode(current: CGDisplayBounds(displayID).size, base: widened?.base,
-                                      need: max(now.width / area.width, now.height / area.height)) {
-            let base = widened?.base ?? CGDisplayBounds(displayID).size
-            if await resizeDisplay(displayID, wider.width, wider.height) {
-                widened = (display: displayID, base: base, window: key)
-                area = await settledArea(displayID)
-                let secondArea = area
-                placed = await background {
-                    guard let element = WindowAX.element(pid: pid, window: window) else { return nil }
-                    return WindowAX.place(element, in: secondArea, fill: fill)
-                }
-            }
-        }
+        fitBusy = true
+        defer { fitBusy = false }
+        let placed = await fitOnDisplay(pid: pid, window: window, displayID: displayID, fill: fill, prepare: true)
         if placed != nil { await bringToFront(pid: pid, window: window) }
         guard let placed else {
             if !alreadyRecorded { placements[key] = nil; persist() }
@@ -632,6 +613,11 @@ final class PlatformWindows {
             placements[key]?.zoom = steps
             persist()
         }
+        if fill && isVirtualDisplay(displayID) {
+            placements[key]?.filled = true
+            persist()
+            ensureFitWatch()
+        }
         let frame: [String: Double] = ["x": placed.minX, "y": placed.minY, "width": placed.width, "height": placed.height]
         return ["pid": Int(pid), "window": Int(window), "display": displayKey, "frame": frame] as [String: Any]
     }
@@ -647,7 +633,12 @@ final class PlatformWindows {
 
     /// Forget a widened mode, because someone set the display's size directly
     /// (for example the phone refitting after a rotation).
-    func clearWidened() { widened = nil }
+    func clearWidened() {
+        widened = nil
+        // The display changed size (for example after a rotation): fit the
+        // front filled window again on the next look.
+        fittedWindow = nil
+    }
 
     /// The narrowest wider mode, in steps of 10 points, that gives the window
     /// `need` times the room it has now; same aspect ratio; at most twice the
@@ -662,6 +653,97 @@ final class PlatformWindows {
         guard width > current.width + 1 else { return nil }
         let height = ((width * ratio) / 2).rounded() * 2
         return (Int(width), Int(height))
+    }
+
+    /// Puts a window on a display and, on the virtual display with fill,
+    /// picks the display width it needs, like Snug does each time it shows a
+    /// window: back to the base width when the display was widened for
+    /// another window, then wider again only if this window will not fit.
+    /// prepare: also take the window out of full screen and un-minimize it.
+    private func fitOnDisplay(pid: Int32, window: UInt32, displayID: CGDirectDisplayID, fill: Bool,
+                              prepare: Bool) async -> CGRect? {
+        let key = Self.key(pid: pid, window: window)
+        var area = Self.usableArea(displayID)
+        let onVirtual = fill && isVirtualDisplay(displayID)
+        if onVirtual, let wide = widened, wide.display == displayID, wide.window != key {
+            if await resizeDisplay(displayID, Int(wide.base.width), Int(wide.base.height)) {
+                widened = nil
+                area = await settledArea(displayID)
+            }
+        }
+        let firstArea = area
+        var placed: CGRect? = await background {
+            guard let element = WindowAX.element(pid: pid, window: window) else { return nil }
+            if prepare {
+                WindowAX.setFlag(element, WindowAX.fullScreenAttribute, false, seconds: 3)
+                WindowAX.setFlag(element, kAXMinimizedAttribute, false, seconds: 3)
+            }
+            return WindowAX.place(element, in: firstArea, fill: fill)
+        }
+        // The app will not get as small as the screen (its minimum size):
+        // switch the virtual display to a wider mode of the same shape, so the
+        // window still fits whole and the picture just gets smaller, instead
+        // of the window running off the edge. Capped at twice the base width.
+        if onVirtual, let now = placed, now.width > area.width + 2 || now.height > area.height + 2,
+           let wider = Self.widerMode(current: CGDisplayBounds(displayID).size, base: widened?.base,
+                                      need: max(now.width / area.width, now.height / area.height)) {
+            let base = widened?.base ?? CGDisplayBounds(displayID).size
+            if await resizeDisplay(displayID, wider.width, wider.height) {
+                widened = (display: displayID, base: base, window: key)
+                area = await settledArea(displayID)
+                let secondArea = area
+                placed = await background {
+                    guard let element = WindowAX.element(pid: pid, window: window) else { return nil }
+                    return WindowAX.place(element, in: secondArea, fill: fill)
+                }
+            }
+        }
+        if onVirtual, placed != nil { fittedWindow = key }
+        return placed
+    }
+
+    // MARK: Switching between filled windows
+
+    /// Resolves a display key to its id; set by the host controller.
+    var resolveDisplay: @MainActor (String) -> CGDirectDisplayID? = { _ in nil }
+    /// The filled window the virtual display is currently sized for.
+    private var fittedWindow: String?
+    private var fitTimer: Timer?
+    private var fitBusy = false
+
+    /// Watches which window is in front while filled windows are on the
+    /// virtual display. When the front window changes to another filled
+    /// window (from the app manager, Command-Tab, the Dock or a click), the
+    /// display goes back to that window's width and the window is filled
+    /// again, so a window that fit the narrow screen never sits small inside
+    /// a display widened for a wide app.
+    private func ensureFitWatch() {
+        guard fitTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in await self?.fitTick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        fitTimer = timer
+    }
+
+    private func fitTick() async {
+        guard placements.values.contains(where: { $0.filled == true }) else {
+            fitTimer?.invalidate()
+            fitTimer = nil
+            fittedWindow = nil
+            return
+        }
+        guard !fitBusy, !followBusy, AXIsProcessTrusted(),
+              let front = NSWorkspace.shared.frontmostApplication else { return }
+        let pid = front.processIdentifier
+        let focused: UInt32? = await background { WindowAX.focusedWindow(pid: pid)?.id }
+        guard let focused else { return }
+        let key = Self.key(pid: pid, window: focused)
+        guard key != fittedWindow, let placement = placements[key], placement.filled == true,
+              let displayID = resolveDisplay(placement.display), isVirtualDisplay(displayID), !fitBusy else { return }
+        fitBusy = true
+        defer { fitBusy = false }
+        _ = await fitOnDisplay(pid: pid, window: focused, displayID: displayID, fill: true, prepare: false)
     }
 
     /// Usable area after a mode change, once macOS has published the new size.
@@ -685,6 +767,13 @@ final class PlatformWindows {
             return true
         }
         guard ok else { throw PlatformError("That window is no longer available.", status: 404) }
+        let key = Self.key(pid: pid, window: window)
+        if let placement = placements[key], placement.filled == true,
+           let displayID = resolveDisplay(placement.display), isVirtualDisplay(displayID) {
+            fitBusy = true
+            _ = await fitOnDisplay(pid: pid, window: window, displayID: displayID, fill: true, prepare: false)
+            fitBusy = false
+        }
         await bringToFront(pid: pid, window: window)
     }
 
@@ -759,6 +848,7 @@ final class PlatformWindows {
         placements[key] = nil
         persist()
         await unwiden(ifFor: key)
+        if fittedWindow == key { fittedWindow = nil }
         return done
     }
 

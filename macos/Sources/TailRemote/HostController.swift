@@ -24,6 +24,9 @@ final class HostController {
         windows.isVirtualDisplay = { [weak self] id in
             self?.displays.resolve("virtual") == id
         }
+        windows.resolveDisplay = { [weak self] key in
+            self?.displays.resolve(key)
+        }
         // Wider modes for windows that will not fit: same shape, same scale.
         windows.resizeDisplay = { [weak self] id, width, height in
             guard let self, self.displays.resolve("virtual") == id else { return false }
