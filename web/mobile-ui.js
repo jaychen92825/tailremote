@@ -18,6 +18,7 @@ export function installMobileUI({
   save,
   closePanel,
   restoreStageFocus,
+  onTouchModeChange = () => {},
 }) {
   const mouseDock = $('mouseDock');
   const dockKeyboard = $('dockKeyboard');
@@ -88,6 +89,7 @@ export function installMobileUI({
     prefs.touch = modes[(modes.indexOf(prefs.touch) + 1) % modes.length];
     save();
     refreshTouchMode();
+    onTouchModeChange();
     restoreStageFocus?.(mouseButton);
   };
 

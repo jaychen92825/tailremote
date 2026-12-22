@@ -8,7 +8,7 @@ export function getDisplayModeVersion() {
   return displayModeVersion;
 }
 
-function bumpDisplayModeVersion() {
+export function bumpDisplayModeVersion() {
   displayModeVersion++;
 }
 
@@ -68,7 +68,10 @@ export function normalizeMacVirtualTarget({ width, height, hiDPI }) {
   }
   const minWidth = 640;
   const minHeight = 600;
-  if (width >= minWidth && height >= minHeight) {
+  // macOS still offers 2x when the short side is >= 525 and the long side >= 800,
+  // which lets a portrait phone screen stay 540 points wide.
+  const fitsHiDPI = Math.min(width, height) >= 525 && Math.max(width, height) >= 800;
+  if ((width >= minWidth && height >= minHeight) || fitsHiDPI) {
     return { width, height, hiDPI };
   }
   const scale = Math.max(minWidth / width, minHeight / height);

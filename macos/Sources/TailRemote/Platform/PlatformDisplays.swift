@@ -112,7 +112,10 @@ final class PlatformDisplays {
         guard (1...limit).contains(width), (1...limit).contains(height) else { return nil }
         let minWidth = 640
         let minHeight = 600
-        if width >= minWidth && height >= minHeight {
+        // macOS still offers 2x when the short side is >= 525 and the long side >= 800,
+        // which lets a portrait phone screen stay 540 points wide.
+        let fitsHiDPI = min(width, height) >= 525 && max(width, height) >= 800
+        if (width >= minWidth && height >= minHeight) || fitsHiDPI {
             return (width, height)
         }
         let scale = max(Double(minWidth) / Double(width), Double(minHeight) / Double(height))

@@ -139,7 +139,7 @@ def run_virtual_display_smoke(cdp: CDPClient, session_id: str) -> CheckResult:
               const w = Number(row?.width || row?.pixelWidth || 0);
               const h = Number(row?.height || row?.pixelHeight || 0);
               const portraitOk = w > 0 && h > 0 && h > w;
-              const floorOk = platform !== 'macos' || (w >= 640 && h >= 600);
+              const floorOk = platform !== 'macos' || (w >= 640 && h >= 600) || (Math.min(w, h) >= 525 && Math.max(w, h) >= 800);
               let appliedHz = Number(row?.refreshRate ?? row?.refreshHz ?? 0);
               if (expectedHz > 0 && !(appliedHz > 0)) {
                 const postResp = await fetch('/api/status', { cache: 'no-store' }).catch(() => null);

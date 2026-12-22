@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { setAudioOffer } from './codec.js';
-import { resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
+import { bumpDisplayModeVersion, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
+import { sameFit, touchFitArea, touchFitTarget } from './touch-fit.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
@@ -254,6 +255,7 @@ function startViewer() {
   const onViewportChange = () => {
     syncFullscreenButton();
     refreshBadges();
+    scheduleTouchFit();
   };
   window.addEventListener('resize', onViewportChange);
   screen?.orientation?.addEventListener?.('change', onViewportChange);
@@ -418,6 +420,7 @@ function startViewer() {
     displaySwitcher?.refresh();
     refreshBadges();
     refreshTouchMode();
+    scheduleTouchFit(0);
     refreshSound();
     overlay.resetWeakNetworkDetector();
     overlay.refreshHud();
@@ -560,7 +563,7 @@ function startViewer() {
     button.disabled = true;
     const generation = beginSelection();
     try {
-      const created = await api('/api/displays', 'POST', viewerMatchTarget(host?.platform, { virtual: true }));
+      const created = await api('/api/displays', 'POST', touchFitBody() || viewerMatchTarget(host?.platform, { virtual: true }));
       await selectDisplay(created, true, generation);
     } catch (error) {
       if (!isSelectionCurrent(generation)) return;
@@ -668,9 +671,58 @@ function startViewer() {
     getHost,
     getPrefs,
     save,
+    onTouchModeChange: () => scheduleTouchFit(0),
     closePanel: panels.closePanel,
     restoreStageFocus,
   });
+
+  // Touchscreen mode on a phone or tablet: keep the host's virtual display
+  // shaped like the visible stage, so the stream fills the screen in both
+  // orientations. Physical displays are left alone.
+  let touchFitTimer = 0;
+  let touchFitBusy = false;
+  function touchFitBody() {
+    if (!touchViewer || prefs?.touch !== 'touchscreen') return null;
+    return touchFitTarget({
+      area: touchFitArea(),
+      kind: phoneViewer ? 'phone' : 'tablet',
+      platform: host?.platform,
+      dpr: window.devicePixelRatio,
+    });
+  }
+  function scheduleTouchFit(delay = 400) {
+    if (!touchViewer) return;
+    clearTimeout(touchFitTimer);
+    touchFitTimer = setTimeout(applyTouchFit, delay);
+  }
+  async function applyTouchFit() {
+    if (touchFitBusy) return scheduleTouchFit();
+    if (!host || !display?.isVirtual) return;
+    // The soft keyboard shrinks the stage; do not resize the host for it.
+    if (zoom.keyboardInset > 0) return;
+    const target = touchFitBody();
+    if (!target || sameFit(display, target, host.platform)) return;
+    const generation = selectionGeneration;
+    touchFitBusy = true;
+    try {
+      bumpDisplayModeVersion();
+      const updated = await api('/api/displays/' + encodeURIComponent(display.id) + '/mode', 'POST', target);
+      bumpDisplayModeVersion();
+      if (!isSelectionCurrent(generation) || display?.id !== updated.id) return;
+      input?.releaseAll?.();
+      if (host?.displays) {
+        host = { ...host, displays: host.displays.map((d) => (d.id === updated.id ? updated : d)) };
+      }
+      setDisplay(updated);
+      refreshBadges();
+      const connState = getCurrent()?.pc?.connectionState;
+      if (updated.reconnectRequired || ['failed', 'disconnected', 'closed'].includes(connState)) session.connect();
+    } catch {
+      // Keep the current mode if the host cannot apply this geometry.
+    } finally {
+      touchFitBusy = false;
+    }
+  }
 
   window.addEventListener('popstate', load);
   window.addEventListener('pagehide', () => {
