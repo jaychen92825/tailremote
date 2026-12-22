@@ -144,6 +144,10 @@ The **Apps** toolbar button (touch viewers, macOS hosts) opens an app manager (`
 
 Host routes (`macos/Sources/TailRemote/HostControllerWindows.swift`, `Platform/PlatformWindows.swift`): `GET /api/windows`, `GET /api/apps`, `GET /api/apps/icon?bundle=`, `POST /api/windows/move`, `POST /api/windows/focus`, `POST /api/windows/restore`, `POST /api/apps/open`. Windows are moved with the Accessibility API, which TailRemote already needs for input. The original frame of each moved window is kept in `placed-windows.json` next to `settings.json`; removing the virtual display puts its windows back first.
 
+Search matches app names, window titles and, for Chinese names, full pinyin or initials (the host adds a `pinyin` field, e.g. `beiwanglu bwl`). Windows in other desktops (Spaces) and full-screen Spaces are listed from the window server and reached by remote token when moved; this is best effort.
+
+**New windows follow to this screen** (a switch in the panel, `POST /api/windows/follow`): while on, a window the front app opens from a window that sits on the target display is moved there too, such as a picture or a link opened on the phone. Only never-seen windows of the same app follow. It turns off when the last viewer disconnects or the virtual display is removed.
+
 The sizing rules and the app manager follow the approach of [Snug](https://github.com/zephyr4123/snug) (MIT License); no Snug code is copied. Only windows in the current Space are listed.
 
 Manual test: connect from a phone in touchscreen mode to the virtual display, open **Apps**, move a window from the Mac's own display, check it fills the phone, tap **Put back**, then open an app from **All** and check its window lands on the phone.

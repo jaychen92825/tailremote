@@ -68,8 +68,39 @@ enum WindowAX {
         return _AXUIElementGetWindow(element, &id) == .success && id != 0 ? id : nil
     }
 
+    /// The window with this number: first among the current Space's
+    /// windows, then by scanning the app's elements (windows in other Spaces
+    /// and full-screen windows are not in the app's window list).
     static func element(pid: pid_t, window: UInt32) -> AXUIElement? {
-        windows(pid: pid)?.first { windowID($0) == window }
+        guard let visible = windows(pid: pid) else { return nil }
+        if let hit = visible.first(where: { windowID($0) == window }) { return hit }
+        return remoteWindow(pid: pid, window: window)
+    }
+
+    /// Element ids to try when looking for a window by remote token (AltTab
+    /// tries the first thousand too).
+    static let remoteScanLimit: UInt64 = 1000
+
+    /// Builds accessibility elements by remote token (pid, 0, "coco", element
+    /// id) until one is the wanted window. This is the public technique AltTab
+    /// uses to reach windows in other Spaces.
+    static func remoteWindow(pid: pid_t, window wanted: UInt32) -> AXUIElement? {
+        var token = Data(count: 20)
+        token.replaceSubrange(0..<4, with: withUnsafeBytes(of: pid) { Data($0) })
+        token.replaceSubrange(8..<12, with: withUnsafeBytes(of: Int32(0x636F_636F)) { Data($0) })
+        for elementID in UInt64(0)..<remoteScanLimit {
+            token.replaceSubrange(12..<20, with: withUnsafeBytes(of: elementID) { Data($0) })
+            guard let element = _AXUIElementCreateWithRemoteToken(token as CFData)?.takeRetainedValue() else { continue }
+            AXUIElementSetMessagingTimeout(element, 0.25)
+            var role: AnyObject?
+            let result = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
+            // The app stopped answering: give up rather than wait on every id.
+            if result == .cannotComplete { return nil }
+            guard result == .success, role as? String == kAXWindowRole, windowID(element) == wanted else { continue }
+            AXUIElementSetMessagingTimeout(element, timeout)
+            return element
+        }
+        return nil
     }
 
     static func frame(_ element: AXUIElement) -> CGRect? {
@@ -141,6 +172,28 @@ enum WindowAX {
 /// Rectangle, AltTab and Snug).
 @_silgen_name("_AXUIElementGetWindow")
 private func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePointer<CGWindowID>) -> AXError
+
+/// Builds an accessibility element in another process from a token (private
+/// API used by AltTab to reach windows in other Spaces).
+@_silgen_name("_AXUIElementCreateWithRemoteToken")
+private func _AXUIElementCreateWithRemoteToken(_ token: CFData) -> Unmanaged<AXUIElement>?
+
+/// Extra search text for Chinese names: "备忘录" -> "beiwanglu bwl", so a
+/// search can match full pinyin or its initials. Empty for other text.
+enum SearchKeys {
+    static func pinyin(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { (0x3400...0x9FFF).contains($0.value) }) else { return "" }
+        let latin = NSMutableString(string: text)
+        CFStringTransform(latin as CFMutableString, nil, kCFStringTransformMandarinLatin, false)
+        CFStringTransform(latin as CFMutableString, nil, kCFStringTransformStripCombiningMarks, false)
+        let words = (latin as String).lowercased()
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map(String.init)
+        guard !words.isEmpty else { return "" }
+        let initials = words.compactMap { $0.first.map(String.init) }.joined()
+        return words.joined() + " " + initials
+    }
+}
 
 @MainActor
 final class PlatformWindows {
@@ -254,9 +307,11 @@ final class PlatformWindows {
                     let frame = WindowAX.frame(element) ?? .zero
                     let center = CGPoint(x: frame.midX, y: frame.midY)
                     let display = rects.first(where: { $0.1.contains(center) })?.0
+                    let title = WindowAX.string(element, kAXTitleAttribute) ?? ""
                     var row: [String: Any] = [
                         "id": Int(id),
-                        "title": WindowAX.string(element, kAXTitleAttribute) ?? "",
+                        "title": title,
+                        "pinyin": SearchKeys.pinyin(title),
                         "minimized": WindowAX.flag(element, kAXMinimizedAttribute),
                         "fullScreen": WindowAX.flag(element, WindowAX.fullScreenAttribute),
                         "placed": placed[PlatformWindows.key(pid: entry.pid, window: id)] != nil,
@@ -266,6 +321,30 @@ final class PlatformWindows {
                 }
             }
             return result
+        }
+        // Windows in other Spaces (and full-screen Spaces) are missing from the
+        // accessibility list; the window server still knows them.
+        let offSpace = Self.offSpaceWindows()
+        var merged = windowsByPID
+        for (pid, rows) in offSpace {
+            guard var list = merged[pid] else { continue }
+            let known = Set(list.compactMap { $0["id"] as? Int })
+            for row in rows {
+                guard let id = row.id, !known.contains(Int(id)) else { continue }
+                let center = CGPoint(x: row.frame.midX, y: row.frame.midY)
+                var item: [String: Any] = [
+                    "id": Int(id),
+                    "title": row.title,
+                    "pinyin": SearchKeys.pinyin(row.title),
+                    "minimized": false,
+                    "fullScreen": false,
+                    "otherSpace": true,
+                    "placed": placed[PlatformWindows.key(pid: pid, window: id)] != nil,
+                ]
+                if let display = rects.first(where: { $0.1.contains(center) })?.0 { item["display"] = display }
+                list.append(item)
+            }
+            merged[pid] = list
         }
         let rank: (pid_t) -> Int = { pid in
             if pid == frontPID { return -1 }
@@ -283,10 +362,32 @@ final class PlatformWindows {
                     "name": entry.name,
                     "bundleID": entry.bundleID,
                     "frontmost": entry.pid == frontPID,
-                    "windows": windowsByPID[entry.pid] ?? [],
+                    "pinyin": SearchKeys.pinyin(entry.name),
+                    "windows": merged[entry.pid] ?? [],
                     "responding": windowsByPID[entry.pid] != nil,
                 ] as [String: Any]
             }
+    }
+
+    /// Titled normal windows that are not on screen, by owner pid: windows in
+    /// other Spaces or full-screen Spaces (and of hidden apps, which the
+    /// caller drops because the accessibility list already has them).
+    static func offSpaceWindows() -> [pid_t: [(id: UInt32?, title: String, frame: CGRect)]] {
+        guard let info = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else { return [:] }
+        var result: [pid_t: [(id: UInt32?, title: String, frame: CGRect)]] = [:]
+        for window in info where (window[kCGWindowLayer as String] as? Int) == 0 {
+            if (window[kCGWindowIsOnscreen as String] as? Bool) == true { continue }
+            guard let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let title = window[kCGWindowName as String] as? String, !title.isEmpty,
+                  let boundsDict = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  frame.width >= 120, frame.height >= 80 else { continue }
+            if let alpha = window[kCGWindowAlpha as String] as? Double, alpha <= 0 { continue }
+            let id = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value
+            result[pid, default: []].append((id: id, title: title, frame: frame))
+        }
+        return result
     }
 
     /// Owner pids of on-screen normal windows, front to back, without repeats.
@@ -340,7 +441,8 @@ final class PlatformWindows {
     func installedAppsPayload() -> [[String: Any]] {
         let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         return installedApps().map {
-            ["bundleID": $0.bundleID, "name": $0.name, "running": running.contains($0.bundleID)] as [String: Any]
+            ["bundleID": $0.bundleID, "name": $0.name, "pinyin": SearchKeys.pinyin($0.name),
+             "running": running.contains($0.bundleID)] as [String: Any]
         }
     }
 
@@ -462,6 +564,81 @@ final class PlatformWindows {
         let before = placements.count
         placements = placements.filter { alive.contains($0.value.pid) }
         if placements.count != before { persist() }
+    }
+
+    // MARK: Following new windows
+
+    /// Where new windows follow to while following is on.
+    struct FollowTarget: Equatable {
+        var displayID: CGDirectDisplayID
+        var key: String
+        var fill: Bool
+    }
+
+    private(set) var follow: FollowTarget?
+    private var followTimer: Timer?
+    private var followSeen: [pid_t: Set<UInt32>] = [:]
+    private var lastFocus: (pid: pid_t, window: UInt32, onTarget: Bool)?
+    private var followBusy = false
+
+    /// Turns following on (a target) or off (nil). While on, a new window that
+    /// an app opens from a window on the target display is moved there too,
+    /// like a link or a picture opened from a window on the phone.
+    func setFollow(_ target: FollowTarget?) {
+        follow = target
+        followSeen = [:]
+        lastFocus = nil
+        followTimer?.invalidate()
+        followTimer = nil
+        guard target != nil else { return }
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in await self?.followTick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        followTimer = timer
+    }
+
+    /// One look at the front app: the rule is that a window that was never
+    /// seen before, which takes focus right after a window of the same app
+    /// that sits on the target display, follows it there.
+    private func followTick() async {
+        guard let target = follow, !followBusy, AXIsProcessTrusted(),
+              let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        followBusy = true
+        defer { followBusy = false }
+        let pid = front.processIdentifier
+        let area = CGDisplayBounds(target.displayID)
+        let snapshot: (focused: UInt32?, onTarget: Bool, ids: Set<UInt32>) = await background {
+            let app = WindowAX.application(pid)
+            var focusedID: UInt32?
+            var onTarget = false
+            if let value = WindowAX.attribute(app, kAXFocusedWindowAttribute),
+               CFGetTypeID(value) == AXUIElementGetTypeID() {
+                let element = value as! AXUIElement
+                AXUIElementSetMessagingTimeout(element, WindowAX.timeout)
+                if WindowAX.isStandard(element) {
+                    focusedID = WindowAX.windowID(element)
+                    if let frame = WindowAX.frame(element) {
+                        onTarget = area.contains(CGPoint(x: frame.midX, y: frame.midY))
+                    }
+                }
+            }
+            let ids = Set((WindowAX.windows(pid: pid) ?? []).filter(WindowAX.isStandard).compactMap(WindowAX.windowID))
+            return (focused: focusedID, onTarget: onTarget, ids: ids)
+        }
+        guard follow == target else { return }
+        let seen = followSeen[pid]
+        followSeen[pid] = (seen ?? []).union(snapshot.ids)
+        guard let focused = snapshot.focused else { return }
+        let previous = lastFocus
+        lastFocus = (pid: pid, window: focused, onTarget: snapshot.onTarget)
+        // The first look at an app only learns its windows.
+        guard let seen, let previous, previous.pid == pid, previous.window != focused,
+              previous.onTarget, !snapshot.onTarget, !seen.contains(focused) else { return }
+        if (try? await move(pid: pid, window: focused, to: target.displayID, displayKey: target.key, fill: target.fill)) != nil {
+            lastFocus = (pid: pid, window: focused, onTarget: true)
+        }
     }
 
     // MARK: Opening

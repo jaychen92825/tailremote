@@ -40,3 +40,18 @@ test('installed apps filter by name and bundle id', () => {
   assert.deepEqual(filterInstalled(apps, 'notes').map((a) => a.name), ['备忘录']);
   assert.deepEqual(filterInstalled(apps, '备忘').map((a) => a.name), ['备忘录']);
 });
+
+test('windows in another desktop get their own place', () => {
+  assert.equal(windowPlace({ display: 'virtual', otherSpace: true }, 'virtual'), 'otherSpace');
+});
+
+test('pinyin from the host matches full spelling and initials', () => {
+  const apps = [{ name: '备忘录', bundleID: 'com.apple.Notes', pinyin: 'beiwanglu bwl' }, { name: 'Safari', bundleID: 'com.apple.Safari', pinyin: '' }];
+  assert.deepEqual(filterInstalled(apps, 'bwl').map((a) => a.name), ['备忘录']);
+  assert.deepEqual(filterInstalled(apps, 'beiwang').map((a) => a.name), ['备忘录']);
+  assert.deepEqual(filterInstalled(apps, 'bei wang').map((a) => a.name), ['备忘录']);
+  const running = [{ pid: 1, name: '微信', bundleID: 'com.tencent.xinWeChat', pinyin: 'weixin wx',
+    windows: [{ id: 1, title: '图片和视频', pinyin: 'tupianheshipin tphsp' }, { id: 2, title: '聊天', pinyin: 'liaotian lt' }] }];
+  assert.deepEqual(filterRunning(running, 'tphsp')[0].windows.map((w) => w.id), [1]);
+  assert.equal(filterRunning(running, 'wx')[0].windows.length, 2);
+});

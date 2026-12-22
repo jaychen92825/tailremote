@@ -401,6 +401,7 @@ extension HostController {
             throw PlatformError("Virtual display not found.", status: 404)
         }
         // Put moved windows back first, or macOS piles them onto another display.
+        if windows.follow?.key == id { windows.setFollow(nil) }
         _ = await windows.restoreAll(displayKey: id)
         try await runDisplayMutation {
             try displays.removeVirtual()

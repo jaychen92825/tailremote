@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 
 // Routes for the touch viewer's app manager (see PlatformWindows).
 //   GET  /api/windows            running apps with their windows
@@ -8,6 +9,7 @@ import AppKit
 //   POST /api/windows/focus      {pid, window}
 //   POST /api/windows/restore    {pid, window} or {display} or {all: true}
 //   POST /api/apps/open          {bundleID, display?, fill?}
+//   POST /api/windows/follow     {enabled, display?, fill?}  new windows follow to the display
 // display defaults to the virtual display.
 extension HostController {
     private func displayTarget(_ raw: String?) throws -> (id: CGDirectDisplayID, key: String) {
@@ -41,7 +43,11 @@ extension HostController {
             windows.pruneQuitApps()
             let apps = try await windows.runningApps(displays: displayKeysAndIDs())
             let virtual = displays.resolve("virtual").map { displays.stableID($0) }
-            let payload: [String: Any] = ["apps": apps, "virtualDisplay": virtual as Any]
+            let payload: [String: Any] = [
+                "apps": apps,
+                "virtualDisplay": virtual as Any,
+                "follow": windows.follow?.key as Any,
+            ]
             return try .json(payload)
         case ("GET", "/api/apps"):
             return try .json(["apps": windows.installedAppsPayload()])
@@ -78,6 +84,23 @@ extension HostController {
             let ref = try windowRef(body)
             let restored = await windows.restore(pid: ref.pid, window: ref.window)
             return try .json(["restored": restored ? 1 : 0])
+        case ("POST", "/api/windows/follow"):
+            let body = try JSONObject.decode(req.body)
+            guard let enabled = try JSONObject.optBool(body, "enabled") else {
+                throw PlatformError("Supply enabled.", status: 400)
+            }
+            if enabled {
+                let target = try displayTarget(try JSONObject.optString(body, "display"))
+                let fill = try JSONObject.optBool(body, "fill") ?? false
+                guard AXIsProcessTrusted() else {
+                    throw PlatformError("TailRemote needs Accessibility access to move windows.", status: 403)
+                }
+                windows.setFollow(.init(displayID: target.id, key: target.key, fill: fill))
+            } else {
+                windows.setFollow(nil)
+            }
+            let state: [String: Any] = ["follow": windows.follow?.key as Any]
+            return try .json(state)
         case ("POST", "/api/apps/open"):
             let body = try JSONObject.decode(req.body)
             guard let bundleID = try JSONObject.optString(body, "bundleID"), !bundleID.isEmpty, bundleID.count <= 255 else {

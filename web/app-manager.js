@@ -10,10 +10,16 @@ import { t } from './i18n.js';
 import { el } from './panel-stream.js';
 
 const norm = (s) => String(s || '').toLocaleLowerCase();
+// The host adds a "pinyin" field ("beiwanglu bwl") for Chinese names, so a
+// search can use full pinyin or initials.
+const hit = (item, field, q) =>
+  norm(item[field]).includes(q) ||
+  norm(item.pinyin).split(' ').some((key) => key && key.includes(q.replace(/\s+/g, '')));
 
 // Where a window is relative to the display being viewed.
 export function windowPlace(win, displayId) {
   if (win.minimized) return 'minimized';
+  if (win.otherSpace) return 'otherSpace';
   if (win.display && win.display === displayId) return 'here';
   return 'elsewhere';
 }
@@ -25,8 +31,8 @@ export function filterRunning(apps, query) {
   if (!q) return apps;
   const out = [];
   for (const app of apps) {
-    const appHit = norm(app.name).includes(q) || norm(app.bundleID).includes(q);
-    const windows = appHit ? app.windows : (app.windows || []).filter((w) => norm(w.title).includes(q));
+    const appHit = hit(app, 'name', q) || norm(app.bundleID).includes(q);
+    const windows = appHit ? app.windows : (app.windows || []).filter((w) => hit(w, 'title', q));
     if (appHit || windows.length) out.push({ ...app, windows });
   }
   return out;
@@ -35,7 +41,7 @@ export function filterRunning(apps, query) {
 export function filterInstalled(apps, query) {
   const q = norm(query).trim();
   if (!q) return apps;
-  return apps.filter((app) => norm(app.name).includes(q) || norm(app.bundleID).includes(q));
+  return apps.filter((app) => hit(app, 'name', q) || norm(app.bundleID).includes(q));
 }
 
 function iconImg(bundleID) {
@@ -66,6 +72,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   let query = '';
   let running = null;
   let installed = null;
+  let follow = null;
   let error = '';
   let busy = false;
 
@@ -101,14 +108,16 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   const displayId = () => getDisplay()?.id;
   const fill = () => getPrefs()?.touch === 'touchscreen';
 
-  async function act(button, fn) {
+  async function act(button, fn, closeAfter = true) {
     if (busy) return;
     busy = true;
     box.classList.add('busy');
     if (button) button.disabled = true;
     try {
       await fn();
-      if (active()) onDone?.();
+      if (!active()) return;
+      if (closeAfter) onDone?.();
+      else render();
     } catch (err) {
       if (!active()) return;
       showToast?.(err.message || String(err));
@@ -132,6 +141,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   function placeLabel(place) {
     if (place === 'here') return t('apps.thisScreen');
     if (place === 'minimized') return t('apps.minimized');
+    if (place === 'otherSpace') return t('apps.otherSpace');
     return t('apps.elsewhere');
   }
 
@@ -203,6 +213,18 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     }
     if (tab === 'running') renderRunning();
     else renderInstalled();
+    if (tab === 'running' && running) {
+      const label = el('label', null, 'appFollow');
+      const check = el('input');
+      check.type = 'checkbox';
+      check.checked = Boolean(follow && follow === displayId());
+      check.onchange = () => act(null, async () => {
+        const result = await api('/api/windows/follow', 'POST', { enabled: check.checked, display: displayId(), fill: fill() });
+        follow = result.follow ?? null;
+      }, false);
+      label.append(check, el('span', t('apps.follow')));
+      footer.append(label);
+    }
     if (tab === 'running' && (running || []).some((a) => (a.windows || []).some((w) => w.placed))) {
       footer.append(actionButton(t('apps.restoreAll'), (b) => act(b, () =>
         api('/api/windows/restore', 'POST', { display: displayId() }))));
@@ -214,6 +236,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       const result = await api('/api/windows');
       if (!active()) return;
       running = result.apps || [];
+      follow = result.follow ?? null;
       error = '';
     } catch (err) {
       if (!active()) return;

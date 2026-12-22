@@ -41,6 +41,8 @@ final class HostController {
     lazy var media: MediaEngine = {
         let engine = MediaEngine()
         engine.onAllSessionsClosed = { [weak self] in
+            // Nobody is looking at the target display any more.
+            self?.windows.setFollow(nil)
             self?.scheduleDisplayRestore()
         }
         engine.onSessionCountChanged = { [weak self] count in
