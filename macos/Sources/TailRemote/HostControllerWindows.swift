@@ -1,0 +1,94 @@
+import AppKit
+
+// Routes for the touch viewer's app manager (see PlatformWindows).
+//   GET  /api/windows            running apps with their windows
+//   GET  /api/apps               installed apps
+//   GET  /api/apps/icon?bundle=  app icon (PNG)
+//   POST /api/windows/move       {pid, window, display?, fill?}
+//   POST /api/windows/focus      {pid, window}
+//   POST /api/windows/restore    {pid, window} or {display} or {all: true}
+//   POST /api/apps/open          {bundleID, display?, fill?}
+// display defaults to the virtual display.
+extension HostController {
+    private func displayTarget(_ raw: String?) throws -> (id: CGDirectDisplayID, key: String) {
+        let requested = (raw?.isEmpty == false ? raw : nil) ?? "virtual"
+        guard let id = displays.resolve(requested) else {
+            throw PlatformError(requested == "virtual" ? "There is no virtual display." : "This display is unavailable.", status: 404)
+        }
+        return (id, displays.stableID(id))
+    }
+
+    private func windowRef(_ body: [String: Any]) throws -> (pid: Int32, window: UInt32) {
+        guard let pid = JSONObject.int(body, "pid"), pid > 0,
+              let window = JSONObject.int(body, "window"), window > 0, window <= Int(UInt32.max) else {
+            throw PlatformError("Supply pid and window.", status: 400)
+        }
+        return (Int32(pid), UInt32(window))
+    }
+
+    private func displayKeysAndIDs() -> [(key: String, id: CGDirectDisplayID)] {
+        displays.list().compactMap { row -> (key: String, id: CGDirectDisplayID)? in
+            guard let key = row["id"] as? String, let id = displays.resolve(key) else { return nil }
+            return (key, id)
+        }
+    }
+
+    /// Returns nil when the request is not an app-manager route.
+    @inline(never)
+    func handleWindowsRoute(_ req: HostRequest) async throws -> HostResponse? {
+        switch (req.method, req.path) {
+        case ("GET", "/api/windows"):
+            windows.pruneQuitApps()
+            let apps = try await windows.runningApps(displays: displayKeysAndIDs())
+            let virtual = displays.resolve("virtual").map { displays.stableID($0) }
+            let payload: [String: Any] = ["apps": apps, "virtualDisplay": virtual as Any]
+            return try .json(payload)
+        case ("GET", "/api/apps"):
+            return try .json(["apps": windows.installedAppsPayload()])
+        case ("GET", "/api/apps/icon"):
+            guard let bundle = req.query["bundle"], !bundle.isEmpty, bundle.count <= 255 else {
+                throw PlatformError("Supply bundle.", status: 400)
+            }
+            guard let png = windows.iconPNG(bundleID: bundle) else {
+                throw PlatformError("No icon for that app.", status: 404)
+            }
+            return HostResponse(status: 200, type: "image/png", body: png, extraHeaders: ["cache-control": "private, max-age=86400"])
+        case ("POST", "/api/windows/move"):
+            let body = try JSONObject.decode(req.body)
+            let ref = try windowRef(body)
+            let target = try displayTarget(try JSONObject.optString(body, "display"))
+            let fill = try JSONObject.optBool(body, "fill") ?? false
+            let moved = try await windows.move(pid: ref.pid, window: ref.window, to: target.id, displayKey: target.key, fill: fill)
+            return try .json(moved)
+        case ("POST", "/api/windows/focus"):
+            let ref = try windowRef(try JSONObject.decode(req.body))
+            try await windows.focus(pid: ref.pid, window: ref.window)
+            return try .json([:] as [String: String])
+        case ("POST", "/api/windows/restore"):
+            let body = try JSONObject.decode(req.body)
+            if try JSONObject.optBool(body, "all") == true {
+                let restored = await windows.restoreAll()
+                return try .json(["restored": restored])
+            }
+            if body["pid"] == nil, let display = try JSONObject.optString(body, "display") {
+                let key = try displayTarget(display).key
+                let restored = await windows.restoreAll(displayKey: key)
+                return try .json(["restored": restored])
+            }
+            let ref = try windowRef(body)
+            let restored = await windows.restore(pid: ref.pid, window: ref.window)
+            return try .json(["restored": restored ? 1 : 0])
+        case ("POST", "/api/apps/open"):
+            let body = try JSONObject.decode(req.body)
+            guard let bundleID = try JSONObject.optString(body, "bundleID"), !bundleID.isEmpty, bundleID.count <= 255 else {
+                throw PlatformError("Supply bundleID.", status: 400)
+            }
+            let target = try displayTarget(try JSONObject.optString(body, "display"))
+            let fill = try JSONObject.optBool(body, "fill") ?? false
+            let opened = try await windows.open(bundleID: bundleID, to: target.id, displayKey: target.key, fill: fill)
+            return try .json(opened)
+        default:
+            return nil
+        }
+    }
+}

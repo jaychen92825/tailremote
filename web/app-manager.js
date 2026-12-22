@@ -1,0 +1,245 @@
+// App manager for small screens: running apps with their windows, and all
+// installed apps, laid out for a phone or tablet. Tapping a window moves it
+// onto the display being viewed; tapping an app opens it there.
+//
+// The idea follows Snug's App library (https://github.com/zephyr4123/snug,
+// MIT License). It is built here in the web viewer instead of being drawn
+// on the remote display. No Snug code is copied.
+import { api } from './api.js';
+import { t } from './i18n.js';
+import { el } from './panel-stream.js';
+
+const norm = (s) => String(s || '').toLocaleLowerCase();
+
+// Where a window is relative to the display being viewed.
+export function windowPlace(win, displayId) {
+  if (win.minimized) return 'minimized';
+  if (win.display && win.display === displayId) return 'here';
+  return 'elsewhere';
+}
+
+// Keeps apps whose name or bundle id matches, and apps with a matching
+// window title (only those windows). Empty query keeps everything.
+export function filterRunning(apps, query) {
+  const q = norm(query).trim();
+  if (!q) return apps;
+  const out = [];
+  for (const app of apps) {
+    const appHit = norm(app.name).includes(q) || norm(app.bundleID).includes(q);
+    const windows = appHit ? app.windows : (app.windows || []).filter((w) => norm(w.title).includes(q));
+    if (appHit || windows.length) out.push({ ...app, windows });
+  }
+  return out;
+}
+
+export function filterInstalled(apps, query) {
+  const q = norm(query).trim();
+  if (!q) return apps;
+  return apps.filter((app) => norm(app.name).includes(q) || norm(app.bundleID).includes(q));
+}
+
+function iconImg(bundleID) {
+  const img = el('img', null, 'appIcon');
+  img.alt = '';
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  if (bundleID) img.src = '/api/apps/icon?bundle=' + encodeURIComponent(bundleID);
+  img.onerror = () => { img.style.visibility = 'hidden'; };
+  return img;
+}
+
+function actionButton(label, onClick, primary = false) {
+  const b = el('button', label, primary ? 'appAction primary' : 'appAction');
+  b.type = 'button';
+  b.onclick = (e) => {
+    e.stopPropagation();
+    onClick(b);
+  };
+  return b;
+}
+
+// Renders into `content`. Returns a dispose function.
+export function renderAppManager(content, { getDisplay, getPrefs, onDone, showToast }) {
+  const controller = new AbortController();
+  const active = () => !controller.signal.aborted && box.isConnected;
+  let tab = 'running';
+  let query = '';
+  let running = null;
+  let installed = null;
+  let error = '';
+  let busy = false;
+
+  const box = el('div', null, 'appManager');
+  const tabs = el('div', null, 'segmented appTabs');
+  tabs.setAttribute('role', 'tablist');
+  const tabButtons = [['running', t('apps.running')], ['all', t('apps.all')]].map(([value, label]) => {
+    const b = el('button', label);
+    b.type = 'button';
+    b.setAttribute('role', 'tab');
+    b.onclick = () => {
+      tab = value;
+      render();
+      if (value === 'all' && !installed) loadInstalled();
+    };
+    b.dataset.tab = value;
+    return b;
+  });
+  tabs.append(...tabButtons);
+  const search = el('input', null, 'appSearch');
+  search.type = 'search';
+  search.placeholder = t('apps.search');
+  search.setAttribute('aria-label', t('apps.search'));
+  search.oninput = () => {
+    query = search.value;
+    render();
+  };
+  const list = el('div', null, 'appList');
+  const footer = el('div', null, 'appFooter');
+  box.append(tabs, search, list, footer);
+  content.append(box);
+
+  const displayId = () => getDisplay()?.id;
+  const fill = () => getPrefs()?.touch === 'touchscreen';
+
+  async function act(button, fn) {
+    if (busy) return;
+    busy = true;
+    box.classList.add('busy');
+    if (button) button.disabled = true;
+    try {
+      await fn();
+      if (active()) onDone?.();
+    } catch (err) {
+      if (!active()) return;
+      showToast?.(err.message || String(err));
+      await loadRunning();
+    } finally {
+      busy = false;
+      box.classList.remove('busy');
+      if (button) button.disabled = false;
+    }
+  }
+
+  const moveHere = (app, win) => (b) => act(b, () =>
+    api('/api/windows/move', 'POST', { pid: app.pid, window: win.id, display: displayId(), fill: fill() }));
+  const focus = (app, win) => (b) => act(b, () =>
+    api('/api/windows/focus', 'POST', { pid: app.pid, window: win.id }));
+  const putBack = (app, win) => (b) => act(b, () =>
+    api('/api/windows/restore', 'POST', { pid: app.pid, window: win.id }));
+  const openHere = (bundleID) => (b) => act(b, () =>
+    api('/api/apps/open', 'POST', { bundleID, display: displayId(), fill: fill() }));
+
+  function placeLabel(place) {
+    if (place === 'here') return t('apps.thisScreen');
+    if (place === 'minimized') return t('apps.minimized');
+    return t('apps.elsewhere');
+  }
+
+  function renderRunning() {
+    const apps = filterRunning(running || [], query);
+    if (!apps.length) {
+      list.append(el('div', t('apps.empty'), 'appEmpty'));
+      return;
+    }
+    for (const app of apps) {
+      const card = el('div', null, 'appCard');
+      const head = el('div', null, 'appHead');
+      head.append(iconImg(app.bundleID), el('span', app.name, 'appName'));
+      if (app.responding === false) head.append(el('span', t('apps.notResponding'), 'appMeta'));
+      card.append(head);
+      const windows = app.windows || [];
+      if (!windows.length) {
+        const row = el('div', null, 'winRow');
+        row.append(el('span', t('apps.noWindows'), 'winTitle muted'));
+        if (app.bundleID) row.append(actionButton(t('apps.open'), openHere(app.bundleID), true));
+        card.append(row);
+      }
+      for (const win of windows) {
+        const place = windowPlace(win, displayId());
+        const row = el('div', null, 'winRow');
+        const text = el('div', null, 'winText');
+        text.append(el('span', win.title || t('apps.untitled'), 'winTitle'), el('span', placeLabel(place), 'winPlace'));
+        row.append(text);
+        if (place === 'here') row.append(actionButton(t('apps.switch'), focus(app, win)));
+        else row.append(actionButton(t('apps.moveHere'), moveHere(app, win), true));
+        if (win.placed) row.append(actionButton(t('apps.restore'), putBack(app, win)));
+        card.append(row);
+      }
+      list.append(card);
+    }
+  }
+
+  function renderInstalled() {
+    const apps = filterInstalled(installed || [], query);
+    if (!apps.length) {
+      list.append(el('div', t('apps.empty'), 'appEmpty'));
+      return;
+    }
+    const grid = el('div', null, 'appGrid');
+    for (const app of apps) {
+      const tile = el('button', null, 'appTile');
+      tile.type = 'button';
+      tile.append(iconImg(app.bundleID), el('span', app.name, 'appTileName'));
+      if (app.running) tile.classList.add('running');
+      tile.onclick = () => openHere(app.bundleID)(tile);
+      grid.append(tile);
+    }
+    list.append(grid);
+  }
+
+  function render() {
+    if (!active()) return;
+    for (const b of tabButtons) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+    list.replaceChildren();
+    footer.replaceChildren();
+    if (error) {
+      list.append(el('div', error, 'appEmpty'));
+      return;
+    }
+    const data = tab === 'running' ? running : installed;
+    if (!data) {
+      list.append(el('div', t('apps.loading'), 'appEmpty'));
+      return;
+    }
+    if (tab === 'running') renderRunning();
+    else renderInstalled();
+    if (tab === 'running' && (running || []).some((a) => (a.windows || []).some((w) => w.placed))) {
+      footer.append(actionButton(t('apps.restoreAll'), (b) => act(b, () =>
+        api('/api/windows/restore', 'POST', { display: displayId() }))));
+    }
+  }
+
+  async function loadRunning() {
+    try {
+      const result = await api('/api/windows');
+      if (!active()) return;
+      running = result.apps || [];
+      error = '';
+    } catch (err) {
+      if (!active()) return;
+      error = err.status === 403 ? t('apps.needsAccess') : (err.message || String(err));
+    }
+    render();
+  }
+
+  async function loadInstalled() {
+    try {
+      const result = await api('/api/apps');
+      if (!active()) return;
+      installed = result.apps || [];
+    } catch (err) {
+      if (!active()) return;
+      error = err.message || String(err);
+    }
+    render();
+  }
+
+  render();
+  loadRunning();
+  // Keep the running list fresh while it is open.
+  const timer = setInterval(() => {
+    if (!busy && tab === 'running' && document.visibilityState === 'visible') loadRunning();
+  }, 3000);
+  controller.signal.addEventListener('abort', () => clearInterval(timer));
+  return () => controller.abort();
+}

@@ -132,3 +132,18 @@ official app's privacy grants. Official updates, automatic launch at login, and
 the privileged Remote Unlock daemon are disabled for the experiment. Both editions
 can remain installed, but run only one at a time: they share the host port and
 existing network configuration.
+
+### Touch screen fit and app manager (fork)
+
+In touchscreen mode on a phone or tablet, the viewer resizes the host's virtual display to the visible stage (`web/touch-fit.js`): 540 points wide for a portrait phone, the narrowest 2x size for landscape, tablet width divided by 1.24. It refits on rotation and when switching into touchscreen mode, and skips while the soft keyboard is open. Physical displays are never resized.
+
+The **Apps** toolbar button (touch viewers, macOS hosts) opens an app manager (`web/app-manager.js`):
+
+- **Running:** apps ordered by recent use, each with its windows and where they are. **Move here** puts a window on the display being viewed (filling it in touchscreen mode), **Put back** returns it to where it was.
+- **All:** installed apps; tapping one opens it and moves its new window (or its front window) to the display being viewed.
+
+Host routes (`macos/Sources/TailRemote/HostControllerWindows.swift`, `Platform/PlatformWindows.swift`): `GET /api/windows`, `GET /api/apps`, `GET /api/apps/icon?bundle=`, `POST /api/windows/move`, `POST /api/windows/focus`, `POST /api/windows/restore`, `POST /api/apps/open`. Windows are moved with the Accessibility API, which TailRemote already needs for input. The original frame of each moved window is kept in `placed-windows.json` next to `settings.json`; removing the virtual display puts its windows back first.
+
+The sizing rules and the app manager follow the approach of [Snug](https://github.com/zephyr4123/snug) (MIT License); no Snug code is copied. Only windows in the current Space are listed.
+
+Manual test: connect from a phone in touchscreen mode to the virtual display, open **Apps**, move a window from the Mac's own display, check it fills the phone, tap **Put back**, then open an app from **All** and check its window lands on the phone.

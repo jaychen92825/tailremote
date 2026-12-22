@@ -14,6 +14,7 @@ final class HostController {
     let displays: PlatformDisplays
     let transfer = PlatformTransfer()
     let dropProbe = DropTargetProbe()
+    let windows = PlatformWindows()
     var nativeFileDrag = NativeFileDrag()
 
     init(displays: PlatformDisplays? = nil) {
@@ -226,6 +227,9 @@ final class HostController {
         do {
             if let syncPayload = try handleSyncRoute(req) {
                 return try .json(syncPayload)
+            }
+            if let windowsResponse = try await handleWindowsRoute(req) {
+                return windowsResponse
             }
             let response: Any
             switch (req.method, req.path) {

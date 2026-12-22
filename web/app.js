@@ -150,6 +150,8 @@ function startViewer() {
   };
 
   function refreshBadges() {
+    const appsButton = $('appsButton');
+    if (appsButton) appsButton.hidden = !touchViewer || host?.platform !== 'macos';
     if (!display || !prefs) return;
     const isWin = host?.platform === 'windows';
     const target = viewerMatchTarget(host?.platform);

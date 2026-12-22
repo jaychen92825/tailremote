@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { localizeError, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
+import { renderAppManager } from './app-manager.js';
 
 export { formatNetworkPath };
 
@@ -132,6 +133,20 @@ export function installPanels({
   updateButton.onclick = () => {
     if (update && openPanel(t('update.panelTitle'), updateButton)) renderUpdate();
   };
+
+  const appsButton = $('appsButton');
+  if (appsButton) {
+    appsButton.onclick = () => {
+      if (!openPanel(t('apps.title'), appsButton, 'apps')) return;
+      // The panel calls disposeModes() whenever it closes or switches content.
+      disposeModes = renderAppManager(content, {
+        getDisplay,
+        getPrefs,
+        showToast,
+        onDone: () => closePanel(),
+      });
+    };
+  }
 
   function closePanel() {
     if (!panel.open) return;

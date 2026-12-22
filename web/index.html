@@ -31,6 +31,8 @@
     <link rel="modulepreload" href="/transfer-clipboard.js" />
     <link rel="modulepreload" href="/transfer-queue.js" />
     <link rel="modulepreload" href="/zoom.js" />
+    <link rel="modulepreload" href="/touch-fit.js" />
+    <link rel="modulepreload" href="/app-manager.js" />
     <script>
       if (location.search.includes('token=')) {
         const u = new URL(location.href);
@@ -229,6 +231,15 @@
             <path d="M3 2.5v10l3-2.5L8 14l2-1-2-4 4-.8-9-5.7Z" />
           </svg>
           <span class="btnLabel">Mouse</span>
+        </button>
+        <button id="appsButton" class="touch-only" hidden aria-haspopup="dialog" aria-expanded="false" aria-label="Apps" data-i18n-aria="apps.title" title="Apps" data-i18n-title="apps.title">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2.5" y="2.5" width="4" height="4" rx="1" />
+            <rect x="9.5" y="2.5" width="4" height="4" rx="1" />
+            <rect x="2.5" y="9.5" width="4" height="4" rx="1" />
+            <rect x="9.5" y="9.5" width="4" height="4" rx="1" />
+          </svg>
+          <span class="btnLabel" data-i18n="apps.button">Apps</span>
         </button>
         <button id="updateButton" class="iconOnly" hidden aria-haspopup="dialog" aria-expanded="false" aria-label="Update host" data-i18n-aria="update.buttonAria" title="Update host" data-i18n-title="update.buttonAria">
           <svg class="icon update-idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

@@ -400,6 +400,8 @@ extension HostController {
         guard displays.list().contains(where: { $0["isVirtual"] as? Bool == true && $0["id"] as? String == id }) else {
             throw PlatformError("Virtual display not found.", status: 404)
         }
+        // Put moved windows back first, or macOS piles them onto another display.
+        _ = await windows.restoreAll(displayKey: id)
         try await runDisplayMutation {
             try displays.removeVirtual()
         }
