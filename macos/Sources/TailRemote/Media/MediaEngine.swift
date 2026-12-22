@@ -387,6 +387,11 @@ final class MediaEngine {
         }
     }
 
+    /// Displays that at least one session is streaming.
+    func viewedDisplayIDs() -> Set<CGDirectDisplayID> {
+        Set(sessions.values.map(\.displayID))
+    }
+
     func close(sessionID: String) {
         let removed = sessions.removeValue(forKey: sessionID)
         removed?.shutdown()

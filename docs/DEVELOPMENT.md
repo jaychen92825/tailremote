@@ -148,6 +148,8 @@ Search matches app names, window titles and, for Chinese names, full pinyin or i
 
 **New windows follow to this screen** (a switch in the panel, `POST /api/windows/follow`): while on, a window the front app opens from a window that sits on the target display is moved there too, such as a picture or a link opened on the phone. Only never-seen windows of the same app follow. It turns off when the last viewer disconnects or the virtual display is removed.
 
+**Make this the main display while connected** (a switch shown when viewing the virtual display, `POST /api/main-display/auto`, stored as `autoMainDisplay` in `settings.json`, off by default): while a viewer streams the virtual display, the host shifts the display arrangement so the virtual display sits at the origin and becomes the main display (menu bar, Dock, new windows and the login window move there, and macOS swaps the windows of the old and new main display). 15 seconds after the last viewer leaves, on quit, when the switch is turned off and when the virtual display is removed, the saved arrangement is put back. The change is for the current login only; if TailRemote crashes, the virtual display disappears and macOS falls back to the Mac's own screen. Windows moved by the app manager remember the shift so **Put back** lands in the right place.
+
 The sizing rules and the app manager follow the approach of [Snug](https://github.com/zephyr4123/snug) (MIT License); no Snug code is copied. Only windows in the current Space are listed.
 
 Manual test: connect from a phone in touchscreen mode to the virtual display, open **Apps**, move a window from the Mac's own display, check it fills the phone, tap **Put back**, then open an app from **All** and check its window lands on the phone.

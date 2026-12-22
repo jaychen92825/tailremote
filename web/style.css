@@ -2087,6 +2087,6 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
 .appTile.running::after { content: ''; position: absolute; top: 52px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent-ink); }
 .appTileName { font-size: 11.5px; line-height: 1.2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .appFooter:empty { display: none; }
-.appFooter { display: flex; justify-content: flex-end; }
+.appFooter { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; }
 .appFollow { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 13px; color: var(--ink); min-height: 34px; }
 .appFollow input { width: 18px; height: 18px; accent-color: var(--accent); }

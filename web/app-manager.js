@@ -73,6 +73,8 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   let running = null;
   let installed = null;
   let follow = null;
+  let virtualId = null;
+  let autoMain = false;
   let error = '';
   let busy = false;
 
@@ -225,6 +227,19 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       label.append(check, el('span', t('apps.follow')));
       footer.append(label);
     }
+    if (tab === 'running' && running && virtualId && virtualId === displayId()) {
+      const label = el('label', null, 'appFollow');
+      const check = el('input');
+      check.type = 'checkbox';
+      check.checked = autoMain;
+      check.onchange = () => act(null, async () => {
+        const result = await api('/api/main-display/auto', 'POST', { enabled: check.checked });
+        autoMain = Boolean(result.enabled);
+      }, false);
+      label.title = t('apps.autoMainHint');
+      label.append(check, el('span', t('apps.autoMain')));
+      footer.append(label);
+    }
     if (tab === 'running' && (running || []).some((a) => (a.windows || []).some((w) => w.placed))) {
       footer.append(actionButton(t('apps.restoreAll'), (b) => act(b, () =>
         api('/api/windows/restore', 'POST', { display: displayId() }))));
@@ -237,6 +252,8 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       if (!active()) return;
       running = result.apps || [];
       follow = result.follow ?? null;
+      virtualId = result.virtualDisplay ?? null;
+      autoMain = Boolean(result.autoMainDisplay?.enabled);
       error = '';
     } catch (err) {
       if (!active()) return;

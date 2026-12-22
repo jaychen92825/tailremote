@@ -10,6 +10,7 @@ import ApplicationServices
 //   POST /api/windows/restore    {pid, window} or {display} or {all: true}
 //   POST /api/apps/open          {bundleID, display?, fill?}
 //   POST /api/windows/follow     {enabled, display?, fill?}  new windows follow to the display
+//   POST /api/main-display/auto  {enabled}  make the virtual display main while it is viewed
 // display defaults to the virtual display.
 extension HostController {
     private func displayTarget(_ raw: String?) throws -> (id: CGDirectDisplayID, key: String) {
@@ -47,6 +48,7 @@ extension HostController {
                 "apps": apps,
                 "virtualDisplay": virtual as Any,
                 "follow": windows.follow?.key as Any,
+                "autoMainDisplay": mainDisplay.statusPayload,
             ]
             return try .json(payload)
         case ("GET", "/api/apps"):
@@ -101,6 +103,14 @@ extension HostController {
             }
             let state: [String: Any] = ["follow": windows.follow?.key as Any]
             return try .json(state)
+        case ("POST", "/api/main-display/auto"):
+            let body = try JSONObject.decode(req.body)
+            guard let enabled = try JSONObject.optBool(body, "enabled") else {
+                throw PlatformError("Supply enabled.", status: 400)
+            }
+            mainDisplay.setEnabled(enabled)
+            refreshMainDisplay()
+            return try .json(mainDisplay.statusPayload)
         case ("POST", "/api/apps/open"):
             let body = try JSONObject.decode(req.body)
             guard let bundleID = try JSONObject.optString(body, "bundleID"), !bundleID.isEmpty, bundleID.count <= 255 else {

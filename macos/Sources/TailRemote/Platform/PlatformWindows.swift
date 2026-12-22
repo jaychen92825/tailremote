@@ -208,10 +208,32 @@ final class PlatformWindows {
         var height: Double
         var minimized: Bool
         var fullScreen: Bool
+        /// Desktop shift (automatic main display) and main display size when
+        /// the frame was recorded; missing in older records means no shift.
+        var shiftX: Double?
+        var shiftY: Double?
+        var mainWidth: Double?
+        var mainHeight: Double?
 
         var key: String { PlatformWindows.key(pid: pid, window: window) }
         var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
+        /// The recorded frame in today's coordinates. When the main display
+        /// changed since, a window that was on the main display is put on
+        /// today's main display at the same spot (macOS swaps the windows of
+        /// the old and new main display, and swaps them back on return);
+        /// any other window moves by the difference in shift.
+        func restoreFrame(shift: CGPoint) -> CGRect {
+            let recorded = CGPoint(x: shiftX ?? 0, y: shiftY ?? 0)
+            guard recorded != shift else { return frame }
+            let main = CGRect(x: 0, y: 0, width: mainWidth ?? 0, height: mainHeight ?? 0)
+            if main.contains(CGPoint(x: frame.midX, y: frame.midY)) { return frame }
+            return frame.offsetBy(dx: recorded.x - shift.x, dy: recorded.y - shift.y)
+        }
     }
+
+    /// Current desktop shift from the automatic main display (zero when off).
+    var currentShift: @MainActor () -> CGPoint = { .zero }
 
     struct InstalledApp {
         var bundleID: String
@@ -488,10 +510,13 @@ final class PlatformWindows {
         }
         guard let before else { throw PlatformError("That window is no longer available.", status: 404) }
         if !alreadyRecorded {
+            let shift = currentShift()
+            let mainSize = CGDisplayBounds(CGMainDisplayID()).size
             placements[key] = Placement(
                 pid: pid, window: window, display: displayKey,
                 x: before.frame.minX, y: before.frame.minY, width: before.frame.width, height: before.frame.height,
-                minimized: before.minimized, fullScreen: before.fullScreen
+                minimized: before.minimized, fullScreen: before.fullScreen,
+                shiftX: shift.x, shiftY: shift.y, mainWidth: mainSize.width, mainHeight: mainSize.height
             )
             persist()
         } else {
@@ -533,11 +558,12 @@ final class PlatformWindows {
     func restore(pid: Int32, window: UInt32) async -> Bool {
         let key = Self.key(pid: pid, window: window)
         guard let placement = placements[key] else { return false }
+        let target = placement.restoreFrame(shift: currentShift())
         let done: Bool = await background {
             guard let element = WindowAX.element(pid: pid, window: window) else { return false }
-            WindowAX.setPosition(element, placement.frame.origin)
-            WindowAX.setSize(element, placement.frame.size)
-            WindowAX.setPosition(element, placement.frame.origin)
+            WindowAX.setPosition(element, target.origin)
+            WindowAX.setSize(element, target.size)
+            WindowAX.setPosition(element, target.origin)
             if placement.fullScreen { WindowAX.setFlag(element, WindowAX.fullScreenAttribute, true, seconds: 3) }
             if placement.minimized { WindowAX.setFlag(element, kAXMinimizedAttribute, true, seconds: 3) }
             return true

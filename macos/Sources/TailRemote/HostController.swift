@@ -15,10 +15,20 @@ final class HostController {
     let transfer = PlatformTransfer()
     let dropProbe = DropTargetProbe()
     let windows = PlatformWindows()
+    let mainDisplay = PlatformMainDisplay()
     var nativeFileDrag = NativeFileDrag()
 
     init(displays: PlatformDisplays? = nil) {
         self.displays = displays ?? PlatformDisplays()
+        windows.currentShift = { [mainDisplay] in mainDisplay.shift }
+    }
+
+    /// Re-checks whether the virtual display should be the main display
+    /// (only when the automatic main display setting is on).
+    func refreshMainDisplay() {
+        let viewed = media.viewedDisplayIDs()
+        let virtual = displays.resolve("virtual").flatMap { viewed.contains($0) ? $0 : nil }
+        mainDisplay.update(viewedVirtual: virtual)
     }
     lazy var pasteAtAction: @MainActor (_ normX: Double, _ normY: Double, _ displayID: CGDirectDisplayID) async -> Bool = { [weak self] normX, normY, displayID in
         guard let self else { return false }
@@ -48,6 +58,7 @@ final class HostController {
         engine.onSessionCountChanged = { [weak self] count in
             if count > 0 { self?.cancelDisplayRestore() }
             self?.transfer.setWatching(count > 0)
+            self?.refreshMainDisplay()
         }
         transfer.onClipboardEvent = { [weak engine] frame in
             engine?.broadcastBinary(frame)

@@ -294,6 +294,7 @@ extension HostController {
                 )
             }
             guard ok else { throw PlatformError("Session closed.", status: 404) }
+            if targetDisplay != nil { refreshMainDisplay() }
             return [:] as [String: String]
         }
         throw PlatformError("Unknown endpoint.", status: 404)
@@ -402,6 +403,7 @@ extension HostController {
         }
         // Put moved windows back first, or macOS piles them onto another display.
         if windows.follow?.key == id { windows.setFollow(nil) }
+        mainDisplay.revertNow()
         _ = await windows.restoreAll(displayKey: id)
         try await runDisplayMutation {
             try displays.removeVirtual()
