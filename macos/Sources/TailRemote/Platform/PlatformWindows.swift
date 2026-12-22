@@ -201,6 +201,40 @@ private func _AXUIElementGetWindow(_ element: AXUIElement, _ id: UnsafeMutablePo
 @_silgen_name("_AXUIElementCreateWithRemoteToken")
 private func _AXUIElementCreateWithRemoteToken(_ token: CFData) -> Unmanaged<AXUIElement>?
 
+/// Text size for terminals and code editors on a phone, through the app's own
+/// Command-plus / Command-minus. Only apps where those keys mean text size
+/// are listed (Snug uses the same list); other apps get nothing, because
+/// Command-plus can mean something else there, and browsers lay pages out
+/// for a narrow screen by themselves.
+enum FontZoom {
+    static let apps: Set<String> = [
+        "com.mitchellh.ghostty",
+        "com.apple.Terminal",
+        "com.googlecode.iterm2",
+        "com.microsoft.VSCode",
+        "com.todesktop.230313mzl4w4u92", // Cursor
+        "dev.zed.Zed",
+    ]
+    static let equalKey: CGKeyCode = 0x18 // kVK_ANSI_Equal
+    static let minusKey: CGKeyCode = 0x1B // kVK_ANSI_Minus
+
+    static func supports(_ bundleID: String?) -> Bool { bundleID.map(apps.contains) ?? false }
+
+    /// Presses Command-= (steps > 0) or Command-- (steps < 0) for one app only.
+    static func press(pid: pid_t, steps: Int) {
+        guard steps != 0 else { return }
+        let key = steps > 0 ? equalKey : minusKey
+        for _ in 0..<abs(steps) {
+            for down in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else { continue }
+                event.flags = .maskCommand
+                event.postToPid(pid)
+            }
+            Thread.sleep(forTimeInterval: 0.08)
+        }
+    }
+}
+
 /// Extra search text for Chinese names: "备忘录" -> "beiwanglu bwl", so a
 /// search can match full pinyin or its initials. Empty for other text.
 enum SearchKeys {
@@ -237,6 +271,8 @@ final class PlatformWindows {
         var shiftY: Double?
         var mainWidth: Double?
         var mainHeight: Double?
+        /// Font steps (Command-plus presses) applied on the phone, undone on Put back.
+        var zoom: Int? = nil
 
         var key: String { PlatformWindows.key(pid: pid, window: window) }
         var frame: CGRect { CGRect(x: x, y: y, width: width, height: height) }
@@ -519,9 +555,10 @@ final class PlatformWindows {
 
     /// Moves a window onto `displayID`. fill: take the display's whole usable
     /// area (touch screens); otherwise keep its size and center it.
-    func move(pid: Int32, window: UInt32, to displayID: CGDirectDisplayID, displayKey: String, fill: Bool) async throws -> [String: Any] {
+    func move(pid: Int32, window: UInt32, to displayID: CGDirectDisplayID, displayKey: String, fill: Bool,
+              fontSteps: Int = 0) async throws -> [String: Any] {
         try requireTrusted()
-        let area = Self.usableArea(displayID)
+        var area = Self.usableArea(displayID)
         let key = Self.key(pid: pid, window: window)
         let alreadyRecorded = placements[key] != nil
         // Look and remember the original place before changing anything.
@@ -546,19 +583,97 @@ final class PlatformWindows {
             placements[key]?.display = displayKey
             persist()
         }
-        let placed: CGRect? = await background {
+        let fitsVirtual = fill && isVirtualDisplay(displayID)
+        // Another window had widened the virtual display: start again from its base width.
+        if fitsVirtual, let wide = widened, wide.display == displayID, wide.window != key {
+            if await resizeDisplay(displayID, Int(wide.base.width), Int(wide.base.height)) {
+                widened = nil
+                area = await settledArea(displayID)
+            }
+        }
+        let firstArea = area
+        var placed: CGRect? = await background {
             guard let element = WindowAX.element(pid: pid, window: window) else { return nil }
             WindowAX.setFlag(element, WindowAX.fullScreenAttribute, false, seconds: 3)
             WindowAX.setFlag(element, kAXMinimizedAttribute, false, seconds: 3)
-            return WindowAX.place(element, in: area, fill: fill)
+            return WindowAX.place(element, in: firstArea, fill: fill)
+        }
+        // The app will not get as small as the screen (its minimum size):
+        // switch the virtual display to a wider mode of the same shape, so the
+        // window still fits whole and the picture just gets smaller, instead
+        // of the window running off the edge. Capped at twice the base width.
+        if fitsVirtual, let now = placed, now.width > area.width + 2 || now.height > area.height + 2,
+           let wider = Self.widerMode(current: CGDisplayBounds(displayID).size, base: widened?.base,
+                                      need: max(now.width / area.width, now.height / area.height)) {
+            let base = widened?.base ?? CGDisplayBounds(displayID).size
+            if await resizeDisplay(displayID, wider.width, wider.height) {
+                widened = (display: displayID, base: base, window: key)
+                area = await settledArea(displayID)
+                let secondArea = area
+                placed = await background {
+                    guard let element = WindowAX.element(pid: pid, window: window) else { return nil }
+                    return WindowAX.place(element, in: secondArea, fill: fill)
+                }
+            }
         }
         if placed != nil { await bringToFront(pid: pid, window: window) }
         guard let placed else {
             if !alreadyRecorded { placements[key] = nil; persist() }
             throw PlatformError("The app did not let TailRemote move that window.", status: 409)
         }
+        // Larger text for terminals and code editors on a phone, undone on Put back.
+        if !alreadyRecorded, fontSteps != 0,
+           FontZoom.supports(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) {
+            let steps = max(-4, min(8, fontSteps))
+            _ = await background { () -> Bool in
+                FontZoom.press(pid: pid, steps: steps)
+                return true
+            }
+            placements[key]?.zoom = steps
+            persist()
+        }
         let frame: [String: Double] = ["x": placed.minX, "y": placed.minY, "width": placed.width, "height": placed.height]
         return ["pid": Int(pid), "window": Int(window), "display": displayKey, "frame": frame] as [String: Any]
+    }
+
+    // MARK: Wider modes
+
+    /// Changes the logical size of a display (the virtual one); set by the host controller.
+    var resizeDisplay: @MainActor (CGDirectDisplayID, Int, Int) async -> Bool = { _, _, _ in false }
+    /// Whether a display is TailRemote's virtual display; set by the host controller.
+    var isVirtualDisplay: @MainActor (CGDirectDisplayID) -> Bool = { _ in false }
+    /// The virtual display was widened for this window; base is the size before.
+    private var widened: (display: CGDirectDisplayID, base: CGSize, window: String)?
+
+    /// Forget a widened mode, because someone set the display's size directly
+    /// (for example the phone refitting after a rotation).
+    func clearWidened() { widened = nil }
+
+    /// The narrowest wider mode, in steps of 10 points, that gives the window
+    /// `need` times the room it has now; same aspect ratio; at most twice the
+    /// base width. Nil when no wider mode is possible.
+    static func widerMode(current: CGSize, base: CGSize?, need: CGFloat) -> (width: Int, height: Int)? {
+        guard current.width > 0, current.height > 0, need > 1 else { return nil }
+        let ratio = current.height / current.width
+        let limit = (base ?? current).width * 2
+        var width = ((current.width * need * 1.02) / 10).rounded(.up) * 10
+        width = min(width, limit, 4096, (4096 / ratio).rounded(.down))
+        width = (width / 2).rounded(.down) * 2
+        guard width > current.width + 1 else { return nil }
+        let height = ((width * ratio) / 2).rounded() * 2
+        return (Int(width), Int(height))
+    }
+
+    /// Usable area after a mode change, once macOS has published the new size.
+    private func settledArea(_ id: CGDirectDisplayID) async -> CGRect {
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        return Self.usableArea(id)
+    }
+
+    /// Goes back to the base width when the window it was widened for leaves.
+    private func unwiden(ifFor key: String?) async {
+        guard let wide = widened, key == nil || wide.window == key else { return }
+        if await resizeDisplay(wide.display, Int(wide.base.width), Int(wide.base.height)) { widened = nil }
     }
 
     /// Brings a window to the front where it is.
@@ -626,8 +741,13 @@ final class PlatformWindows {
         let key = Self.key(pid: pid, window: window)
         guard let placement = placements[key] else { return false }
         let target = placement.restoreFrame(shift: currentShift())
+        let zoom = placement.zoom ?? 0
         let done: Bool = await background {
             guard let element = WindowAX.element(pid: pid, window: window) else { return false }
+            if zoom != 0 {
+                WindowAX.raise(element)
+                FontZoom.press(pid: pid, steps: -zoom)
+            }
             WindowAX.setPosition(element, target.origin)
             WindowAX.setSize(element, target.size)
             WindowAX.setPosition(element, target.origin)
@@ -638,6 +758,7 @@ final class PlatformWindows {
         // Gone windows are dropped too: there is nothing left to put back.
         placements[key] = nil
         persist()
+        await unwiden(ifFor: key)
         return done
     }
 
@@ -648,6 +769,7 @@ final class PlatformWindows {
         for placement in targets {
             if await restore(pid: placement.pid, window: placement.window) { count += 1 }
         }
+        await unwiden(ifFor: nil)
         return count
     }
 
@@ -666,6 +788,7 @@ final class PlatformWindows {
         var displayID: CGDirectDisplayID
         var key: String
         var fill: Bool
+        var fontSteps: Int = 0
     }
 
     private(set) var follow: FollowTarget?
@@ -729,7 +852,8 @@ final class PlatformWindows {
         // The first look at an app only learns its windows.
         guard let seen, let previous, previous.pid == pid, previous.window != focused,
               previous.onTarget, !snapshot.onTarget, !seen.contains(focused) else { return }
-        if (try? await move(pid: pid, window: focused, to: target.displayID, displayKey: target.key, fill: target.fill)) != nil {
+        if (try? await move(pid: pid, window: focused, to: target.displayID, displayKey: target.key,
+                             fill: target.fill, fontSteps: target.fontSteps)) != nil {
             lastFocus = (pid: pid, window: focused, onTarget: true)
         }
     }
@@ -739,7 +863,8 @@ final class PlatformWindows {
     /// Opens an app and puts its window on `displayID`: a new window when one
     /// appears, otherwise the app's front window. Waits up to 30 seconds for
     /// a launching app and 10 seconds for one already running.
-    func open(bundleID: String, to displayID: CGDirectDisplayID, displayKey: String, fill: Bool) async throws -> [String: Any] {
+    func open(bundleID: String, to displayID: CGDirectDisplayID, displayKey: String, fill: Bool,
+              fontSteps: Int = 0) async throws -> [String: Any] {
         try requireTrusted()
         guard let url = installedApps().first(where: { $0.bundleID == bundleID }).map({ URL(fileURLWithPath: $0.path) })
                 ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
@@ -771,7 +896,7 @@ final class PlatformWindows {
                 return (new: ids.first(where: { !knownIDs.contains($0) }), front: ids.first)
             }
             if let window = found.new {
-                return try await move(pid: pid, window: window, to: displayID, displayKey: displayKey, fill: fill)
+                return try await move(pid: pid, window: window, to: displayID, displayKey: displayKey, fill: fill, fontSteps: fontSteps)
                     .merging(["opened": true]) { current, _ in current }
             }
             fallback = found.front
@@ -780,7 +905,7 @@ final class PlatformWindows {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         if let window = fallback {
-            return try await move(pid: pid, window: window, to: displayID, displayKey: displayKey, fill: fill)
+            return try await move(pid: pid, window: window, to: displayID, displayKey: displayKey, fill: fill, fontSteps: fontSteps)
                 .merging(["opened": true]) { current, _ in current }
         }
         return ["pid": Int(pid), "opened": true, "window": NSNull()] as [String: Any]

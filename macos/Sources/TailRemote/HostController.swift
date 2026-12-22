@@ -21,6 +21,21 @@ final class HostController {
     init(displays: PlatformDisplays? = nil) {
         self.displays = displays ?? PlatformDisplays()
         windows.currentShift = { [mainDisplay] in mainDisplay.shift }
+        windows.isVirtualDisplay = { [weak self] id in
+            self?.displays.resolve("virtual") == id
+        }
+        // Wider modes for windows that will not fit: same shape, same scale.
+        windows.resizeDisplay = { [weak self] id, width, height in
+            guard let self, self.displays.resolve("virtual") == id else { return false }
+            let hiDPI = CGDisplayCopyDisplayMode(id).map { $0.pixelWidth > $0.width } ?? true
+            do {
+                try await self.displays.match(id, width: width, height: height, hiDPI: hiDPI)
+                await self.media.refreshDisplayGeometry(displayID: id)
+                return true
+            } catch {
+                return false
+            }
+        }
     }
 
     /// Re-checks whether the virtual display should be the main display

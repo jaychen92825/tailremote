@@ -5,7 +5,7 @@ import ApplicationServices
 //   GET  /api/windows            running apps with their windows
 //   GET  /api/apps               installed apps
 //   GET  /api/apps/icon?bundle=  app icon (PNG)
-//   POST /api/windows/move       {pid, window, display?, fill?}
+//   POST /api/windows/move       {pid, window, display?, fill?, fontSteps?}
 //   POST /api/windows/focus      {pid, window}
 //   POST /api/windows/restore    {pid, window} or {display} or {all: true}
 //   POST /api/apps/open          {bundleID, display?, fill?}
@@ -66,7 +66,9 @@ extension HostController {
             let ref = try windowRef(body)
             let target = try displayTarget(try JSONObject.optString(body, "display"))
             let fill = try JSONObject.optBool(body, "fill") ?? false
-            let moved = try await windows.move(pid: ref.pid, window: ref.window, to: target.id, displayKey: target.key, fill: fill)
+            let fontSteps = try JSONObject.optInt(body, "fontSteps") ?? 0
+            let moved = try await windows.move(pid: ref.pid, window: ref.window, to: target.id, displayKey: target.key,
+                                               fill: fill, fontSteps: fontSteps)
             return try .json(moved)
         case ("POST", "/api/windows/focus"):
             let ref = try windowRef(try JSONObject.decode(req.body))
@@ -94,10 +96,11 @@ extension HostController {
             if enabled {
                 let target = try displayTarget(try JSONObject.optString(body, "display"))
                 let fill = try JSONObject.optBool(body, "fill") ?? false
+                let fontSteps = try JSONObject.optInt(body, "fontSteps") ?? 0
                 guard AXIsProcessTrusted() else {
                     throw PlatformError("TailRemote needs Accessibility access to move windows.", status: 403)
                 }
-                windows.setFollow(.init(displayID: target.id, key: target.key, fill: fill))
+                windows.setFollow(.init(displayID: target.id, key: target.key, fill: fill, fontSteps: fontSteps))
             } else {
                 windows.setFollow(nil)
             }
@@ -118,7 +121,9 @@ extension HostController {
             }
             let target = try displayTarget(try JSONObject.optString(body, "display"))
             let fill = try JSONObject.optBool(body, "fill") ?? false
-            let opened = try await windows.open(bundleID: bundleID, to: target.id, displayKey: target.key, fill: fill)
+            let fontSteps = try JSONObject.optInt(body, "fontSteps") ?? 0
+            let opened = try await windows.open(bundleID: bundleID, to: target.id, displayKey: target.key,
+                                                fill: fill, fontSteps: fontSteps)
             return try .json(opened)
         default:
             return nil

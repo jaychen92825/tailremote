@@ -111,6 +111,10 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   // The panel only exists on phones and tablets: a moved window takes the
   // whole screen there, whatever the input mode.
   const fill = () => true;
+  // Larger text in terminals and code editors on a phone (two Command-plus
+  // steps, as Snug does); tablets keep the app's size. The host undoes it on
+  // Put back and only sends it to apps where Command-plus means text size.
+  const fontSteps = () => (Math.min(screen.width, screen.height) < 600 ? 2 : 0);
 
   async function act(button, fn, closeAfter = true) {
     if (busy) return;
@@ -134,13 +138,13 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   }
 
   const moveHere = (app, win) => (b) => act(b, () =>
-    api('/api/windows/move', 'POST', { pid: app.pid, window: win.id, display: displayId(), fill: fill() }));
+    api('/api/windows/move', 'POST', { pid: app.pid, window: win.id, display: displayId(), fill: fill(), fontSteps: fontSteps() }));
   const focus = (app, win) => (b) => act(b, () =>
     api('/api/windows/focus', 'POST', { pid: app.pid, window: win.id }));
   const putBack = (app, win) => (b) => act(b, () =>
     api('/api/windows/restore', 'POST', { pid: app.pid, window: win.id }));
   const openHere = (bundleID) => (b) => act(b, () =>
-    api('/api/apps/open', 'POST', { bundleID, display: displayId(), fill: fill() }));
+    api('/api/apps/open', 'POST', { bundleID, display: displayId(), fill: fill(), fontSteps: fontSteps() }));
 
   function placeLabel(place) {
     if (place === 'here') return t('apps.thisScreen');
@@ -223,7 +227,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       check.type = 'checkbox';
       check.checked = Boolean(follow && follow === displayId());
       check.onchange = () => act(null, async () => {
-        const result = await api('/api/windows/follow', 'POST', { enabled: check.checked, display: displayId(), fill: fill() });
+        const result = await api('/api/windows/follow', 'POST', { enabled: check.checked, display: displayId(), fill: fill(), fontSteps: fontSteps() });
         follow = result.follow ?? null;
       }, false);
       label.append(check, el('span', t('apps.follow')));

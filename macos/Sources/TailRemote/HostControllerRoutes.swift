@@ -439,6 +439,8 @@ extension HostController {
         } else {
             throw PlatformError("Supply width, height and hiDPI, or request restore.", status: 400)
         }
+        // Someone set this display's size on purpose; a widened mode no longer applies.
+        windows.clearWidened()
         try await runDisplayMutation {
             if let target {
                 try await displays.match(
