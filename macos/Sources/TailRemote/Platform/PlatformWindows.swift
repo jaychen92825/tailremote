@@ -143,6 +143,15 @@ enum WindowAX {
         set(element, kAXMainAttribute, kCFBooleanTrue)
     }
 
+    /// Asks the app to become the active app through accessibility. Unlike
+    /// NSRunningApplication.activate, this is not refused because TailRemote
+    /// itself is not the active app (macOS 14 and later only let the active
+    /// app hand activation on, and a tap from the phone never makes
+    /// TailRemote active).
+    static func makeFrontmost(pid: pid_t) {
+        set(application(pid), kAXFrontmostAttribute, kCFBooleanTrue)
+    }
+
     /// Moves and resizes `element` into `area` (global, top-left origin).
     /// fill: take the whole area; otherwise keep the size, capped to the
     /// area, and center it. Returns the frame read back.
@@ -152,11 +161,25 @@ enum WindowAX {
             ? area.size
             : CGSize(width: min(current.width, area.width), height: min(current.height, area.height))
         let origin = CGPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2)
-        // Move first so the size is not clamped by the old display, then size,
-        // then position again because some apps adjust their origin on resize.
+        // Move first, because macOS caps a window's size to the display it is
+        // on: sized while still on the Mac's screen, a window cannot grow
+        // taller than that screen, so a tall portrait phone screen would only
+        // get the right width. The move takes a moment to land, so size again
+        // until the frame reads back right (or the app stops it growing).
         setPosition(element, CGPoint(x: area.minX, y: area.minY))
+        Thread.sleep(forTimeInterval: 0.05)
         setSize(element, size)
         setPosition(element, origin)
+        for _ in 0..<5 {
+            guard let now = frame(element) else { break }
+            let sizeOK = abs(now.width - size.width) <= 2 && abs(now.height - size.height) <= 2
+            let spotOK = abs(now.minX - origin.x) <= 2 && abs(now.minY - origin.y) <= 2
+            if sizeOK && spotOK { break }
+            Thread.sleep(forTimeInterval: 0.1)
+            setPosition(element, origin)
+            setSize(element, size)
+            setPosition(element, origin)
+        }
         guard let placed = frame(element) else { return nil }
         // An app with a minimum size larger than the area: keep it on screen,
         // anchored at the area's top-left corner.
@@ -527,11 +550,9 @@ final class PlatformWindows {
             guard let element = WindowAX.element(pid: pid, window: window) else { return nil }
             WindowAX.setFlag(element, WindowAX.fullScreenAttribute, false, seconds: 3)
             WindowAX.setFlag(element, kAXMinimizedAttribute, false, seconds: 3)
-            let frame = WindowAX.place(element, in: area, fill: fill)
-            WindowAX.raise(element)
-            return frame
+            return WindowAX.place(element, in: area, fill: fill)
         }
-        NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+        if placed != nil { await bringToFront(pid: pid, window: window) }
         guard let placed else {
             if !alreadyRecorded { placements[key] = nil; persist() }
             throw PlatformError("The app did not let TailRemote move that window.", status: 409)
@@ -546,11 +567,57 @@ final class PlatformWindows {
         let ok: Bool = await background {
             guard let element = WindowAX.element(pid: pid, window: window) else { return false }
             WindowAX.setFlag(element, kAXMinimizedAttribute, false, seconds: 3)
-            WindowAX.raise(element)
             return true
         }
         guard ok else { throw PlatformError("That window is no longer available.", status: 404) }
-        NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+        await bringToFront(pid: pid, window: window)
+    }
+
+    /// Makes the window the front window of the active app. Tries, in order:
+    /// raise plus accessibility "frontmost", then NSRunningApplication, then a
+    /// Launch Services reopen (what clicking the Dock icon does). Each step is
+    /// checked against the actual frontmost app, and the window is raised
+    /// again at the end because activating an app can bring another of its
+    /// windows forward.
+    func bringToFront(pid: Int32, window: UInt32) async {
+        await raiseWindow(pid: pid, window: window)
+        _ = await background { () -> Bool in
+            WindowAX.makeFrontmost(pid: pid)
+            return true
+        }
+        await raiseWindow(pid: pid, window: window)
+        if await isFrontmost(pid) { return }
+        let app = NSRunningApplication(processIdentifier: pid)
+        app?.activate(options: [.activateAllWindows])
+        if await isFrontmost(pid) {
+            await raiseWindow(pid: pid, window: window)
+            return
+        }
+        if let url = app?.bundleURL {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            configuration.createsNewApplicationInstance = false
+            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+            _ = await isFrontmost(pid)
+            await raiseWindow(pid: pid, window: window)
+        }
+    }
+
+    private func raiseWindow(pid: Int32, window: UInt32) async {
+        _ = await background { () -> Bool in
+            guard let element = WindowAX.element(pid: pid, window: window) else { return false }
+            WindowAX.raise(element)
+            return true
+        }
+    }
+
+    /// Whether `pid` is the frontmost app after a short wait for activation to land.
+    private func isFrontmost(_ pid: Int32) async -> Bool {
+        for _ in 0..<4 {
+            try? await Task.sleep(nanoseconds: 75_000_000)
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return true }
+        }
+        return false
     }
 
     /// Puts a moved window back. Returns false when it was never moved or is gone.

@@ -108,7 +108,9 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   content.append(box);
 
   const displayId = () => getDisplay()?.id;
-  const fill = () => getPrefs()?.touch === 'touchscreen';
+  // The panel only exists on phones and tablets: a moved window takes the
+  // whole screen there, whatever the input mode.
+  const fill = () => true;
 
   async function act(button, fn, closeAfter = true) {
     if (busy) return;
