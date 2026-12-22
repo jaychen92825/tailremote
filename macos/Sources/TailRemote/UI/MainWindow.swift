@@ -358,10 +358,13 @@ final class HubViewController: NSViewController {
         ]
         remoteUnlockCheckbox.attributedTitle = NSAttributedString(string: lang.t("footer.remoteUnlock"), attributes: checkboxAttrs)
         remoteUnlockCheckbox.state = state.lockScreenAccess ? .on : .off
-        remoteUnlockCheckbox.toolTip = lang.t("footer.remoteUnlockHelp")
+        remoteUnlockCheckbox.toolTip = AppIdentity.isTouchExperiment ? "Remote Unlock is reserved for the officially signed app." : lang.t("footer.remoteUnlockHelp")
+        remoteUnlockCheckbox.isEnabled = !AppIdentity.isTouchExperiment
 
         launchAtLoginCheckbox.attributedTitle = NSAttributedString(string: lang.t("footer.launchAtLogin"), attributes: checkboxAttrs)
         launchAtLoginCheckbox.state = state.launchAtLogin ? .on : .off
+        launchAtLoginCheckbox.isEnabled = !AppIdentity.isTouchExperiment
+        if AppIdentity.isTouchExperiment { launchAtLoginCheckbox.toolTip = "Launch the Touch experiment manually after quitting the original app." }
 
         notifyDesiredHeight()
     }

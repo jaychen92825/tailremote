@@ -114,3 +114,21 @@ Before using in production, verify on a physical phone and real host: Chrome/
 Safari scrolling and inertia, Finder file drag, text selection through
 hold-and-drag, right-click, zoom in/out, screen switching, connection loss,
 and mode switching. Compare both legacy modes as a regression check.
+
+### macOS Touch experimental bundle
+
+For a local build that can be installed alongside the official application without
+sharing its macOS privacy identity, use:
+
+```sh
+SIGN_IDENTITY=- TOUCH_EXPERIMENT_VERSION=2.4.1 ./macos/build.sh --touch-experiment
+```
+
+The output is `macos/.build/TailRemote Touch.app` (bundle ID
+`io.github.jaychen92825.tailremote.touch`). Install and open this bundle, then
+grant its own Screen Recording and Accessibility permissions in System Settings.
+An ad-hoc signed rebuild may require renewed consent. Do not reset or alter the
+official app's privacy grants. Official updates, automatic launch at login, and
+the privileged Remote Unlock daemon are disabled for the experiment. Both editions
+can remain installed, but run only one at a time: they share the host port and
+existing network configuration.

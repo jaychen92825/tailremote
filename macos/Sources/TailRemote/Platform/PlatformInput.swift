@@ -172,7 +172,7 @@ final class PlatformInputSession: NSObject {
 
     /// The session selects the display. Coordinates are normalized within its captured image.
     func handle(_ data: Data) {
-        if IsSecureEventInputEnabled(),
+        if !AppIdentity.isTouchExperiment, IsSecureEventInputEnabled(),
            PrivilegedInputClient.shared.forward(sessionID: sessionID, display: display, data: data) {
             forwardedToDaemon = true
             return

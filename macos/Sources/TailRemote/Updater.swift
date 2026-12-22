@@ -37,6 +37,7 @@ final class AppUpdater {
         self.makeSessionConfiguration = makeSessionConfiguration
         self.executableURLProvider = executableURLProvider
         self.cachedInitialVersion = InstalledAppBundle.resolve(executableURL: executableURLProvider())?.version
+            ?? (AppIdentity.isTouchExperiment ? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String : nil)
     }
 
     func remoteStatusPayload() -> [String: Any] {
@@ -101,7 +102,7 @@ final class AppUpdater {
     }
 
     func startAutomaticChecks() {
-        guard periodicTimer == nil else { return }
+        guard !AppIdentity.isTouchExperiment, periodicTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + .seconds(6), repeating: .seconds(24 * 60 * 60), leeway: .seconds(60))
         timer.setEventHandler { [weak self] in
@@ -121,6 +122,10 @@ final class AppUpdater {
         showAlerts: Bool = true,
         completion: (@MainActor (String?) -> Void)? = nil
     ) {
+        if AppIdentity.isTouchExperiment {
+            completion?(manual ? "Official updates are disabled in the Touch experimental app." : nil)
+            return
+        }
         switch state {
         case .checking, .downloading, .verifying, .installing:
             completion?(nil)

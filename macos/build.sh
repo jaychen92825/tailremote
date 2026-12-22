@@ -4,11 +4,13 @@ cd "$(dirname "$0")"
 
 configuration=${CONFIGURATION:-release}
 ui_test=${TAILREMOTE_UI_TEST:-0}
+touch_experiment=0
 for arg in "$@"; do
     case "$arg" in
         --release) configuration=release ;;
         --debug) configuration=debug ;;
         --ui-test) ui_test=1 ;;
+        --touch-experiment) touch_experiment=1 ;;
         *)
             echo "Unknown argument: $arg" >&2
             exit 2
@@ -71,13 +73,24 @@ export TAILREMOTE_SKIP_WEBRTC=1
 swift build -c "$configuration" --arch "$arch" --product TailRemote "${build_flags[@]}"
 products=$(swift build -c "$configuration" --arch "$arch" --show-bin-path)
 app="$PWD/.build/TailRemote.app"
+if [[ "$touch_experiment" == "1" ]]; then app="$PWD/.build/TailRemote Touch.app"; fi
 
 rm -rf "$app/Contents/Frameworks"
 mkdir -p "$app/Contents/"{MacOS,Resources,Library/LaunchDaemons}
 cp Packaging/Info.plist "$app/Contents/Info.plist"
 rm -f "$app/Contents/Resources/Assets.car"
 cp Packaging/TailRemote.icns "$app/Contents/Resources/"
-cp Packaging/com.reddawn.tailremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"
+if [[ "$touch_experiment" == "1" ]]; then
+    plist="$app/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.jaychen92825.tailremote.touch' "$plist"
+    /usr/libexec/PlistBuddy -c 'Set :CFBundleName TailRemote Touch' "$plist"
+    /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName TailRemote Touch' "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TOUCH_EXPERIMENT_VERSION:-2.4.0}" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TOUCH_EXPERIMENT_VERSION:-2.4.0}" "$plist"
+    rm -f "$app/Contents/Library/LaunchDaemons/com.reddawn.tailremote.daemon.plist"
+else
+    cp Packaging/com.reddawn.tailremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"
+fi
 cp "$products/TailRemote" "$app/Contents/MacOS/"
 rsync -a --delete ../web/ "$app/Contents/Resources/Web/"
 
