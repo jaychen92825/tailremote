@@ -81,6 +81,7 @@ final class HostController {
         engine.onAllSessionsClosed = { [weak self] in
             // Nobody is looking at the target display any more.
             self?.windows.setFollow(nil)
+            self?.windows.setAutoFit(displayKey: nil)
             self?.scheduleDisplayRestore()
         }
         engine.onSessionCountChanged = { [weak self] count in

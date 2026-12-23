@@ -805,8 +805,20 @@ final class PlatformWindows {
         fitTimer = timer
     }
 
+    /// Touch mode on a phone or tablet: the window in front on the virtual
+    /// display is filled even when it was never moved with the app manager
+    /// (it was already there, or opened there), the way Snug fills whatever
+    /// window is shown on a touch screen. Set by the viewer while it is in
+    /// touch mode on the virtual display; nil turns it off.
+    private(set) var autoFit: (key: String, fontSteps: Int)?
+
+    func setAutoFit(displayKey: String?, fontSteps: Int = 0) {
+        autoFit = displayKey.map { (key: $0, fontSteps: fontSteps) }
+        if autoFit != nil { ensureFitWatch() }
+    }
+
     private func fitTick() async {
-        guard placements.values.contains(where: { $0.filled == true }) else {
+        guard autoFit != nil || placements.values.contains(where: { $0.filled == true }) else {
             fitTimer?.invalidate()
             fitTimer = nil
             fittedWindow = nil
@@ -818,6 +830,14 @@ final class PlatformWindows {
         let found: (id: UInt32, frame: CGRect?)? = await background { WindowAX.focusedWindow(pid: pid) }
         guard let focused = found?.id else { return }
         let key = Self.key(pid: pid, window: focused)
+        if placements[key] == nil, let auto = autoFit, let target = resolveDisplay(auto.key), isVirtualDisplay(target),
+           let frame = found?.frame, CGDisplayBounds(target).contains(CGPoint(x: frame.midX, y: frame.midY)), !fitBusy {
+            // A window on the virtual display that was never placed: take it
+            // over and fill it (Put back returns it to where it was).
+            _ = try? await move(pid: pid, window: focused, to: target, displayKey: auto.key, fill: true,
+                                fontSteps: auto.fontSteps)
+            return
+        }
         guard let placement = placements[key], placement.filled == true,
               let displayID = resolveDisplay(placement.display), isVirtualDisplay(displayID), !fitBusy else { return }
         var retries = 0

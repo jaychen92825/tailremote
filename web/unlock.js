@@ -101,92 +101,110 @@ async function finishUnlock(assertion) {
   });
 }
 
-// Wires the toolbar button. One button, by state: off on the Mac -> explain;
-// this device not set up -> set it up (the system sheet is the confirmation);
-// set up -> unlock; when the Mac answers that it isn't locked, offer to
-// remove this device.
-export function installUnlock({ button, getHost, showToast, every = 15000 }) {
-  if (!button) return { refresh() {} };
+// Two controls. When the Mac shows its Lock Screen and this device is set
+// up, an unlock button sits over the remote picture; one tap brings up Face
+// ID or the fingerprint and the Mac types the saved password. The toolbar
+// button is only for setting this device up (shown until it is set up).
+// Removing devices is on the Mac (menu bar, Face ID Unlock).
+export function installUnlock({ button, overlay, getHost, isConnected = () => true, showToast, every = 3000 }) {
+  if (!button && !overlay) return { refresh() {} };
   let busy = false;
-  let prepared = null; // { status, mine, create, get, at }
+  let status = null;
+  let mine = '';
+  let create = null; // { options, at }
+  let get = null;    // { options, at }
   let timer = 0;
+  let polling = false;
+  const FRESH = 60000;
 
-  async function prepare() {
+  function render() {
+    const supported = getHost()?.platform === 'macos' && unlockSupported();
+    if (button) button.hidden = !supported || Boolean(mine);
+    if (overlay) overlay.hidden = !(supported && status?.enabled && mine && status?.locked && isConnected());
+  }
+
+  async function poll() {
+    if (polling) return;
+    polling = true;
     try {
-      const status = await api('/api/unlock');
-      let mine = storedId();
+      status = await api('/api/unlock');
+      mine = storedId();
       if (mine && !(status.devices || []).some((d) => d.id === mine)) {
         storeId('');
         mine = '';
       }
-      let create = null;
-      let get = null;
-      if (status.enabled && !mine && !status.locked) create = await api('/api/unlock/register/options', 'POST', { name: deviceName() });
-      if (status.enabled && mine) get = await api('/api/unlock/options', 'POST', {});
-      prepared = { status, mine, create, get, at: Date.now() };
+      const now = Date.now();
+      if (status.enabled && !mine && !status.locked && (!create || now - create.at > FRESH)) {
+        create = { options: await api('/api/unlock/register/options', 'POST', { name: deviceName() }), at: Date.now() };
+      }
+      if (status.enabled && mine && status.locked && (!get || now - get.at > FRESH)) {
+        get = { options: await api('/api/unlock/options', 'POST', {}), at: Date.now() };
+      }
     } catch {
-      prepared = null;
+      // Keep the last state; try again on the next look.
+    } finally {
+      polling = false;
+      render();
     }
   }
 
   function refresh() {
-    const show = getHost()?.platform === 'macos' && unlockSupported();
-    button.hidden = !show;
-    if (show && !timer) {
-      prepare();
+    const supported = getHost()?.platform === 'macos' && unlockSupported();
+    if (supported && !timer) {
+      poll();
       timer = setInterval(() => {
-        if (!button.hidden && document.visibilityState === 'visible' && !busy) prepare();
+        if (document.visibilityState === 'visible' && !busy) poll();
       }, every);
-    } else if (!show && timer) {
+    } else if (!supported && timer) {
       clearInterval(timer);
       timer = 0;
     }
+    render();
   }
 
-  button.onclick = async () => {
+  async function guarded(fn) {
     if (busy) return;
-    const p = prepared && Date.now() - prepared.at < 100000 ? prepared : null;
     busy = true;
-    button.disabled = true;
+    if (button) button.disabled = true;
+    if (overlay) overlay.disabled = true;
     try {
-      if (!p) {
-        await prepare();
-        showToast(t('unlock.tapAgain'), 4000);
-      } else if (!p.status.enabled) {
-        showToast(t('unlock.offOnMac'), 6000);
-      } else if (!p.mine) {
-        if (p.status.locked || !p.create) {
-          showToast(t('unlock.setupWhileUnlocked'), 6000);
-        } else {
-          const credential = await navigator.credentials.create(creationOptions(p.create));
-          await finishSetup(credential);
-          showToast(t('unlock.setupDone'), 5000);
-        }
-      } else if (p.get) {
-        // The lock state read a few seconds ago may be old, so always try;
-        // the Mac refuses (409) when it isn't locked.
-        const assertion = await navigator.credentials.get(requestOptions(p.get, p.mine));
-        try {
-          await finishUnlock(assertion);
-          showToast(t('unlock.sent'), 4000);
-        } catch (err) {
-          if (err?.detail !== "The Mac isn't locked." || !confirm(t('unlock.confirmRemove'))) throw err;
-          await api('/api/unlock/remove', 'POST', { id: p.mine });
-          storeId('');
-          showToast(t('unlock.removed'), 4000);
-        }
-      }
+      await fn();
     } catch (err) {
       if (err?.name === 'NotAllowedError' || err?.name === 'AbortError') showToast(t('unlock.cancelled'), 4000);
       else showToast(err?.message || String(err), 6000);
     } finally {
       busy = false;
-      button.disabled = false;
-      prepared = null;
-      prepare();
+      if (button) button.disabled = false;
+      if (overlay) overlay.disabled = false;
+      poll();
     }
-  };
+  }
+
+  // Safari only shows the Face ID sheet when the call comes straight from the
+  // tap, so the options were fetched ahead of time; nothing is awaited first.
+  if (button) {
+    button.onclick = () => guarded(async () => {
+      if (!status?.enabled) return showToast(t('unlock.offOnMac'), 6000);
+      if (status.locked) return showToast(t('unlock.setupWhileUnlocked'), 6000);
+      const ready = create && Date.now() - create.at < FRESH * 1.6 ? create : null;
+      create = null;
+      if (!ready) return showToast(t('unlock.tapAgain'), 4000);
+      const credential = await navigator.credentials.create(creationOptions(ready.options));
+      await finishSetup(credential);
+      mine = storedId();
+      showToast(t('unlock.setupDone'), 5000);
+    });
+  }
+  if (overlay) {
+    overlay.onclick = () => guarded(async () => {
+      const ready = get && Date.now() - get.at < FRESH * 1.6 ? get : null;
+      get = null;
+      if (!ready) return showToast(t('unlock.tapAgain'), 4000);
+      const assertion = await navigator.credentials.get(requestOptions(ready.options, mine));
+      await finishUnlock(assertion);
+      showToast(t('unlock.sent'), 4000);
+    });
+  }
   refresh();
   return { refresh };
 }
-

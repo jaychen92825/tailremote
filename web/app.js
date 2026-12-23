@@ -155,7 +155,13 @@ function startViewer() {
   };
 
   function refreshBadges() {
-    unlockUi ??= installUnlock({ button: $('unlockButton'), getHost: () => host, showToast: (msg, ms) => transfer?.showToast(msg, ms) });
+    unlockUi ??= installUnlock({
+      button: $('unlockButton'),
+      overlay: $('unlockOverlay'),
+      getHost: () => host,
+      isConnected: () => getCurrent()?.pc?.connectionState === 'connected',
+      showToast: (msg, ms) => transfer?.showToast(msg, ms),
+    });
     unlockUi.refresh();
     const appsButton = $('appsButton');
     if (appsButton) appsButton.hidden = !touchViewer || host?.platform !== 'macos';
@@ -719,7 +725,21 @@ function startViewer() {
     clearTimeout(touchFitTimer);
     touchFitTimer = setTimeout(applyTouchFit, delay);
   }
+  // Touch mode on the virtual display: ask the Mac to fill whatever window is
+  // in front there, also ones never moved with the app manager, so a window
+  // left wider than the screen (after switching from mouse mode) is fitted.
+  let autoFitSent = null;
+  function syncAutoFit() {
+    const want = touchViewer && prefs?.touch === 'touchscreen' && host?.platform === 'macos' && display?.isVirtual
+      ? display.id : '';
+    if (want === autoFitSent) return;
+    autoFitSent = want;
+    api('/api/windows/autofit', 'POST', want
+      ? { enabled: true, display: want, fontSteps: phoneViewer ? 2 : 0 }
+      : { enabled: false }).catch(() => { autoFitSent = null; });
+  }
   async function applyTouchFit() {
+    syncAutoFit();
     if (touchFitBusy) return scheduleTouchFit();
     if (!host || !display?.isVirtual) return;
     // The soft keyboard shrinks the stage; do not resize the host for it.

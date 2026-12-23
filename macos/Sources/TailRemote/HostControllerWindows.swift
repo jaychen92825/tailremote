@@ -11,6 +11,7 @@ import ApplicationServices
 //   POST /api/apps/open          {bundleID, display?, fill?}
 //   POST /api/windows/follow     {enabled, display?, fill?}  new windows follow to the display
 //   POST /api/main-display/auto  {enabled}  make the virtual display main while it is viewed
+//   POST /api/windows/autofit    {enabled, display?, fontSteps?}  fill the front window on the display (touch mode)
 //   POST /api/host-blank         {enabled}  cover the Mac's own screens while someone is connected
 //   POST /api/host-blank/picture {image: base64 JPEG or PNG, or null}  picture shown on the cover
 // display defaults to the virtual display.
@@ -109,6 +110,21 @@ extension HostController {
             }
             let state: [String: Any] = ["follow": windows.follow?.key as Any]
             return try .json(state)
+        case ("POST", "/api/windows/autofit"):
+            let body = try JSONObject.decode(req.body)
+            guard let enabled = try JSONObject.optBool(body, "enabled") else {
+                throw PlatformError("Supply enabled.", status: 400)
+            }
+            if enabled {
+                let target = try displayTarget(try JSONObject.optString(body, "display"))
+                guard AXIsProcessTrusted() else {
+                    throw PlatformError("TailRemote needs Accessibility access to move windows.", status: 403)
+                }
+                windows.setAutoFit(displayKey: target.key, fontSteps: try JSONObject.optInt(body, "fontSteps") ?? 0)
+            } else {
+                windows.setAutoFit(displayKey: nil)
+            }
+            return try .json(["autofit": windows.autoFit?.key as Any])
         case ("POST", "/api/main-display/auto"):
             let body = try JSONObject.decode(req.body)
             guard let enabled = try JSONObject.optBool(body, "enabled") else {

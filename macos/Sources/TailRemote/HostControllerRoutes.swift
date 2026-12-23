@@ -404,6 +404,7 @@ extension HostController {
         }
         // Put moved windows back first, or macOS piles them onto another display.
         if windows.follow?.key == id { windows.setFollow(nil) }
+        if windows.autoFit?.key == id { windows.setAutoFit(displayKey: nil) }
         mainDisplay.revertNow()
         _ = await windows.restoreAll(displayKey: id)
         try await runDisplayMutation {
