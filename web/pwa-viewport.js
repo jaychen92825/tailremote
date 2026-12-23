@@ -1,4 +1,4 @@
-// Home Screen web app on iOS: after switching back from another app, WebKit
+// Home Screen web app (iOS, and installed apps on Android): after switching back from another app, WebKit
 // sometimes lays the page out in a viewport shorter than the screen (by about
 // the status bar's height) and keeps it that way, so the whole picture gets
 // smaller. This is a WebKit bug (https://bugs.webkit.org/show_bug.cgi?id=313800);
@@ -44,6 +44,11 @@ export function installPwaViewport({
   const standalone = Boolean(win.navigator?.standalone) ||
     Boolean(win.matchMedia?.('(display-mode: standalone)').matches);
   if (!standalone) return { check() {} };
+  // On iOS the page is drawn edge to edge, so a full-width page should be as
+  // tall as the screen. Android keeps the system bars out of the page, so
+  // there only the tallest height seen counts.
+  const ios = /iP(hone|ad|od)/.test(win.navigator?.userAgent || '') ||
+    (win.navigator?.platform === 'MacIntel' && win.navigator?.maxTouchPoints > 1);
   const tallest = new Map(); // width -> tallest height
   const size = () => ({ width: Math.round(win.innerWidth || 0), height: Math.round(win.innerHeight || 0) });
 
@@ -55,7 +60,7 @@ export function installPwaViewport({
 
   function shrunk() {
     const { width, height } = size();
-    const best = Math.max(tallest.get(width) || 0, screenHeightFor(width, win.screen));
+    const best = Math.max(tallest.get(width) || 0, ios ? screenHeightFor(width, win.screen) : 0);
     return viewportShrunk({ standalone, width, height, tallest: best, keyboardOpen: keyboardOpen() });
   }
 

@@ -87,6 +87,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let headlessLaunch = CommandLine.arguments.contains("--headless")
         let loginLaunch = headlessLaunch || NSAppleEventManager.shared().currentAppleEvent?
             .paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == AEKeyword(keyAELaunchedAsLogInItem)
+        // Control-Option-Command-Escape on the Mac's own keyboard gives the
+        // screen back (cover off, main display back) if a viewer left without
+        // the Mac noticing.
+        let escapeKeys: NSEvent.ModifierFlags = [.control, .option, .command]
+        let onKey: (NSEvent) -> Void = { [weak self] event in
+            guard event.keyCode == 53,
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask).isSuperset(of: escapeKeys) else { return }
+            Task { @MainActor in self?.host.escapeFromMacKeyboard() }
+        }
+        NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: onKey)
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { onKey($0); return $0 }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Self.makeStatusBarIcon()
         statusItem.button?.toolTip = "TailRemote"

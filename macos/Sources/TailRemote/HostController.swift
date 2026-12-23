@@ -53,10 +53,31 @@ final class HostController {
     /// (only when the automatic main display setting is on), and which of the
     /// Mac's screens to cover (only when the blackout setting is on).
     func refreshMainDisplay() {
+        let count = media.sessionCount
+        // A new viewer connecting ends an escape from the Mac's keyboard.
+        if count > lastSessionCount { localEscape = false }
+        lastSessionCount = count
+        if localEscape {
+            mainDisplay.update(viewedVirtual: nil)
+            hostBlank.update(viewers: 0, viewed: [])
+            return
+        }
         let viewed = media.viewedDisplayIDs()
         let virtual = displays.resolve("virtual").flatMap { viewed.contains($0) ? $0 : nil }
         mainDisplay.update(viewedVirtual: virtual)
-        hostBlank.update(viewers: media.sessionCount, viewed: viewed)
+        hostBlank.update(viewers: count, viewed: viewed)
+    }
+
+    private var lastSessionCount = 0
+    /// Set by Control-Option-Command-Escape on the Mac: whoever sits at the Mac
+    /// gets the screen back (cover off, main display back) at once, until the
+    /// next viewer connects, even if a session that went away was never
+    /// noticed as closed.
+    private(set) var localEscape = false
+    func escapeFromMacKeyboard() {
+        localEscape = true
+        mainDisplay.revertNow()
+        hostBlank.releaseNow()
     }
     lazy var pasteAtAction: @MainActor (_ normX: Double, _ normY: Double, _ displayID: CGDirectDisplayID) async -> Bool = { [weak self] normX, normY, displayID in
         guard let self else { return false }

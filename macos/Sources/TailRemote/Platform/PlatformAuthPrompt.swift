@@ -32,14 +32,30 @@ enum PlatformAuthPrompt {
         let password: AXUIElement
     }
 
-    /// The system password dialog that passkey unlock may fill, if one is up.
-    static func find() -> Dialog? {
-        guard AXIsProcessTrusted(),
-              let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first(where: { !$0.isTerminated })
+    /// SecurityAgent's pid when it shows a window on screen right now. This
+    /// asks the window server only (cheap, never blocks), so the Accessibility
+    /// look into SecurityAgent, which can wait on it, runs only while a dialog
+    /// is really up. SecurityAgent stays running in the background after a
+    /// dialog, and the viewer asks every few seconds.
+    static func visibleAgentPID() -> pid_t? {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first(where: { !$0.isTerminated })
         else { return nil }
         let pid = app.processIdentifier
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return nil }
+        let shown = info.contains { window in
+            (window[kCGWindowOwnerPID as String] as? Int).map { pid_t($0) == pid } == true
+                && ((window[kCGWindowAlpha as String] as? Double) ?? 1) > 0
+                && ((window[kCGWindowBounds as String] as? [String: Any])?["Width"] as? Double ?? 0) > 40
+        }
+        return shown ? pid : nil
+    }
+
+    /// The system password dialog that passkey unlock may fill, if one is up.
+    static func find() -> Dialog? {
+        guard AXIsProcessTrusted(), let pid = visibleAgentPID() else { return nil }
         let axApp = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(axApp, 0.5)
+        AXUIElementSetMessagingTimeout(axApp, 0.25)
         guard let windows = attribute(axApp, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
         for window in windows {
             var names: [AXUIElement] = []
@@ -64,12 +80,9 @@ enum PlatformAuthPrompt {
     /// A SecurityAgent dialog showing its Touch ID view, with a "Use
     /// Password…" button and no password field yet.
     static func findTouchID() -> TouchIDView? {
-        guard AXIsProcessTrusted(),
-              let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first(where: { !$0.isTerminated })
-        else { return nil }
-        let pid = app.processIdentifier
+        guard AXIsProcessTrusted(), let pid = visibleAgentPID() else { return nil }
         let axApp = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(axApp, 0.5)
+        AXUIElementSetMessagingTimeout(axApp, 0.25)
         guard let windows = attribute(axApp, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
         for window in windows {
             var names: [AXUIElement] = []

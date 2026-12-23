@@ -122,6 +122,7 @@ final class TailRTCSession {
     private static let livenessPollIntervalNs: UInt64 = 1_000_000_000
     private static let connectedInactivityTimeoutNs: UInt64 = 7_500_000_000
     private static let handshakeTimeoutNs: UInt64 = 15_000_000_000
+    private static let silentPeerTimeoutNs: UInt64 = 45_000_000_000
 
     let encodeLock = NSLock()
     let packetizeLock = NSLock()
@@ -374,6 +375,9 @@ final class TailRTCSession {
         var lastRtcpRR: UInt64 = 0
         var lastFeedback: UInt64 = 0
         var sawPeerRTCP = false
+        // Set when the transport reports not connected after having been
+        // connected; the C callback for that doesn't always come.
+        var droppedSinceNs: UInt64 = 0
 
         livenessTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
@@ -390,8 +394,16 @@ final class TailRTCSession {
                         self.handleDisconnectedFromC()
                         return
                     }
+                    if self.connected {
+                        if droppedSinceNs == 0 { droppedSinceNs = nowNs }
+                        if nowNs - droppedSinceNs >= Self.connectedInactivityTimeoutNs {
+                            self.handleDisconnectedFromC()
+                            return
+                        }
+                    }
                     continue
                 }
+                droppedSinceNs = 0
 
                 let feedback = st.pli_count &+ st.fir_count &+ st.nack_count
                 if st.rtcp_rr_received != lastRtcpRR || feedback != lastFeedback {
@@ -408,6 +420,14 @@ final class TailRTCSession {
                 guard nowNs >= lastActivityNs else { continue }
                 let silentNs = nowNs - lastActivityNs
                 if sawPeerRTCP && silentNs >= Self.connectedInactivityTimeoutNs {
+                    self.handleDisconnectedFromC()
+                    return
+                }
+                // A viewer that never sent RTCP reports and has gone quiet for
+                // a long time (the phone app was closed or lost its network)
+                // must not keep the session, and what it holds (covered
+                // screens, the main display), forever.
+                if !sawPeerRTCP && silentNs >= Self.silentPeerTimeoutNs {
                     self.handleDisconnectedFromC()
                     return
                 }
