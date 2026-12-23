@@ -117,6 +117,10 @@ final class PlatformInputSession: NSObject {
     private var lastClickPoint: CGPoint = .zero
     private var lastClickCount: Int64 = 1
     private let postEvent: (CGEvent) -> Void
+    /// Called (at most every few seconds) when keyboard input is dropped by
+    /// macOS Secure Event Input; the argument names the app holding it.
+    var onSecureInputBlocked: ((String?) -> Void)?
+    private var lastSecureInputNotice: TimeInterval = -.infinity
 
     init(display: CGDirectDisplayID) {
         self.display = display
@@ -289,9 +293,11 @@ final class PlatformInputSession: NSObject {
             postEvent(event)
 
         case .key(let down, let mods, let isRepeat, let code):
+            if down { noteSecureInputIfBlocked() }
             postKey(code: code, down: down, modifiers: Int(mods), isRepeat: isRepeat)
 
         case .text(let text):
+            noteSecureInputIfBlocked()
             postText(text)
 
         case .magnify(let phase, let hasPos, let xRaw, let yRaw, let amount):
@@ -383,6 +389,26 @@ final class PlatformInputSession: NSObject {
             event.setIntegerValueField(.mouseEventDeltaY, value: deltaY)
         }
         return event
+    }
+
+    /// The Touch experiment has no privileged helper, so while any app holds
+    /// Secure Event Input (a focused password field, Terminal's Secure
+    /// Keyboard Entry, a password manager, sometimes a stuck prompt), macOS
+    /// silently drops the key events TailRemote posts. Say so to the viewer
+    /// instead of letting typing fail without a word.
+    private func noteSecureInputIfBlocked() {
+        guard AppIdentity.isTouchExperiment, IsSecureEventInputEnabled() else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastSecureInputNotice > 5 else { return }
+        lastSecureInputNotice = now
+        onSecureInputBlocked?(Self.secureInputOwnerName())
+    }
+
+    /// The app holding Secure Event Input, from the window server session.
+    static func secureInputOwnerName() -> String? {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+              let pid = (session["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value, pid > 0 else { return nil }
+        return NSRunningApplication(processIdentifier: pid)?.localizedName
     }
 
     private func postKey(code: String, down: Bool, modifiers: Int, isRepeat: Bool) {

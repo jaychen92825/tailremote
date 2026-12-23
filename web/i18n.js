@@ -85,6 +85,8 @@ const EN_DICT = {
   "toolbar.touchMode": "Touch",
   "toolbar.directMode": "Direct",
   "toolbar.inputModeAria": "Input mode: {mode}. Tap to switch.",
+  "input.secureInput": "The Mac is blocking typed text: an app has turned on secure input (for example a password field or Terminal's Secure Keyboard Entry).",
+  "input.secureInputBy": "The Mac is blocking typed text: {app} has turned on secure input. Close its password field or turn off its secure keyboard entry.",
   "apps.button": "Apps",
   "apps.title": "Apps",
   "apps.running": "Running",
@@ -211,6 +213,8 @@ const EN_DICT = {
 const TOUCH_MODE_DICT = {
   'zh-Hans': {
     'toolbar.touchMode': '触屏', 'toolbar.directMode': '直连', 'toolbar.inputModeAria': '输入模式：{mode}。轻点切换。',
+    'input.secureInput': 'Mac 拦截了键盘输入：有程序开启了安全输入（比如密码框或终端的「安全键盘输入」）。',
+    'input.secureInputBy': 'Mac 拦截了键盘输入：{app} 开启了安全输入。关掉它的密码框或「安全键盘输入」就能恢复。',
     'apps.button': '应用', 'apps.title': '应用', 'apps.running': '运行中', 'apps.all': '全部',
     'apps.search': '搜索应用和窗口', 'apps.thisScreen': '在此屏幕', 'apps.elsewhere': '在其他屏幕',
     'apps.minimized': '已最小化', 'apps.otherSpace': '在其他桌面',
@@ -224,6 +228,8 @@ const TOUCH_MODE_DICT = {
   },
   'zh-Hant': {
     'toolbar.touchMode': '觸控', 'toolbar.directMode': '直連', 'toolbar.inputModeAria': '輸入模式：{mode}。點一下切換。',
+    'input.secureInput': 'Mac 攔截了鍵盤輸入：有程式開啟了安全輸入（例如密碼欄或終端機的「安全鍵盤輸入」）。',
+    'input.secureInputBy': 'Mac 攔截了鍵盤輸入：{app} 開啟了安全輸入。關掉它的密碼欄或「安全鍵盤輸入」就能恢復。',
     'apps.button': '應用程式', 'apps.title': '應用程式', 'apps.running': '執行中', 'apps.all': '全部',
     'apps.search': '搜尋應用程式和視窗', 'apps.thisScreen': '在此螢幕', 'apps.elsewhere': '在其他螢幕',
     'apps.minimized': '已最小化', 'apps.otherSpace': '在其他桌面',
