@@ -66,6 +66,19 @@ export function touchFitTarget({ area, kind = 'phone', platform = 'macos', dpr =
   return { width, height: even(width * ratio), hiDPI: true };
 }
 
+// A change too small to be worth a new display mode: same width and scale,
+// height within 4%. Phone browsers grow and shrink the page by a few percent
+// as their toolbars slide in and out; switching modes for that restarts the
+// stream and makes every filled window refit, for no visible gain.
+export const MINOR_HEIGHT_CHANGE = 0.04;
+export function nearlySameFit(display, target, platform = 'macos') {
+  if (sameFit(display, target, platform)) return true;
+  if (!display || !target || platform !== 'macos') return false;
+  const hiDPI = (display.pixelWidth || display.width) > display.width;
+  return display.width === target.width && hiDPI === target.hiDPI &&
+    Math.abs(display.height - target.height) <= target.height * MINOR_HEIGHT_CHANGE;
+}
+
 export function sameFit(display, target, platform = 'macos') {
   if (!display || !target) return false;
   if (platform === 'windows') {

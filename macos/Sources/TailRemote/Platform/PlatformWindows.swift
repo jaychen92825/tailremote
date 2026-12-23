@@ -170,27 +170,26 @@ enum WindowAX {
         let size = fill
             ? area.size
             : CGSize(width: min(current.width, area.width), height: min(current.height, area.height))
-        let origin = CGPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2)
+        let target = CGRect(origin: CGPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2), size: size)
         // Move first, because macOS caps a window's size to the display it is
         // on: sized while still on the Mac's screen, a window cannot grow
         // taller than that screen, so a tall portrait phone screen would only
-        // get the right width. The move takes a moment to land, so size again
-        // until the frame reads back right (or the app stops it growing).
+        // get the right width.
         setPosition(element, CGPoint(x: area.minX, y: area.minY))
         Thread.sleep(forTimeInterval: 0.05)
-        setSize(element, size)
-        setPosition(element, origin)
-        for _ in 0..<5 {
-            guard let now = frame(element) else { break }
-            let sizeOK = abs(now.width - size.width) <= 2 && abs(now.height - size.height) <= 2
-            let spotOK = abs(now.minX - origin.x) <= 2 && abs(now.minY - origin.y) <= 2
-            if sizeOK && spotOK { break }
-            Thread.sleep(forTimeInterval: 0.1)
-            setPosition(element, origin)
-            setSize(element, size)
-            setPosition(element, origin)
+        var placed = settle(element, to: target)
+        // Some apps leave a window where it is when it is sent straight to a
+        // far display: put it on the main display first, then try again
+        // (Snug does the same).
+        if let now = placed, !area.contains(CGPoint(x: now.midX, y: now.midY)),
+           let main = mainDisplayArea() {
+            _ = settle(element, to: CGRect(x: main.midX - now.width / 2, y: main.midY - now.height / 2,
+                                           width: now.width, height: now.height))
+            setPosition(element, CGPoint(x: area.minX, y: area.minY))
+            Thread.sleep(forTimeInterval: 0.05)
+            placed = settle(element, to: target)
         }
-        guard let placed = frame(element) else { return nil }
+        guard let placed else { return nil }
         // An app with a minimum size larger than the area: keep it on screen,
         // anchored at the area's top-left corner.
         if placed.width > area.width + 2 || placed.height > area.height + 2 {
@@ -198,6 +197,41 @@ enum WindowAX {
             return frame(element)
         }
         return placed
+    }
+
+    /// Size, move, size again, then read back; repeat until the frame matches,
+    /// for up to about two and a half seconds, because a move takes a moment
+    /// to land and some apps animate or round the size. Stops early when the
+    /// window sits in the right spot and its size stopped changing: the app's
+    /// own minimum size is holding it, and trying again changes nothing.
+    /// (The same loop as Snug's window mover: 10 tries, 0.25 s apart.)
+    static func settle(_ element: AXUIElement, to target: CGRect) -> CGRect? {
+        var got: CGRect?
+        for attempt in 0..<10 {
+            setSize(element, target.size)
+            setPosition(element, target.origin)
+            setSize(element, target.size)
+            Thread.sleep(forTimeInterval: attempt == 0 ? 0.1 : 0.25)
+            let previous = got
+            got = frame(element)
+            guard let now = got else { break }
+            if matches(now, target) { break }
+            let spotOK = abs(now.minX - target.minX) <= 2 && abs(now.minY - target.minY) <= 2
+            if let previous, spotOK, abs(previous.width - now.width) <= 1, abs(previous.height - now.height) <= 1 { break }
+        }
+        return got
+    }
+
+    static func matches(_ a: CGRect, _ b: CGRect, tolerance: CGFloat = 2) -> Bool {
+        abs(a.minX - b.minX) <= tolerance && abs(a.minY - b.minY) <= tolerance &&
+            abs(a.width - b.width) <= tolerance && abs(a.height - b.height) <= tolerance
+    }
+
+    /// The main display's usable area in global top-left coordinates.
+    static func mainDisplayArea() -> CGRect? {
+        guard let primary = NSScreen.screens.first else { return nil }
+        let visible = primary.visibleFrame
+        return CGRect(x: visible.minX, y: primary.frame.maxY - visible.maxY, width: visible.width, height: visible.height)
     }
 }
 
@@ -663,11 +697,32 @@ final class PlatformWindows {
     private func fitOnDisplay(pid: Int32, window: UInt32, displayID: CGDirectDisplayID, fill: Bool,
                               prepare: Bool) async -> CGRect? {
         let key = Self.key(pid: pid, window: window)
-        var area = Self.usableArea(displayID)
+        // The display may be in the middle of a size change (the phone refits
+        // after a rotation or when its toolbars move).
+        var area = Self.screenSettled(displayID) ? Self.usableArea(displayID) : await settledArea(displayID)
         let onVirtual = fill && isVirtualDisplay(displayID)
+        let minimum = onVirtual ? learnedMinimum[Self.appKey(pid)] : nil
         if onVirtual, let wide = widened, wide.display == displayID, wide.window != key {
-            if await resizeDisplay(displayID, Int(wide.base.width), Int(wide.base.height)) {
+            // Back to the base width, unless this app needs a wider mode anyway
+            // (then keep it and skip a second mode switch).
+            let current = CGDisplayBounds(displayID).size
+            let scale = current.width > 0 ? wide.base.width / current.width : 1
+            if let minimum, minimum.width > area.width * scale + 2 || minimum.height > area.height * scale + 2 {
+                widened = (display: displayID, base: wide.base, window: key)
+            } else if await resizeDisplay(displayID, Int(wide.base.width), Int(wide.base.height)) {
                 widened = nil
+                area = await settledArea(displayID)
+            }
+        }
+        // An app seen to hold a larger size than the display (some apps, such
+        // as Electron ones, take a smaller size and then grow back a moment
+        // later): widen first, so the window is placed once at a size it keeps.
+        if onVirtual, let minimum, minimum.width > area.width + 2 || minimum.height > area.height + 2,
+           let wider = Self.widerMode(current: CGDisplayBounds(displayID).size, base: widened?.base,
+                                      need: max(minimum.width / area.width, minimum.height / area.height)) {
+            let base = widened?.base ?? CGDisplayBounds(displayID).size
+            if await resizeDisplay(displayID, wider.width, wider.height) {
+                widened = (display: displayID, base: base, window: key)
                 area = await settledArea(displayID)
             }
         }
@@ -684,6 +739,9 @@ final class PlatformWindows {
         // switch the virtual display to a wider mode of the same shape, so the
         // window still fits whole and the picture just gets smaller, instead
         // of the window running off the edge. Capped at twice the base width.
+        if onVirtual, let now = placed, now.width > area.width + 2 || now.height > area.height + 2 {
+            learnMinimum(pid: pid, size: now.size)
+        }
         if onVirtual, let now = placed, now.width > area.width + 2 || now.height > area.height + 2,
            let wider = Self.widerMode(current: CGDisplayBounds(displayID).size, base: widened?.base,
                                       need: max(now.width / area.width, now.height / area.height)) {
@@ -698,7 +756,10 @@ final class PlatformWindows {
                 }
             }
         }
-        if onVirtual, placed != nil { fittedWindow = key }
+        if onVirtual, let placed {
+            fittedWindow = key
+            fitted = (key: key, area: area, frame: placed, at: ProcessInfo.processInfo.systemUptime, retries: 0)
+        }
         return placed
     }
 
@@ -708,6 +769,24 @@ final class PlatformWindows {
     var resolveDisplay: @MainActor (String) -> CGDirectDisplayID? = { _ in nil }
     /// The filled window the virtual display is currently sized for.
     private var fittedWindow: String?
+    /// Smallest size each app was seen to hold on the virtual display, by
+    /// bundle ID, for this run: a window that grew back past the display after
+    /// being placed gets a wider mode straight away next time.
+    private var learnedMinimum: [String: CGSize] = [:]
+
+    private static func appKey(_ pid: Int32) -> String {
+        NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "pid:\(pid)"
+    }
+
+    private func learnMinimum(pid: Int32, size: CGSize) {
+        let key = Self.appKey(pid)
+        let old = learnedMinimum[key] ?? .zero
+        learnedMinimum[key] = CGSize(width: max(old.width, size.width), height: max(old.height, size.height))
+    }
+
+    /// What the last fit used and got, to notice when the display changed
+    /// size under the window or the app did not take the size.
+    private var fitted: (key: String, area: CGRect, frame: CGRect, at: TimeInterval, retries: Int)?
     private var fitTimer: Timer?
     private var fitBusy = false
 
@@ -736,20 +815,68 @@ final class PlatformWindows {
         guard !fitBusy, !followBusy, AXIsProcessTrusted(),
               let front = NSWorkspace.shared.frontmostApplication else { return }
         let pid = front.processIdentifier
-        let focused: UInt32? = await background { WindowAX.focusedWindow(pid: pid)?.id }
-        guard let focused else { return }
+        let found: (id: UInt32, frame: CGRect?)? = await background { WindowAX.focusedWindow(pid: pid) }
+        guard let focused = found?.id else { return }
         let key = Self.key(pid: pid, window: focused)
-        guard key != fittedWindow, let placement = placements[key], placement.filled == true,
+        guard let placement = placements[key], placement.filled == true,
               let displayID = resolveDisplay(placement.display), isVirtualDisplay(displayID), !fitBusy else { return }
+        var retries = 0
+        if key == fittedWindow {
+            guard Self.screenSettled(displayID), let last = fitted, last.key == key else { return }
+            let area = Self.usableArea(displayID)
+            guard Self.needsRefit(last: last, area: area, frame: found?.frame,
+                                  now: ProcessInfo.processInfo.systemUptime) else { return }
+            // A new display size starts the count again; a fit that didn't take counts up.
+            retries = WindowAX.matches(last.area, area) ? last.retries + 1 : 0
+            // It grew back past the display after it was placed: that size is
+            // what the app holds, so the refit widens the display for it.
+            if WindowAX.matches(last.area, area), let frame = found?.frame,
+               frame.width > area.width + 4 || frame.height > area.height + 4 {
+                learnMinimum(pid: pid, size: frame.size)
+            }
+        }
         fitBusy = true
         defer { fitBusy = false }
         _ = await fitOnDisplay(pid: pid, window: focused, displayID: displayID, fill: true, prepare: false)
+        if fitted?.key == key { fitted?.retries = retries }
     }
 
-    /// Usable area after a mode change, once macOS has published the new size.
+    /// Whether the window that was fitted needs another fit: the display
+    /// changed size since (the phone refit after a rotation, a toolbar moving,
+    /// a wider mode being dropped), or, right after the fit, the window did
+    /// not end up filling the area (a slow app). A window the app holds above
+    /// the area (its minimum size) gets two more tries, then is left alone.
+    static func needsRefit(last: (key: String, area: CGRect, frame: CGRect, at: TimeInterval, retries: Int),
+                           area: CGRect, frame: CGRect?, now: TimeInterval) -> Bool {
+        if !WindowAX.matches(last.area, area) { return true }
+        guard last.retries < 2, let frame else { return false }
+        let fills = WindowAX.matches(frame, area, tolerance: 4)
+        if fills { return false }
+        let overflows = frame.width > area.width + 4 || frame.height > area.height + 4 || !area.insetBy(dx: -4, dy: -4).contains(frame)
+        // Shortly after the fit, a window that doesn't fill is a fit that didn't take.
+        return overflows || now - last.at < 3
+    }
+
+    /// Usable area after a mode change, once AppKit reports the same size as
+    /// the window server (up to 3 s). A fixed wait could read the old size,
+    /// so a window would be sized for the display it had before.
     private func settledArea(_ id: CGDirectDisplayID) async -> CGRect {
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        for _ in 0..<60 {
+            if Self.screenSettled(id) { break }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        // The menu bar and Dock move in a moment after the size.
+        try? await Task.sleep(nanoseconds: 150_000_000)
         return Self.usableArea(id)
+    }
+
+    /// Whether AppKit's idea of the display's size matches the window server's.
+    static func screenSettled(_ id: CGDirectDisplayID) -> Bool {
+        let bounds = CGDisplayBounds(id)
+        guard let screen = NSScreen.screens.first(where: {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
+        }) else { return false }
+        return abs(screen.frame.width - bounds.width) < 1 && abs(screen.frame.height - bounds.height) < 1
     }
 
     /// Goes back to the base width when the window it was widened for leaves.

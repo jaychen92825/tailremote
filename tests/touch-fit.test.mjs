@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { touchFitTarget, sameFit } from '../web/touch-fit.js';
+import { touchFitTarget, sameFit, nearlySameFit } from '../web/touch-fit.js';
 
 const ratio = (t) => t.height / t.width;
 
@@ -60,4 +60,12 @@ test('sameFit compares logical size and scale', () => {
   const t = { width: 540, height: 1174, hiDPI: true };
   assert.equal(sameFit({ width: 540, height: 1174, pixelWidth: 1080, pixelHeight: 2348 }, t), true);
   assert.equal(sameFit({ width: 540, height: 1174, pixelWidth: 540, pixelHeight: 1174 }, t), false);
+});
+
+test('nearlySameFit ignores small height changes from phone toolbars', () => {
+  const display = { width: 540, height: 1174, pixelWidth: 1080, pixelHeight: 2348 };
+  assert.equal(nearlySameFit(display, { width: 540, height: 1140, hiDPI: true }), true);
+  assert.equal(nearlySameFit(display, { width: 540, height: 1000, hiDPI: true }), false);
+  assert.equal(nearlySameFit(display, { width: 800, height: 1174, hiDPI: true }), false);
+  assert.equal(nearlySameFit(display, { width: 540, height: 1140, hiDPI: false }), false);
 });

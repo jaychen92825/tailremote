@@ -1,7 +1,7 @@
 import { api } from './api.js';
 import { setAudioOffer } from './codec.js';
 import { bumpDisplayModeVersion, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
-import { sameFit, touchFitArea, touchFitTarget } from './touch-fit.js';
+import { nearlySameFit, touchFitArea, touchFitTarget } from './touch-fit.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
@@ -703,7 +703,7 @@ function startViewer() {
     // The soft keyboard shrinks the stage; do not resize the host for it.
     if (zoom.keyboardInset > 0) return;
     const target = touchFitBody();
-    if (!target || sameFit(display, target, host.platform)) return;
+    if (!target || nearlySameFit(display, target, host.platform)) return;
     const generation = selectionGeneration;
     touchFitBusy = true;
     try {

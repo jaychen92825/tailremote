@@ -19,6 +19,38 @@ final class PlatformWindowsTests: XCTestCase {
         XCTAssertNil(PlatformWindows.widerMode(current: CGSize(width: 540, height: 1174), base: nil, need: 1))
     }
 
+    @MainActor
+    func testRefitWhenTheDisplayChangedSize() {
+        let area = CGRect(x: 2000, y: 25, width: 540, height: 1149)
+        let last = (key: "1:2", area: area, frame: area, at: 100.0, retries: 0)
+        // The phone rotated or its toolbar moved: the display has a new size.
+        let taller = CGRect(x: 2000, y: 25, width: 540, height: 1200)
+        XCTAssertTrue(PlatformWindows.needsRefit(last: last, area: taller, frame: area, now: 200))
+        // Same display, window fills it: nothing to do.
+        XCTAssertFalse(PlatformWindows.needsRefit(last: last, area: area, frame: area, now: 101))
+    }
+
+    @MainActor
+    func testRefitWhenTheFitDidNotTake() {
+        let area = CGRect(x: 2000, y: 25, width: 540, height: 1149)
+        let short = CGRect(x: 2000, y: 25, width: 540, height: 800)
+        var last = (key: "1:2", area: area, frame: short, at: 100.0, retries: 0)
+        // Right after the fit the window is still short: try again.
+        XCTAssertTrue(PlatformWindows.needsRefit(last: last, area: area, frame: short, now: 101))
+        // Later, a smaller window is the user's choice: leave it.
+        XCTAssertFalse(PlatformWindows.needsRefit(last: last, area: area, frame: short, now: 110))
+        // Running off the display is never wanted, but only two more tries.
+        let wide = CGRect(x: 2000, y: 25, width: 700, height: 1149)
+        XCTAssertTrue(PlatformWindows.needsRefit(last: last, area: area, frame: wide, now: 110))
+        last.retries = 2
+        XCTAssertFalse(PlatformWindows.needsRefit(last: last, area: area, frame: wide, now: 110))
+    }
+
+    func testFramesMatchWithinTolerance() {
+        XCTAssertTrue(WindowAX.matches(CGRect(x: 0, y: 0, width: 540, height: 1149), CGRect(x: 1, y: 1, width: 541, height: 1148)))
+        XCTAssertFalse(WindowAX.matches(CGRect(x: 0, y: 0, width: 540, height: 1149), CGRect(x: 0, y: 0, width: 540, height: 1100)))
+    }
+
     func testPinyinGivesFullSpellingAndInitials() {
         XCTAssertEqual(SearchKeys.pinyin("备忘录"), "beiwanglu bwl")
         XCTAssertEqual(SearchKeys.pinyin("Safari"), "")
