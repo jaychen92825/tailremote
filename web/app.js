@@ -606,6 +606,16 @@ function startViewer() {
       button.disabled = false;
     }
   };
+  // Toolbar upload: pick files on this device and send them to the Mac.
+  $('uploadButton').onclick = () => {
+    if (!getCurrent()) return;
+    $('uploadInput').click();
+  };
+  $('uploadInput').onchange = () => {
+    const files = $('uploadInput').files;
+    transfer?.uploadFiles(files).catch((err) => transfer.showToast(err?.message || String(err), 5000));
+    $('uploadInput').value = '';
+  };
   toolbar.onpointerenter = () => clearTimeout(hideTimer);
   toolbar.onpointerleave = () => scheduleHide();
   toolbar.addEventListener('keydown', (e) => {

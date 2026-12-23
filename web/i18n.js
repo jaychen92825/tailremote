@@ -116,6 +116,8 @@ const EN_DICT = {
   "apps.needsAccess": "Turn on Accessibility for TailRemote on the Mac to move windows.",
   "toolbar.keys": "Keys",
   "toolbar.more": "More",
+  "toolbar.upload": "Send files",
+  "toolbar.uploadTitle": "Send files to the Mac's Downloads folder",
   "mouse.tempHint": "Keyboard. Drag out of this button to use the mouse for a moment.",
   "mouse.tempExit": "Back to touch",
   "mouse.tempOn": "Mouse for now. Tap the mouse button at the bottom to go back to touch.",
@@ -251,7 +253,7 @@ const TOUCH_MODE_DICT = {
   'zh-Hans': {
     'toolbar.touchMode': '触屏', 'toolbar.directMode': '直连', 'toolbar.inputModeAria': '输入模式：{mode}。轻点切换。',
     'apps.button': '应用', 'apps.title': '应用', 'apps.running': '运行中', 'apps.all': '全部',
-    'toolbar.more': '更多', 'apps.settings': '设置', 'apps.close': '关闭',
+    'toolbar.more': '更多', 'toolbar.upload': '传文件', 'toolbar.uploadTitle': '把文件传到 Mac 的「下载」文件夹', 'apps.settings': '设置', 'apps.close': '关闭',
     'apps.textSize': '文字大小', 'apps.textSize.large': '大', 'apps.textSize.medium': '中', 'apps.textSize.small': '小',
     'apps.lockSize': '连接期间固定屏幕大小',
     'apps.lockSizeHint': '切换程序、从别的 App 切回来时，虚拟屏大小保持不变；只有旋转手机或改文字大小才会调整。', 'apps.background': '后台还有 {count} 个程序',
@@ -291,7 +293,7 @@ const TOUCH_MODE_DICT = {
   'zh-Hant': {
     'toolbar.touchMode': '觸控', 'toolbar.directMode': '直連', 'toolbar.inputModeAria': '輸入模式：{mode}。點一下切換。',
     'apps.button': '應用程式', 'apps.title': '應用程式', 'apps.running': '執行中', 'apps.all': '全部',
-    'toolbar.more': '更多', 'apps.settings': '設定', 'apps.close': '關閉',
+    'toolbar.more': '更多', 'toolbar.upload': '傳檔案', 'toolbar.uploadTitle': '把檔案傳到 Mac 的「下載」檔案夾', 'apps.settings': '設定', 'apps.close': '關閉',
     'apps.textSize': '文字大小', 'apps.textSize.large': '大', 'apps.textSize.medium': '中', 'apps.textSize.small': '小',
     'apps.lockSize': '連線期間固定螢幕大小',
     'apps.lockSizeHint': '切換程式、從別的 App 切回來時，虛擬螢幕大小保持不變；只有旋轉手機或改文字大小才會調整。', 'apps.background': '背景還有 {count} 個程式',

@@ -638,7 +638,17 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     }
   });
 
+  // Files picked with the toolbar's upload button (phones have no drag and
+  // drop): they go to the Mac's Downloads folder, like a drop on Downloads.
+  async function uploadFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const { items, topLevelNames } = await collectDroppedItems([], files);
+    if (items.length) enqueueDropJob(items, topLevelNames, 'downloads', {});
+  }
+
   return {
+    uploadFiles,
     showToast: (text, opts) =>
       showTransferToast(text, typeof opts === 'number' ? { autoHideMs: opts } : (opts || {})),
     hideToast: hideTransferToast,
