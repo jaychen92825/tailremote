@@ -69,3 +69,24 @@ test('nearlySameFit ignores small height changes from phone toolbars', () => {
   assert.equal(nearlySameFit(display, { width: 800, height: 1174, hiDPI: true }), false);
   assert.equal(nearlySameFit(display, { width: 540, height: 1140, hiDPI: false }), false);
 });
+
+test('smaller text sizes make the virtual display wider', async () => {
+  const { touchFitTarget, TEXT_SIZES } = await import('../web/touch-fit.js');
+  const area = { width: 393, height: 780 };
+  const large = touchFitTarget({ area, kind: 'phone', textScale: TEXT_SIZES.large });
+  const small = touchFitTarget({ area, kind: 'phone', textScale: TEXT_SIZES.small });
+  assert.ok(small.width > large.width);
+  assert.equal(small.hiDPI, true);
+  assert.ok(Math.abs(small.height / small.width - large.height / large.width) < 0.02);
+});
+
+test('fit preferences default to a fixed size and large text', async () => {
+  const { readFitPrefs, writeFitPrefs } = await import('../web/touch-fit.js');
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  assert.deepEqual(readFitPrefs(storage), { lock: true, text: 'large' });
+  writeFitPrefs({ lock: false, text: 'small' }, storage);
+  assert.deepEqual(readFitPrefs(storage), { lock: false, text: 'small' });
+  store.set('tailremote.fitPrefs', '{"text":"huge"}');
+  assert.deepEqual(readFitPrefs(storage), { lock: true, text: 'large' });
+});

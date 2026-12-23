@@ -1,7 +1,7 @@
 import { api } from './api.js';
 import { setAudioOffer } from './codec.js';
 import { bumpDisplayModeVersion, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
-import { nearlySameFit, touchFitArea, touchFitTarget } from './touch-fit.js';
+import { nearlySameFit, readFitPrefs, TEXT_SIZES, touchFitArea, touchFitTarget } from './touch-fit.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
@@ -735,6 +735,7 @@ function startViewer() {
       kind: phoneViewer ? 'phone' : 'tablet',
       platform: host?.platform,
       dpr: window.devicePixelRatio,
+      textScale: TEXT_SIZES[readFitPrefs().text] || 1,
     });
   }
   function scheduleTouchFit(delay = 400) {
@@ -747,14 +748,24 @@ function startViewer() {
   // left wider than the screen (after switching from mouse mode) is fitted.
   let autoFitSent = null;
   function syncAutoFit() {
+    const lock = readFitPrefs().lock;
     const want = touchViewer && prefs?.touch === 'touchscreen' && host?.platform === 'macos' && display?.isVirtual
-      ? display.id : '';
+      ? display.id + (lock ? ':lock' : '') : '';
     if (want === autoFitSent) return;
     autoFitSent = want;
     api('/api/windows/autofit', 'POST', want
-      ? { enabled: true, display: want, fontSteps: phoneViewer ? 2 : 0 }
+      ? { enabled: true, display: display.id, fontSteps: phoneViewer ? 2 : 0, lock }
       : { enabled: false }).catch(() => { autoFitSent = null; });
   }
+  // Fixed size: once the virtual display is fitted, keep it until the
+  // orientation or the text size changes. Toolbars sliding, the keyboard,
+  // coming back from another app and app switches on the Mac leave it alone.
+  let lockedFit = null; // { display, portrait, text }
+  window.addEventListener('tailremote:fitprefs', () => {
+    lockedFit = null;
+    syncAutoFit();
+    scheduleTouchFit(0);
+  });
   // Right after the page comes back from another app, phones report passing
   // sizes for a moment (and iOS may still be fixing its viewport): don't
   // resize the Mac's display for those; fit once things have settled.
@@ -774,7 +785,15 @@ function startViewer() {
     // (The key bar is shown, or collapsed, whenever the keyboard is open.)
     if (zoom.keyboardInset > 0 || !$('keyBar').hidden) return;
     const target = touchFitBody();
-    if (!target || nearlySameFit(display, target, host.platform)) return;
+    if (!target) return;
+    const fitPrefs = readFitPrefs();
+    const portrait = target.height >= target.width;
+    if (nearlySameFit(display, target, host.platform)) {
+      lockedFit ??= { display: display.id, portrait, text: fitPrefs.text };
+      return;
+    }
+    if (fitPrefs.lock && lockedFit && lockedFit.display === display.id &&
+        lockedFit.portrait === portrait && lockedFit.text === fitPrefs.text) return;
     const generation = selectionGeneration;
     touchFitBusy = true;
     try {
@@ -787,6 +806,7 @@ function startViewer() {
         host = { ...host, displays: host.displays.map((d) => (d.id === updated.id ? updated : d)) };
       }
       setDisplay(updated);
+      lockedFit = { display: updated.id, portrait, text: fitPrefs.text };
       refreshBadges();
       const connState = getCurrent()?.pc?.connectionState;
       if (updated.reconnectRequired || ['failed', 'disconnected', 'closed'].includes(connState)) session.connect();

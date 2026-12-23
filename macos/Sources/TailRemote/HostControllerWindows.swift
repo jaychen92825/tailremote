@@ -11,7 +11,8 @@ import ApplicationServices
 //   POST /api/apps/open          {bundleID, display?, fill?}
 //   POST /api/windows/follow     {enabled, display?, fill?}  new windows follow to the display
 //   POST /api/main-display/auto  {enabled}  make the virtual display main while it is viewed
-//   POST /api/windows/autofit    {enabled, display?, fontSteps?}  fill the front window on the display (touch mode)
+//   POST /api/windows/autofit    {enabled, display?, fontSteps?, lock?}  fill the front window on the display (touch mode);
+//                                lock: never change the display's size for a window (no wider modes)
 //   POST /api/host-blank         {enabled}  cover the Mac's own screens while someone is connected
 //   POST /api/host-blank/picture {image: base64 JPEG or PNG, or null}  picture shown on the cover
 // display defaults to the virtual display.
@@ -120,7 +121,8 @@ extension HostController {
                 guard AXIsProcessTrusted() else {
                     throw PlatformError("TailRemote needs Accessibility access to move windows.", status: 403)
                 }
-                windows.setAutoFit(displayKey: target.key, fontSteps: try JSONObject.optInt(body, "fontSteps") ?? 0)
+                windows.setAutoFit(displayKey: target.key, fontSteps: try JSONObject.optInt(body, "fontSteps") ?? 0,
+                                   lock: try JSONObject.optBool(body, "lock") ?? false)
             } else {
                 windows.setAutoFit(displayKey: nil)
             }

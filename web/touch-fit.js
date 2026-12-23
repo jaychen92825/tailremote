@@ -43,7 +43,29 @@ export function touchFitArea(doc = globalThis.document, win = globalThis.window)
 // Pure sizing. area: visible stage in CSS px. kind: 'phone' | 'tablet'.
 // Returns the body for POST /api/displays/:id/mode, or null when the
 // platform has no adjustable virtual display.
-export function touchFitTarget({ area, kind = 'phone', platform = 'macos', dpr = 1 } = {}) {
+// Text size on the phone: the virtual display is made wider by this factor,
+// so everything on it (text included) is drawn smaller. 'large' is the
+// plain fit.
+export const TEXT_SIZES = { large: 1, medium: 1.2, small: 1.45 };
+const FIT_PREFS_KEY = 'tailremote.fitPrefs';
+
+// { lock, text }: lock keeps the virtual display's size while connected
+// (no refit on app switches, toolbars or coming back from another app; only
+// a rotation or a new text size changes it). On by default.
+export function readFitPrefs(storage = globalThis.localStorage) {
+  let saved = {};
+  try { saved = JSON.parse(storage?.getItem?.(FIT_PREFS_KEY) || '{}') || {}; } catch {}
+  return {
+    lock: saved.lock !== false,
+    text: Object.hasOwn(TEXT_SIZES, saved.text) ? saved.text : 'large',
+  };
+}
+
+export function writeFitPrefs(prefs, storage = globalThis.localStorage) {
+  try { storage?.setItem?.(FIT_PREFS_KEY, JSON.stringify({ lock: prefs.lock !== false, text: prefs.text })); } catch {}
+}
+
+export function touchFitTarget({ area, kind = 'phone', platform = 'macos', dpr = 1, textScale = 1 } = {}) {
   const w = Number(area?.width), h = Number(area?.height);
   if (!(w > 0 && h > 0)) return null;
   if (platform === 'windows') {
@@ -61,6 +83,7 @@ export function touchFitTarget({ area, kind = 'phone', platform = 'macos', dpr =
   if (kind === 'tablet') width = Math.max(threshold, stepUp(w / TABLET_SCALE));
   else if (portrait) width = Math.max(threshold, PHONE_PORTRAIT_WIDTH);
   else width = threshold;
+  if (textScale > 1) width = stepUp(width * textScale);
   const maxWidth = Math.floor(Math.min(MAC_HIDPI_LIMIT, MAC_HIDPI_LIMIT / ratio) / 2) * 2;
   width = even(Math.min(width, maxWidth));
   return { width, height: even(width * ratio), hiDPI: true };

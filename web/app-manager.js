@@ -8,6 +8,7 @@
 import { api } from './api.js';
 import { t } from './i18n.js';
 import { el } from './panel-stream.js';
+import { readFitPrefs, TEXT_SIZES, writeFitPrefs } from './touch-fit.js';
 
 const norm = (s) => String(s || '').toLocaleLowerCase();
 // The host adds a "pinyin" field ("beiwanglu bwl") for Chinese names, so a
@@ -363,6 +364,33 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   function renderSettings() {
     const footer = el('div', null, 'appSettings');
     list.append(footer);
+    // Size of what's on the virtual display, and whether it stays put.
+    const fitPrefs = readFitPrefs();
+    const changeFit = (next) => {
+      writeFitPrefs({ ...readFitPrefs(), ...next });
+      globalThis.dispatchEvent?.(new Event('tailremote:fitprefs'));
+      render();
+    };
+    const sizeRow = el('div', null, 'appTextSize');
+    sizeRow.append(el('span', t('apps.textSize')));
+    const sizes = el('div', null, 'segmented');
+    for (const key of Object.keys(TEXT_SIZES)) {
+      const b = el('button', t('apps.textSize.' + key));
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(fitPrefs.text === key));
+      b.onclick = () => changeFit({ text: key });
+      sizes.append(b);
+    }
+    sizeRow.append(sizes);
+    footer.append(sizeRow);
+    const lockLabel = el('label', null, 'appFollow');
+    const lockCheck = el('input');
+    lockCheck.type = 'checkbox';
+    lockCheck.checked = fitPrefs.lock;
+    lockCheck.onchange = () => changeFit({ lock: lockCheck.checked });
+    lockLabel.title = t('apps.lockSizeHint');
+    lockLabel.append(lockCheck, el('span', t('apps.lockSize')));
+    footer.append(lockLabel);
     if (running) {
       const label = el('label', null, 'appFollow');
       const check = el('input');
