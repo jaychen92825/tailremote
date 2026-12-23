@@ -547,7 +547,14 @@ final class PlatformDisplays {
                 screenNames[displayID] = screen.localizedName
             }
         }
-        return enumeratedDisplayIDs().compactMap { id in
+        var ids = enumeratedDisplayIDs()
+        // Lid closed: the built-in panel and macOS's stand-in display show
+        // nothing, so offer only real monitors and the virtual display.
+        if PlatformLid.closed {
+            let virtual = activeVirtualDisplayID
+            ids = ids.filter { $0 == virtual || !PlatformLid.unusableWithLidClosed($0) }
+        }
+        return ids.compactMap { id in
             row(id, name: screenNames[id])
         }
     }

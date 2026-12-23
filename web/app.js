@@ -348,6 +348,7 @@ function startViewer() {
       if (!next) {
         overlay.showConnection(t('conn.noDisplay'), true);
         $('addVirtualButton').hidden = host.virtualDisplays === false;
+        maybeAutoAddVirtual(host);
         return;
       }
       if (fellBackFromRoute) {
@@ -494,6 +495,7 @@ function startViewer() {
             session.setSuppressAutoReconnect(true);
             overlay.showConnection(t('conn.noDisplay'), true);
             $('addVirtualButton').hidden = status.virtualDisplays === false;
+            maybeAutoAddVirtual(status);
           }
         }
       } catch (err) {
@@ -560,6 +562,19 @@ function startViewer() {
     refreshBadges();
     session.connect();
   };
+  // A MacBook with its lid closed has no screen to show (the host leaves the
+  // dark built-in panel out of its list), so add the virtual display right
+  // away instead of waiting for a tap. Once per page, so a failure isn't retried
+  // in a loop; the button stays for another try.
+  let autoVirtualTried = false;
+  function maybeAutoAddVirtual(status) {
+    if (autoVirtualTried || !status?.lidClosed || status.virtualDisplays === false) return;
+    autoVirtualTried = true;
+    setTimeout(() => {
+      const button = $('addVirtualButton');
+      if (!button.hidden && !button.disabled) button.onclick();
+    }, 0);
+  }
   $('addVirtualButton').onclick = async () => {
     const button = $('addVirtualButton');
     button.disabled = true;
