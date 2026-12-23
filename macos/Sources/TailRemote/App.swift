@@ -356,13 +356,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // MARK: Face ID unlock (see PlatformUnlock)
+    // MARK: Passkey unlock (see PlatformUnlock)
 
     private static var chinese: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") == true }
     private static func tr(_ en: String, _ zh: String) -> String { chinese ? zh : en }
 
     private func makeUnlockMenuItem() -> NSMenuItem {
-        let item = NSMenuItem(title: Self.tr("Face ID Unlock", "面容/指纹解锁"), action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: Self.tr("Passkey Unlock", "通行密钥解锁"), action: nil, keyEquivalent: "")
         let sub = NSMenu()
         let saved = host.unlock.passwordSaved
         sub.addItem(withTitle: saved
@@ -384,11 +384,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func saveUnlockPassword() {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = Self.tr("Save your Mac password for Face ID unlock",
-                                    "保存 Mac 密码，用面容或指纹解锁")
+        alert.messageText = Self.tr("Save your Mac password for passkey unlock",
+                                    "保存 Mac 密码，用于通行密钥解锁")
         alert.informativeText = Self.tr(
-            "The password stays in this Mac's Keychain and is never sent to your phone. After Face ID or a fingerprint on a phone you set up, TailRemote types it on the Lock Screen.",
-            "密码只保存在这台 Mac 的钥匙串里，不会发到手机。在你设置过的手机上通过面容或指纹验证后，TailRemote 会在锁屏界面替你输入。")
+            "The password stays in this Mac's Keychain and is never sent to the viewing device. After you verify with biometrics or the device password on a phone, tablet or computer you set up, TailRemote types it on the Lock Screen.",
+            "密码只保存在这台 Mac 的钥匙串里，不会发到远程设备。在你设置过的手机、平板或电脑上用设备上的生物识别或密码验证后，TailRemote 会在锁屏界面替你输入。")
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         alert.accessoryView = field
         alert.addButton(withTitle: Self.tr("Save", "保存"))

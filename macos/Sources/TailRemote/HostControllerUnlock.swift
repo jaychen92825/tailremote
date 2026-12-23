@@ -1,6 +1,6 @@
 import Foundation
 
-// Routes for Face ID / fingerprint unlock (see PlatformUnlock).
+// Routes for passkey unlock (see PlatformUnlock).
 //   GET  /api/unlock                    {enabled, locked, devices}
 //   POST /api/unlock/register/options   {name}  -> creation options
 //   POST /api/unlock/register           {id, clientDataJSON, publicKey, name}
@@ -12,11 +12,11 @@ import Foundation
 extension HostController {
     private func unlockRelyingParty(_ req: HostRequest) throws -> (rpID: String, origin: String) {
         guard !req.local, !req.direct, let host = req.hostHeader, !host.isEmpty else {
-            throw PlatformError("Face ID unlock works over the Tailscale address only.", status: 400)
+            throw PlatformError("Passkey unlock works over the Tailscale address only.", status: 400)
         }
         let name = host.split(separator: ":").first.map(String.init) ?? host
         guard name.contains("."), name.rangeOfCharacter(from: .letters) != nil, !name.contains("[") else {
-            throw PlatformError("Face ID unlock needs the Tailscale name, not an IP address.", status: 400)
+            throw PlatformError("Passkey unlock needs the Tailscale name, not an IP address.", status: 400)
         }
         return (name.lowercased(), "https://" + host)
     }

@@ -4,11 +4,11 @@ import Foundation
 import OpenDirectory
 import Security
 
-// Face ID / fingerprint unlock (opt-in, off until the Mac password is saved
+// Passkey unlock (opt-in, off until the Mac password is saved
 // on the Mac itself).
 //
 // - The Mac password is typed once into TailRemote on the Mac (menu bar,
-//   "Face ID unlock"), checked against the account, and kept in the login
+//   "Passkey Unlock"), checked against the account, and kept in the login
 //   Keychain. It never travels over the network and the viewer never sees it.
 // - A phone or tablet registers a passkey (WebAuthn, platform authenticator,
 //   user verification required). Only its public key is kept, in
@@ -98,7 +98,7 @@ final class PlatformUnlock {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.keychainService,
             kSecAttrAccount as String: Self.keychainAccount,
-            kSecAttrLabel as String: "TailRemote Face ID unlock",
+            kSecAttrLabel as String: "TailRemote passkey unlock",
             kSecValueData as String: Data(password.utf8),
         ]
         let status = SecItemAdd(query as CFDictionary, nil)
@@ -177,9 +177,9 @@ final class PlatformUnlock {
     // MARK: Unlock
 
     func unlockOptions(rpID: String) throws -> [String: Any] {
-        guard passwordSaved else { throw PlatformError("Face ID unlock is off on this Mac.", status: 409) }
+        guard passwordSaved else { throw PlatformError("Passkey unlock is off on this Mac.", status: 409) }
         let mine = devices.filter { $0.rpID == rpID }
-        guard !mine.isEmpty else { throw PlatformError("This device isn't set up for Face ID unlock.", status: 404) }
+        guard !mine.isEmpty else { throw PlatformError("This device isn't set up for passkey unlock.", status: 404) }
         return ["challenge": newChallenge(rpID: rpID, kind: "get"), "rpId": rpID, "allowCredentials": mine.map { $0.id }]
     }
 
@@ -193,7 +193,7 @@ final class PlatformUnlock {
         }
         guard Self.screenLocked else { throw PlatformError("The Mac isn't locked.", status: 409) }
         guard let password = cachedPassword ?? Self.readPassword() else {
-            throw PlatformError("The Mac can't read the saved password while locked. Unlock it once by typing, or save the password again; after that Face ID works.", status: 409)
+            throw PlatformError("The Mac can't read the saved password while locked. Unlock it once by typing, or save the password again; after that passkey unlock works.", status: 409)
         }
         cachedPassword = password
         await Self.typeAtLockScreen(password)
@@ -208,16 +208,16 @@ final class PlatformUnlock {
               let signature = (body["signature"] as? String).flatMap(Self.unb64url),
               let client = try? JSONSerialization.jsonObject(with: clientData) as? [String: Any],
               authData.count >= 37 else {
-            throw PlatformError("Face ID check failed.", status: 401)
+            throw PlatformError("Verification failed.", status: 401)
         }
         try checkClient(client, type: "webauthn.get", rpID: rpID, origin: origin)
         // rpIdHash, then flags: user present (0x01) and user verified (0x04) are required.
         guard authData.prefix(32) == Data(SHA256.hash(data: Data(rpID.utf8))) else {
-            throw PlatformError("Face ID check failed.", status: 401)
+            throw PlatformError("Verification failed.", status: 401)
         }
         let flags = authData[authData.startIndex + 32]
         guard flags & 0x01 != 0, flags & 0x04 != 0 else {
-            throw PlatformError("Face ID or fingerprint is required.", status: 401)
+            throw PlatformError("Face ID, a fingerprint or the device passcode is required.", status: 401)
         }
         let counter = authData.subdata(in: (authData.startIndex + 33)..<(authData.startIndex + 37))
             .reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
@@ -225,17 +225,17 @@ final class PlatformUnlock {
         guard let keyDER = Data(base64Encoded: device.publicKey),
               let key = try? P256.Signing.PublicKey(derRepresentation: keyDER),
               let sig = try? P256.Signing.ECDSASignature(derRepresentation: signature) else {
-            throw PlatformError("Face ID check failed.", status: 401)
+            throw PlatformError("Verification failed.", status: 401)
         }
         var signed = authData
         signed.append(Data(SHA256.hash(data: clientData)))
         guard key.isValidSignature(sig, for: signed) else {
-            throw PlatformError("Face ID check failed.", status: 401)
+            throw PlatformError("Verification failed.", status: 401)
         }
         // A counter that goes backwards means a cloned key; passkeys that
         // sync (iCloud Keychain) always report 0.
         if counter != 0 || device.signCount != 0 {
-            guard counter > device.signCount else { throw PlatformError("Face ID check failed.", status: 401) }
+            guard counter > device.signCount else { throw PlatformError("Verification failed.", status: 401) }
         }
         devices[index].signCount = counter
         save()
@@ -254,7 +254,7 @@ final class PlatformUnlock {
               let entry = pending.removeValue(forKey: challenge),
               entry.kind == (type == "webauthn.create" ? "create" : "get"),
               entry.rpID == rpID, entry.expires > Date() else {
-            throw PlatformError("Face ID check failed. Try again.", status: 401)
+            throw PlatformError("Verification failed. Try again.", status: 401)
         }
     }
 

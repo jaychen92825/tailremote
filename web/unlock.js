@@ -1,4 +1,4 @@
-// Face ID / fingerprint unlock of the remote Mac (see PlatformUnlock on the
+// Passkey unlock of the remote Mac (see PlatformUnlock on the
 // host). This device registers a passkey once; to unlock, it signs a one-time
 // challenge after Face ID or a fingerprint, and the Mac types the password it
 // keeps in its own Keychain. The password never reaches this device; only the
@@ -159,7 +159,7 @@ async function finishUnlock(assertion) {
 // ID or the fingerprint and the Mac types the saved password; otherwise the
 // tap sets the device up (asking for the Mac password if the Mac needs it).
 // The toolbar button sets the device up while the Mac is unlocked, and hides
-// once it is set up. Removing devices is on the Mac (menu bar, Face ID Unlock).
+// once it is set up. Removing devices is on the Mac (menu bar, Passkey Unlock).
 export function installUnlock({ button, overlay, getHost, isConnected = () => true, showToast, every = 3000 }) {
   if (!button && !overlay) return { refresh() {} };
   let busy = false;
@@ -169,12 +169,16 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
   let get = null;    // { options, at }
   let timer = 0;
   let polling = false;
+  let fastUntil = 0;
+  let hideUntil = 0;
   const FRESH = 60000;
 
   function render() {
     const supported = getHost()?.platform === 'macos' && unlockSupported();
     if (button) button.hidden = !supported || Boolean(mine);
-    if (overlay) overlay.hidden = !(supported && status?.locked && isConnected());
+    // Right after an unlock the Mac still reports locked for a moment while
+    // it types and opens the desktop; keep the button hidden meanwhile.
+    if (overlay) overlay.hidden = !(supported && status?.locked && isConnected() && Date.now() >= hideUntil);
   }
 
   async function poll() {
@@ -209,9 +213,15 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
     const supported = getHost()?.platform === 'macos' && unlockSupported();
     if (supported && !timer) {
       poll();
+      // Every few seconds; every second for a while after an unlock, so the
+      // button comes back quickly if the password didn't take.
+      let tick = 0;
       timer = setInterval(() => {
+        tick += 1;
+        const fast = Date.now() < fastUntil;
+        if (!fast && tick % Math.max(1, Math.round(every / 1000)) !== 0) return;
         if (document.visibilityState === 'visible' && !busy) poll();
-      }, every);
+      }, 1000);
     } else if (!supported && timer) {
       clearInterval(timer);
       timer = 0;
@@ -281,6 +291,11 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
         throw err;
       }
       await finishUnlock(assertion);
+      // The Mac is typing the password: hide the button now.
+      if (status) status.locked = false;
+      hideUntil = Date.now() + 5000;
+      fastUntil = Date.now() + 12000;
+      render();
       if (!mine) {
         storeId(b64url(assertion.rawId));
         mine = storedId();
