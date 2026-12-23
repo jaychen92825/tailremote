@@ -755,9 +755,20 @@ function startViewer() {
       ? { enabled: true, display: want, fontSteps: phoneViewer ? 2 : 0 }
       : { enabled: false }).catch(() => { autoFitSent = null; });
   }
+  // Right after the page comes back from another app, phones report passing
+  // sizes for a moment (and iOS may still be fixing its viewport): don't
+  // resize the Mac's display for those; fit once things have settled.
+  let resumeUntil = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !touchViewer) return;
+    resumeUntil = performance.now() + 1800;
+    scheduleTouchFit(1900);
+  });
   async function applyTouchFit() {
     syncAutoFit();
     if (touchFitBusy) return scheduleTouchFit();
+    const wait = resumeUntil - performance.now();
+    if (wait > 0) return scheduleTouchFit(wait + 50);
     if (!host || !display?.isVirtual) return;
     // The soft keyboard shrinks the stage; do not resize the host for it.
     // (The key bar is shown, or collapsed, whenever the keyboard is open.)

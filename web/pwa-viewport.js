@@ -69,11 +69,13 @@ export function installPwaViewport({
   }
 
   let timers = [];
+  let selfResize = false;
   function check() {
     for (const id of timers) clearTimeout(id);
     timers = [];
-    // iOS reports the size a little after the page shows again.
-    for (const delay of [150, 700]) {
+    // iOS reports the size a little after the page shows again, sometimes
+    // well after.
+    for (const delay of [150, 700, 1500]) {
       timers.push(setTimeout(() => {
         if (doc.visibilityState === 'hidden') return;
         if (!shrunk()) {
@@ -82,6 +84,10 @@ export function installPwaViewport({
         }
         flip();
         setTimeout(() => {
+          // Let everything that sizes itself on resize (the picture, the key
+          // bar) measure again, even if WebKit didn't send a resize.
+          selfResize = true;
+          try { win.dispatchEvent?.(new win.Event('resize')); } finally { selfResize = false; }
           remember();
           if (!shrunk()) onFixed();
         }, 120);
@@ -95,6 +101,7 @@ export function installPwaViewport({
   });
   win.addEventListener('pageshow', check);
   win.addEventListener('resize', () => {
+    if (selfResize) return;
     if (shrunk()) check();
     else remember();
   });

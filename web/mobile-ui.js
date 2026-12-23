@@ -420,6 +420,16 @@ export function installMobileUI({
   if (touchViewer) {
     window.addEventListener('resize', syncKeyBarPosition);
     window.visualViewport?.addEventListener('resize', syncKeyBarPosition);
+    // Back from another app: iOS closes the keyboard while the page is away
+    // without telling it, so the key bar and its inset could stay and shrink
+    // the picture. Drop them unless the keyboard is really still up.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      setTimeout(() => {
+        if (!keyBar.hidden && !input.isSoftKeyboardOpen()) resetKeyboardUi({ force: true });
+        else syncKeyBarPosition();
+      }, 250);
+    });
     window.visualViewport?.addEventListener('scroll', syncKeyBarPosition);
     $('stage')?.addEventListener?.('touchstart', () => {
       if (kbDismissTimer) dismissStaleSoftKeyboard();
