@@ -176,7 +176,7 @@ final class PlatformInputSession: NSObject {
 
     /// The session selects the display. Coordinates are normalized within its captured image.
     func handle(_ data: Data) {
-        if !AppIdentity.isTouchExperiment, IsSecureEventInputEnabled(),
+        if IsSecureEventInputEnabled(),
            PrivilegedInputClient.shared.forward(sessionID: sessionID, display: display, data: data) {
             forwardedToDaemon = true
             return
@@ -391,13 +391,13 @@ final class PlatformInputSession: NSObject {
         return event
     }
 
-    /// The Touch experiment has no privileged helper, so while any app holds
-    /// Secure Event Input (a focused password field, Terminal's Secure
-    /// Keyboard Entry, a password manager, sometimes a stuck prompt), macOS
-    /// silently drops the key events TailRemote posts. Say so to the viewer
-    /// instead of letting typing fail without a word.
+    /// Reached only when the Remote Unlock daemon did not take the event:
+    /// while any app holds Secure Event Input (a focused password field,
+    /// Terminal's Secure Keyboard Entry, a password manager, the Lock
+    /// Screen), macOS silently drops the key events TailRemote posts. Say so
+    /// to the viewer instead of letting typing fail without a word.
     private func noteSecureInputIfBlocked() {
-        guard AppIdentity.isTouchExperiment, IsSecureEventInputEnabled() else { return }
+        guard IsSecureEventInputEnabled() else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastSecureInputNotice > 5 else { return }
         lastSecureInputNotice = now

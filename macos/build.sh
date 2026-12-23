@@ -87,7 +87,9 @@ if [[ "$touch_experiment" == "1" ]]; then
     /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName TailRemote Touch' "$plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TOUCH_EXPERIMENT_VERSION:-2.4.0}" "$plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TOUCH_EXPERIMENT_VERSION:-2.4.0}" "$plist"
+    # Its own Remote Unlock daemon (own label and socket); never the official one.
     rm -f "$app/Contents/Library/LaunchDaemons/com.reddawn.tailremote.daemon.plist"
+    cp Packaging/io.github.jaychen92825.tailremote.touch.daemon.plist "$app/Contents/Library/LaunchDaemons/"
 else
     cp Packaging/com.reddawn.tailremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"
 fi

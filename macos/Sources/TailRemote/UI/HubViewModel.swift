@@ -78,7 +78,7 @@ final class HubViewModel {
             if enabled { try SMAppService.mainApp.register() }
             else { try await SMAppService.mainApp.unregister() }
         }
-        var lockScreenStatus: @MainActor () -> SMAppService.Status = { AppIdentity.isTouchExperiment ? .notRegistered : PrivilegedDaemonService.service.status }
+        var lockScreenStatus: @MainActor () -> SMAppService.Status = { PrivilegedDaemonService.service.status }
         var setLockScreen: @MainActor (Bool) throws -> Void = { try PrivilegedDaemonService.setEnabled($0) }
         var openLoginItemsSettings: @MainActor () -> Void = { SMAppService.openSystemSettingsLoginItems() }
         var presentError: @MainActor (
@@ -649,7 +649,6 @@ final class HubViewModel {
     }
 
     func setLockScreenAccess(_ enabled: Bool) {
-        guard !AppIdentity.isTouchExperiment else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             var caught: Error?

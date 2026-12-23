@@ -11,6 +11,7 @@ import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
 import { $, initOverlay } from './overlay.js';
 import { codecName, initSession } from './session.js';
+import { createWakeLock } from './wake-lock.js';
 
 function measureViewerHz() {
   return new Promise((resolve) => {
@@ -96,6 +97,8 @@ function startViewer() {
     input?.releaseAll?.();
   };
   const getCurrent = () => session?.current;
+  // Phones and tablets: keep the screen on while a session is connected.
+  if (touchViewer) createWakeLock(() => getCurrent()?.pc?.connectionState === 'connected').start();
   const beginSelection = () => ++selectionGeneration;
   const getSelectionGeneration = () => selectionGeneration;
   const isSelectionCurrent = (generation) => generation === selectionGeneration;
