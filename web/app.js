@@ -13,6 +13,7 @@ import { $, initOverlay } from './overlay.js';
 import { codecName, initSession } from './session.js';
 import { createWakeLock } from './wake-lock.js';
 import { installUnlock } from './unlock.js';
+import { installPwaViewport } from './pwa-viewport.js';
 
 function measureViewerHz() {
   return new Promise((resolve) => {
@@ -712,6 +713,15 @@ function startViewer() {
     closePanel: panels.closePanel,
     restoreStageFocus,
   });
+
+  // Home Screen app on iOS: undo WebKit's shrunk viewport after an app switch.
+  if (touchViewer) {
+    installPwaViewport({
+      element: $('viewer'),
+      keyboardOpen: () => !$('keyBar').hidden || zoom.keyboardInset > 0,
+      onFixed: () => scheduleTouchFit(0),
+    });
+  }
 
   // Touchscreen mode on a phone or tablet: keep the host's virtual display
   // shaped like the visible stage, so the stream fills the screen in both
