@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Security
+import SystemConfiguration
 
 struct DirectNetworkConfig: Equatable, Sendable {
     static let defaultPort: UInt16 = 7444
@@ -103,6 +104,24 @@ struct DirectNetworkInterface: Equatable, Sendable {
 enum DirectNetwork {
     static func interfaces() -> [DirectNetworkInterface] {
         enumerateInterfaces(collectLinkLocal: false).active
+    }
+
+    /// The Mac's Bonjour name, such as "Jays-MacBook-Pro.local". A link or a
+    /// Home Screen icon made with it keeps working when the Mac joins another
+    /// network and gets another IP address. Phones on the same network look
+    /// it up by multicast DNS.
+    static func localHostName() -> String? {
+        guard let name = SCDynamicStoreCopyLocalHostName(nil) as String?,
+              !name.isEmpty, !name.contains(" ") else { return nil }
+        return name + ".local"
+    }
+
+    /// Addresses to share: the Bonjour name first (it doesn't change with the
+    /// network), then each active interface's IP address as before.
+    static func shareInterfaces() -> [DirectNetworkInterface] {
+        let ifaces = interfaces()
+        guard !ifaces.isEmpty, let local = localHostName() else { return ifaces }
+        return [DirectNetworkInterface(name: "bonjour", address: local, label: "Bonjour · \(local)")] + ifaces
     }
 
     static func resolveHostIP(hostHeader: String?, clientIP: String?) -> String? {

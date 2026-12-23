@@ -317,7 +317,7 @@ final class HubViewModel {
             directPort = host.directConfig.port
             directToken = host.directConfig.token
             directError = host.directError
-            let ifaces = DirectNetwork.interfaces()
+            let ifaces = DirectNetwork.shareInterfaces()
             directInterfaces = ifaces
             if !ifaces.contains(where: { $0.address == selectedDirectAddress }) {
                 selectedDirectAddress = ifaces.first?.address ?? ""
