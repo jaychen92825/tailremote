@@ -1943,6 +1943,9 @@ body:not(.touch-mode) .touch-only {
   backdrop-filter: blur(12px) saturate(140%);
   border-top: 1px solid rgba(255, 255, 255, 0.14);
 }
+#keyBar.collapsed {
+  display: none;
+}
 .keyBarRow {
   display: flex;
   align-items: center;

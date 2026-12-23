@@ -701,7 +701,8 @@ function startViewer() {
     if (touchFitBusy) return scheduleTouchFit();
     if (!host || !display?.isVirtual) return;
     // The soft keyboard shrinks the stage; do not resize the host for it.
-    if (zoom.keyboardInset > 0) return;
+    // (The key bar is shown, or collapsed, whenever the keyboard is open.)
+    if (zoom.keyboardInset > 0 || !$('keyBar').hidden) return;
     const target = touchFitBody();
     if (!target || nearlySameFit(display, target, host.platform)) return;
     const generation = selectionGeneration;

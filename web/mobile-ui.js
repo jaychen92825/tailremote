@@ -25,6 +25,21 @@ export function installMobileUI({
   const mouseButton = $('mouseButton');
   const keyBar = $('keyBar');
   const softKeyboard = $('softKeyboard');
+  const keyBarToggle = $('keyBarToggle');
+
+  // The row of special keys (Esc, Tab, arrows, modifiers) shown above the
+  // phone keyboard can be turned off from the toolbar; the choice is kept.
+  // keyBar.hidden still means "the soft keyboard is open"; turning the row
+  // off only collapses it, so it takes no screen space.
+  const KEY_BAR_PREF = 'tailremote.keyBar';
+  let keyBarEnabled = true;
+  try {
+    keyBarEnabled = localStorage.getItem(KEY_BAR_PREF) !== '0';
+  } catch {}
+  function applyKeyBarEnabled() {
+    setClass(keyBar, 'collapsed', !keyBarEnabled);
+    keyBarToggle?.setAttribute('aria-pressed', String(keyBarEnabled));
+  }
 
   function setClass(node, name, on) {
     if (!node?.classList) return;
@@ -37,6 +52,25 @@ export function installMobileUI({
     setClass(node, 'dock-hidden', hidden);
     node.setAttribute?.('aria-hidden', String(hidden));
     if ('inert' in node) node.inert = hidden;
+  }
+
+  applyKeyBarEnabled();
+  if (keyBarToggle) {
+    // Keep the soft keyboard open while the button is tapped.
+    keyBarToggle.addEventListener('pointerdown', (e) => {
+      if (!keyBar.hidden) e.preventDefault();
+    });
+    keyBarToggle.addEventListener('mousedown', (e) => {
+      if (!keyBar.hidden) e.preventDefault();
+    });
+    keyBarToggle.onclick = () => {
+      keyBarEnabled = !keyBarEnabled;
+      try {
+        localStorage.setItem(KEY_BAR_PREF, keyBarEnabled ? '1' : '0');
+      } catch {}
+      applyKeyBarEnabled();
+      if (!keyBar.hidden) syncKeyBarPosition();
+    };
   }
 
   let draggingCount = 0;
@@ -360,8 +394,8 @@ export function installMobileUI({
         }, KB_DISMISS_DEBOUNCE_MS);
       }
     }
-    const barHeight = keyBar.offsetHeight || 82;
-    const rowHeight = keyBar.firstElementChild?.offsetHeight || 32;
+    const barHeight = keyBarEnabled ? (keyBar.offsetHeight || 82) : 0;
+    const rowHeight = keyBarEnabled ? (keyBar.firstElementChild?.offsetHeight || 32) : 4;
     const rowMargin = rowHeight + 4;
     const inset = keyBar.hidden ? 0 : kbOffset + barHeight;
     zoom?.setKeyboardInset?.(inset, input.getAnchorClientY?.(), rowMargin);
