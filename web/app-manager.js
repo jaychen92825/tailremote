@@ -133,7 +133,19 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     render();
   };
   const list = el('div', null, 'appList');
-  box.append(tabs, search, list);
+  // Two ways to close: an × in the top-right corner, and a button at the
+  // bottom where the thumb is.
+  const head = el('div', null, 'appManagerHead');
+  const closeTop = el('button', '×', 'appClose');
+  closeTop.type = 'button';
+  closeTop.setAttribute('aria-label', t('apps.close'));
+  closeTop.title = t('apps.close');
+  closeTop.onclick = () => onDone?.();
+  head.append(tabs, closeTop);
+  const closeBottom = el('button', t('apps.close'), 'appCloseBottom');
+  closeBottom.type = 'button';
+  closeBottom.onclick = () => onDone?.();
+  box.append(head, search, list, closeBottom);
   content.append(box);
 
   const displayId = () => getDisplay()?.id;

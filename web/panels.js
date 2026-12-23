@@ -199,6 +199,8 @@ export function installPanels({
   document.addEventListener('pointerdown', (e) => {
     if (!panel.open) return;
     if (panel.contains(e.target) || toolbar.contains(e.target)) return;
+    // The Apps button at the bottom opens and closes the panel itself.
+    if (e.target.closest?.('#dockApps')) return;
     closePanel();
   });
   document.addEventListener('keydown', (e) => {

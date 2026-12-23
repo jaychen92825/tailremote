@@ -2228,6 +2228,10 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
 .appManager { display: flex; flex-direction: column; gap: 8px; min-width: min(320px, 78vw); max-height: min(70vh, 560px); }
 .appManager.busy { opacity: 0.6; pointer-events: none; }
 .appTabs { align-self: flex-start; }
+.appManagerHead { display: flex; align-items: center; gap: 8px; }
+.appManagerHead .appTabs { flex: 1; min-width: 0; }
+.appClose { flex: none; width: 36px; height: 36px; padding: 0; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.08); color: var(--ink); font-size: 22px; line-height: 1; display: grid; place-items: center; }
+.appCloseBottom { flex: none; align-self: center; min-width: 50%; min-height: 44px; margin-top: 2px; padding: 0 24px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.1); color: var(--ink); font-size: 15px; font-weight: 600; }
 .appTabs button[aria-selected='true'] { background: var(--accent-soft); color: var(--accent-ink); }
 .appSearch { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.06); color: var(--ink); font-size: 15px; }
 .appList { overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 8px; min-height: 80px; }
