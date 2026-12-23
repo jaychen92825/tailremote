@@ -63,9 +63,64 @@ function iconImg(bundleID) {
   return img;
 }
 
-function actionButton(label, onClick, primary = false) {
-  const b = el('button', label, primary ? 'appAction primary' : 'appAction');
+// Small line icons (16-point grid, drawn with the current text colour).
+const ICONS = {
+  // Bring the window to the front: a window coming forward over another.
+  switch: '<rect x="1.75" y="1.75" width="8.5" height="7" rx="1.2" opacity=".55"/><rect x="5.75" y="6.25" width="8.5" height="7" rx="1.2"/>',
+  // Move the window here: an arrow into a phone.
+  moveHere: '<rect x="8.25" y="3" width="6" height="10.5" rx="1.4"/><path d="M1.5 8.25h5.25M4.75 6l2.25 2.25-2.25 2.25"/>',
+  // Put the window back where it was.
+  restore: '<path d="M5.25 3.75 2.5 6.5l2.75 2.75"/><path d="M2.5 6.5h7.25a3.5 3.5 0 0 1 0 7H7"/>',
+  // Open the app on this screen.
+  open: '<path d="M9.5 2.5h4v4M13.5 2.5 8 8"/><path d="M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/>',
+  picture: '<rect x="2" y="3" width="12" height="10" rx="1.4"/><circle cx="5.75" cy="6.5" r="1.15"/><path d="m2.5 12 3.75-3.5 2.5 2.25 2-1.75 2.75 2.5"/>',
+  black: '<rect x="2" y="3" width="12" height="10" rx="1.4" fill="currentColor"/>',
+  close: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  running: '<rect x="1.75" y="3" width="9" height="7.5" rx="1.2"/><path d="M5.25 13h8a1 1 0 0 0 1-1V6.5"/>',
+  all: '<rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/>',
+  settings: '<circle cx="8" cy="8" r="2.1"/><path d="M8 1.75v1.7M8 12.55v1.7M14.25 8h-1.7M3.45 8h-1.7M12.42 3.58l-1.2 1.2M4.78 11.22l-1.2 1.2M12.42 12.42l-1.2-1.2M4.78 4.78l-1.2-1.2"/>',
+};
+
+export function iconSvg(name) {
+  return '<svg class="appActionIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
+}
+
+// Shows a button's name on a long press, since phones have no tooltips.
+let showHint = () => {};
+function addHint(b, label) {
+  let timer = 0;
+  let shown = false;
+  b.addEventListener('pointerdown', () => {
+    shown = false;
+    clearTimeout(timer);
+    timer = setTimeout(() => { shown = true; showHint(label); }, 500);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(type, () => clearTimeout(timer));
+  b.addEventListener('click', (e) => {
+    if (!shown) return;
+    shown = false;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  }, true);
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+// An action: an icon with its name for screen readers and as a tooltip, or
+// an icon and the text when `withText` (where an icon alone could mislead).
+function actionButton(label, onClick, primary = false, icon = '', withText = false) {
+  const b = el('button', null, primary ? 'appAction primary' : 'appAction');
   b.type = 'button';
+  if (icon) {
+    b.classList.add(withText ? 'withIcon' : 'iconOnly');
+    b.innerHTML = iconSvg(icon);
+    if (withText) b.append(el('span', label));
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    addHint(b, label);
+  } else {
+    b.textContent = label;
+  }
   b.onclick = (e) => {
     e.stopPropagation();
     onClick(b);
@@ -94,6 +149,7 @@ export async function pictureToJpegBase64(file, maxSide = 2560) {
 // Renders into `content`. Returns a dispose function.
 export function renderAppManager(content, { getDisplay, getPrefs, onDone, showToast }) {
   const controller = new AbortController();
+  showHint = (label) => showToast?.(label, 1500);
   const active = () => !controller.signal.aborted && box.isConnected;
   let tab = 'running';
   let query = '';
@@ -111,7 +167,10 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   const tabs = el('div', null, 'segmented appTabs');
   tabs.setAttribute('role', 'tablist');
   const tabButtons = [['running', t('apps.running')], ['all', t('apps.all')], ['settings', t('apps.settings')]].map(([value, label]) => {
-    const b = el('button', label);
+    // Icon and a short name: the three tabs are hard to tell apart by icon alone.
+    const b = el('button', null, 'appTab');
+    b.innerHTML = iconSvg(value);
+    b.append(el('span', label));
     b.type = 'button';
     b.setAttribute('role', 'tab');
     b.onclick = () => {
@@ -136,13 +195,16 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   // Two ways to close: an × in the top-right corner, and a button at the
   // bottom where the thumb is.
   const head = el('div', null, 'appManagerHead');
-  const closeTop = el('button', '×', 'appClose');
+  const closeTop = el('button', null, 'appClose');
+  closeTop.innerHTML = iconSvg('close');
   closeTop.type = 'button';
   closeTop.setAttribute('aria-label', t('apps.close'));
   closeTop.title = t('apps.close');
   closeTop.onclick = () => onDone?.();
   head.append(tabs, closeTop);
-  const closeBottom = el('button', t('apps.close'), 'appCloseBottom');
+  const closeBottom = el('button', null, 'appCloseBottom');
+  closeBottom.innerHTML = iconSvg('close');
+  closeBottom.append(el('span', t('apps.close')));
   closeBottom.type = 'button';
   closeBottom.onclick = () => onDone?.();
   box.append(head, search, list, closeBottom);
@@ -210,7 +272,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       if (!windows.length) {
         const row = el('div', null, 'winRow');
         row.append(el('span', t('apps.noWindows'), 'winTitle muted'));
-        if (app.bundleID) row.append(actionButton(t('apps.open'), openHere(app.bundleID), true));
+        if (app.bundleID) row.append(actionButton(t('apps.open'), openHere(app.bundleID), true, 'open'));
         card.append(row);
       }
       for (const win of windows) {
@@ -219,9 +281,9 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
         const text = el('div', null, 'winText');
         text.append(el('span', win.title || t('apps.untitled'), 'winTitle'), el('span', placeLabel(place), 'winPlace'));
         row.append(text);
-        if (place === 'here') row.append(actionButton(t('apps.switch'), focus(app, win)));
-        else row.append(actionButton(t('apps.moveHere'), moveHere(app, win), true));
-        if (win.placed) row.append(actionButton(t('apps.restore'), putBack(app, win)));
+        if (place === 'here') row.append(actionButton(t('apps.switch'), focus(app, win), false, 'switch'));
+        else row.append(actionButton(t('apps.moveHere'), moveHere(app, win), true, 'moveHere'));
+        if (win.placed) row.append(actionButton(t('apps.restore'), putBack(app, win), false, 'restore'));
         card.append(row);
       }
       list.append(card);
@@ -255,7 +317,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     if ((running || []).some((a) => (a.windows || []).some((w) => w.placed))) {
       const row = el('div', null, 'appListActions');
       row.append(actionButton(t('apps.restoreAll'), (b) => act(b, () =>
-        api('/api/windows/restore', 'POST', { display: displayId() }))));
+        api('/api/windows/restore', 'POST', { display: displayId() })), false, 'restore', true));
       list.append(row);
     }
   }
@@ -350,11 +412,11 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
             blankHost = await api('/api/host-blank/picture', 'POST', { image });
           }, false);
         };
-        footer.append(picker, actionButton(t(blankHost.picture ? 'apps.blankPictureChange' : 'apps.blankPicturePick'), () => picker.click()));
+        footer.append(picker, actionButton(t(blankHost.picture ? 'apps.blankPictureChange' : 'apps.blankPicturePick'), () => picker.click(), false, 'picture', true));
         if (blankHost.picture) {
           footer.append(actionButton(t('apps.blankPictureClear'), (b) => act(b, async () => {
             blankHost = await api('/api/host-blank/picture', 'POST', { image: null });
-          }, false)));
+          }, false), false, 'black', true));
         }
       }
     }
