@@ -323,6 +323,13 @@ export function initSession({
           channel.send(text);
           return true;
         },
+        // Remote microphone blocks go on the unordered channel; drop them
+        // rather than queue when the link is slow, so the delay stays small.
+        sendMic: (bytes) => {
+          if (mouseChannel.readyState !== 'open' || mouseChannel.bufferedAmount > 32768) return false;
+          mouseChannel.send(bytes);
+          return true;
+        },
         audio: prefs.audio,
         id: null,
         offerMaxSize: null,

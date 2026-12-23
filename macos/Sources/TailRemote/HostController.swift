@@ -297,6 +297,9 @@ final class HostController {
             if let unlockResponse = try await handleUnlockRoute(req) {
                 return unlockResponse
             }
+            if let micResponse = try await handleMicRoute(req) {
+                return micResponse
+            }
             let response: Any
             switch (req.method, req.path) {
             case ("GET", "/api/status"):

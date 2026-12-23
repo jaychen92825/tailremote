@@ -639,7 +639,7 @@ export function installMobileUI({
   const moreButton = $('moreButton');
   const moreMenu = $('moreMenu');
   if (touchViewer && moreWrap && moreButton && moreMenu) {
-    for (const id of ['sound', 'keyBarToggle', 'unlockButton']) {
+    for (const id of ['sound', 'micButton', 'keyBarToggle', 'unlockButton']) {
       const item = $(id);
       if (!item) continue;
       item.setAttribute('role', 'menuitem');

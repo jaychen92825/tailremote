@@ -620,6 +620,8 @@ private final class ActiveSession {
             guard let self, !self.closed else { return }
             if let first = data.first, first >= 0x01 && first <= 0x08 {
                 self.controls.handle(data)
+            } else if PlatformRemoteMic.shared.handle(data) {
+                // Remote microphone block, played into the loopback device.
             } else if data == Self.pictureReady {
                 self.capture.viewerHasPicture()
             } else if data == Self.requestKeyframe {

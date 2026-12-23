@@ -77,6 +77,7 @@ const ICONS = {
   picture: '<rect x="2" y="3" width="12" height="10" rx="1.4"/><circle cx="5.75" cy="6.5" r="1.15"/><path d="m2.5 12 3.75-3.5 2.5 2.25 2-1.75 2.75 2.5"/>',
   black: '<rect x="2" y="3" width="12" height="10" rx="1.4" fill="currentColor"/>',
   close: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  mic: '<rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25"/><path d="M3.5 7.75a4.5 4.5 0 0 0 9 0M8 12.25v2"/>',
   running: '<rect x="1.75" y="3" width="9" height="7.5" rx="1.2"/><path d="M5.25 13h8a1 1 0 0 0 1-1V6.5"/>',
   all: '<rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/>',
   settings: '<circle cx="8" cy="8" r="2.1"/><path d="M8 1.75v1.7M8 12.55v1.7M14.25 8h-1.7M3.45 8h-1.7M12.42 3.58l-1.2 1.2M4.78 11.22l-1.2 1.2M12.42 12.42l-1.2-1.2M4.78 4.78l-1.2-1.2"/>',
@@ -160,6 +161,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   let virtualId = null;
   let autoMain = false;
   let blankHost = null;
+  let mic = null;
   let error = '';
   let busy = false;
   let showBackground = false;
@@ -453,6 +455,19 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
         }
       }
     }
+    // TailRemote Microphone, the Mac audio plug-in behind the remote microphone.
+    if (mic?.bundled) {
+      const row = el('div', null, 'appTextSize');
+      const state = mic.needsUpdate ? 'mic.stateUpdate' : (mic.installed ? (mic.ready ? 'mic.stateOn' : 'mic.stateLoading') : 'mic.stateOff');
+      row.append(el('span', t('mic.settingsLabel') + ' · ' + t(state)));
+      const install = !mic.installed || mic.needsUpdate;
+      const button = actionButton(t(install ? 'mic.install' : 'mic.uninstall'), (b) => act(b, async () => {
+        showToast?.(t('mic.passwordOnMac'), 8000);
+        mic = await api(install ? '/api/mic/install' : '/api/mic/uninstall', 'POST');
+      }, false), false, install ? 'mic' : 'close', true);
+      row.append(button);
+      footer.append(row);
+    }
     if (!footer.childElementCount) footer.append(el('div', t('apps.empty'), 'appEmpty'));
   }
 
@@ -465,6 +480,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       virtualId = result.virtualDisplay ?? null;
       autoMain = Boolean(result.autoMainDisplay?.enabled);
       blankHost = result.blankHost ?? null;
+      mic = await api('/api/mic').catch(() => null);
       error = '';
     } catch (err) {
       if (!active()) return;

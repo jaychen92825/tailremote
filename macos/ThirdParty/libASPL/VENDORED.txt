@@ -1,0 +1,3 @@
+libASPL 633e0f7 (https://github.com/gavv/libASPL), MIT.
+Copied unchanged: include/, src/*.cpp, src/*.hpp, LICENSE, LICENSE.apple2020, README.md.
+src/Volume*.{cpp,hpp} carry Apple sample code under LICENSE.apple2020.

@@ -101,6 +101,25 @@ if [[ "$configuration" == "release" ]]; then
     strip -N "$app/Contents/MacOS/TailRemote"
 fi
 
+# TailRemote Microphone: a Core Audio plug-in bundled in the app and installed
+# into /Library/Audio/Plug-Ins/HAL only when the user turns it on.
+driver="$app/Contents/PlugIns/TailRemoteMic.driver"
+rm -rf "$driver"
+mkdir -p "$driver/Contents/MacOS"
+cp MicDriver/Info.plist "$driver/Contents/Info.plist"
+driver_build=$(mktemp -d)
+for src in ThirdParty/libASPL/src/*.cpp MicDriver/TailRemoteMic.cpp; do
+    xcrun clang++ -std=c++17 -O2 -fPIC -fvisibility=hidden -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 \
+        -Wno-unused-parameter -Wno-reorder-init-list -Wno-c99-designator \
+        -IThirdParty/libASPL/include -IThirdParty/libASPL/src \
+        -c "$src" -o "$driver_build/$(basename "$src" .cpp).o"
+done
+xcrun clang++ -bundle -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 \
+    -framework CoreFoundation -framework CoreAudio \
+    -Wl,-exported_symbol,_TailRemoteMicEntryPoint \
+    "$driver_build"/*.o -o "$driver/Contents/MacOS/TailRemoteMic"
+rm -rf "$driver_build"
+
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
     identity=$SIGN_IDENTITY
 else
@@ -131,6 +150,9 @@ elif [[ "$identity" == "Developer ID Application:"* ]]; then
 else
     sign_flags+=(--timestamp=none)
 fi
+# The plug-in runs inside coreaudiod, which loads plug-ins signed this way
+# (ad hoc included); no hardened runtime for it.
+codesign --force --sign "$identity" --timestamp=none "$driver"
 codesign "${sign_flags[@]}" "$app"
 codesign --verify --deep --strict "$app"
 # Finder tracks the bundle's modification time when refreshing its icon.

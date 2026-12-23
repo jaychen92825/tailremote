@@ -14,6 +14,7 @@ import { codecName, initSession } from './session.js';
 import { createWakeLock } from './wake-lock.js';
 import { installUnlock } from './unlock.js';
 import { installPwaViewport } from './pwa-viewport.js';
+import { createRemoteMic } from './mic.js';
 
 function measureViewerHz() {
   return new Promise((resolve) => {
@@ -606,6 +607,14 @@ function startViewer() {
       button.disabled = false;
     }
   };
+  // Remote microphone (in the More menu on phones and tablets).
+  const remoteMic = createRemoteMic({
+    getSession: getCurrent,
+    showToast: (msg, ms) => transfer?.showToast(msg, ms),
+    onChange: (on) => $('micButton')?.setAttribute('aria-pressed', String(on)),
+  });
+  if ($('micButton')) $('micButton').onclick = () => remoteMic.toggle();
+  window.addEventListener('pagehide', () => remoteMic.stop());
   // Toolbar upload: pick files on this device and send them to the Mac.
   $('uploadButton').onclick = () => {
     if (!getCurrent()) return;
