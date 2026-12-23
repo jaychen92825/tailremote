@@ -9,6 +9,7 @@ import { api } from './api.js';
 import { t } from './i18n.js';
 import { el } from './panel-stream.js';
 import { readFitPrefs, TEXT_SIZES, writeFitPrefs } from './touch-fit.js';
+import { HOLD_KEYS, readHoldKeyPrefs, writeHoldKeyPrefs } from './hold-key.js';
 
 const norm = (s) => String(s || '').toLocaleLowerCase();
 // The host adds a "pinyin" field ("beiwanglu bwl") for Chinese names, so a
@@ -398,6 +399,33 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     lockLabel.title = t('apps.lockSizeHint');
     lockLabel.append(lockCheck, el('span', t('apps.lockSize')));
     footer.append(lockLabel);
+    // Screen hold key (push-to-talk): on/off and which Mac key it holds.
+    const hold = readHoldKeyPrefs();
+    const holdLabel = el('label', null, 'appFollow');
+    const holdCheck = el('input');
+    holdCheck.type = 'checkbox';
+    holdCheck.checked = hold.enabled;
+    holdCheck.onchange = () => {
+      writeHoldKeyPrefs({ ...readHoldKeyPrefs(), enabled: holdCheck.checked });
+      render();
+    };
+    holdLabel.title = t('holdKey.hint');
+    holdLabel.append(holdCheck, el('span', t('holdKey.setting')));
+    footer.append(holdLabel);
+    if (hold.enabled) {
+      const keyRow = el('div', null, 'appTextSize');
+      keyRow.append(el('span', t('holdKey.mapTo')));
+      const select = el('select', null, 'holdKeySelect');
+      for (const [code, label] of HOLD_KEYS) {
+        const option = el('option', label.startsWith('holdKey.') ? t(label) : label);
+        option.value = code;
+        option.selected = code === hold.code;
+        select.append(option);
+      }
+      select.onchange = () => writeHoldKeyPrefs({ ...readHoldKeyPrefs(), code: select.value });
+      keyRow.append(select);
+      footer.append(keyRow);
+    }
     if (running) {
       const label = el('label', null, 'appFollow');
       const check = el('input');

@@ -732,6 +732,10 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       return frame.top + anchorY * frame.height;
     },
     keyTap,
+    // Holds a key down until called again with down false (the screen hold key).
+    keyHold(code, down) {
+      key(down ? 'down' : 'up', code, 0);
+    },
     keyCombo(modCode, keyCode) {
       const bit = modifierBits[modCode] || 0;
       const consumed = consumeLatched();

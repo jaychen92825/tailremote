@@ -1,4 +1,5 @@
 import { t } from './i18n.js';
+import { installHoldKey, readHoldKeyPrefs } from './hold-key.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -7,6 +8,11 @@ function el(tag, text, css) {
   if (text) n.textContent = text;
   if (css) n.className = css;
   return n;
+}
+
+// What the hold key button shows: the key's short name.
+function holdKeyShort(code) {
+  return { Fn: 'fn', ControlRight: '⌃', AltRight: '⌥', MetaRight: '⌘', ShiftRight: '⇧' }[code] || code;
 }
 
 export function installMobileUI({
@@ -26,6 +32,7 @@ export function installMobileUI({
   const mouseDock = $('mouseDock');
   const dockKeyboard = $('dockKeyboard');
   const dockApps = $('dockApps');
+  const dockHold = $('dockHold');
   const mouseButton = $('mouseButton');
   const keyBar = $('keyBar');
   const softKeyboard = $('softKeyboard');
@@ -84,6 +91,7 @@ export function installMobileUI({
       mouseDock.hidden = true;
       if (dockKeyboard) dockKeyboard.hidden = true;
       if (dockApps) dockApps.hidden = true;
+      if (dockHold) dockHold.hidden = true;
       return;
     }
     const prefs = getPrefs();
@@ -107,6 +115,13 @@ export function installMobileUI({
       dockKeyboard.setAttribute('aria-label', kbLabel);
       dockKeyboard.title = tempMouse.on ? kbLabel : t('mouse.tempHint');
       dockKeyboard.hidden = false;
+    }
+    if (dockHold) {
+      const hold = readHoldKeyPrefs();
+      setClass(dockHold, 'dock-solo', !mouseOn);
+      setDockHidden(dockHold, kbOpen);
+      dockHold.querySelector('.holdKeyLabel').textContent = holdKeyShort(hold.code);
+      dockHold.hidden = !hold.enabled;
     }
     if (dockApps) {
       const show = getHost()?.platform === 'macos';
@@ -660,6 +675,15 @@ export function installMobileUI({
     document.addEventListener('pointerdown', (e) => {
       if (!moreMenu.hidden && !moreWrap.contains(e.target)) setOpen(false);
     }, true);
+  }
+
+  if (dockHold) {
+    installHoldKey(dockHold, {
+      keyHold: (code, down) => input.keyHold(code, down),
+      getCode: () => readHoldKeyPrefs().code,
+      onPress: () => input.flushPendingTap?.(),
+    });
+    window.addEventListener('tailremote:holdkey', () => refreshTouchMode(false));
   }
 
   if (dockApps) {
