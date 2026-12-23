@@ -457,9 +457,6 @@ private final class ActiveSession {
         self.ownerClientIP = ownerClientIP
         self.clientID = clientID
         self.controls = PlatformInputSession(display: displayID)
-        controls.onSecureInputBlocked = { [weak self] owner in
-            self?.sendMessage("secure-input:" + (owner ?? ""))
-        }
     }
 
     func setDisplay(_ newDisplayID: CGDirectDisplayID) {

@@ -363,11 +363,6 @@ export function initSession({
           await getTransfer().handleRemoteMessage(msg);
           return;
         }
-        if (typeof data === 'string' && data.startsWith('secure-input:')) {
-          const owner = data.slice('secure-input:'.length).trim();
-          getTransfer?.()?.showToast(owner ? t('input.secureInputBy', { app: owner }) : t('input.secureInput'), 8000);
-          return;
-        }
         if (data === 'display-configuration-changed') {
           await onDisplayConfigChanged();
           return;

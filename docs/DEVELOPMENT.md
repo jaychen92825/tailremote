@@ -129,15 +129,7 @@ The output is `macos/.build/TailRemote Touch.app` (bundle ID
 grant its own Screen Recording and Accessibility permissions in System Settings.
 An ad-hoc signed rebuild may require renewed consent. Do not reset or alter the
 official app's privacy grants. Official updates, automatic launch at login, and
-the official app's Remote Unlock daemon are not used by the experiment. The
-experiment has its own Remote Unlock daemon instead (label
-`io.github.jaychen92825.tailremote.touch.daemon`, socket
-`/var/run/tailremote-touch/input.sock`), turned on with the Remote unlock checkbox
-in its window and approved under Login Items in System Settings; it lets a viewer
-type on the Lock Screen and into password fields while secure input is on. It
-never registers, replaces or talks to the official daemon. macOS may refuse to run
-a daemon from an ad-hoc signed build; sign with an Apple Development certificate
-(`SIGN_IDENTITY=...`) if the checkbox does not stay on. Both editions
+the privileged Remote Unlock daemon are disabled for the experiment. Both editions
 can remain installed, but run only one at a time: they share the host port and
 existing network configuration.
 
@@ -164,7 +156,7 @@ Search matches app names, window titles and, for Chinese names, full pinyin or i
 
 **Screen stays on (phones and tablets):** while a session is connected and the page is visible, the viewer holds a Screen Wake Lock (Chrome on Android, Safari 16.4 and later), so the phone doesn't lock and drop the connection while you only watch. It is asked for again when the page comes back to the front, and released when the session ends.
 
-**Lid closed:** with a MacBook's lid closed and the Mac kept awake by another tool, the built-in panel is dark (turned off, or nominally on but asleep), and with no screen at all macOS adds a stand-in display that shows nothing. While `AppleClamshellState` is set, the host leaves the built-in panel and stand-in displays (no `IODisplayLocation`) out of `/api/displays` and reports `lidClosed: true` in `/api/status`; real monitors and TailRemote's virtual display stay. A viewer that then finds no display adds the virtual display by itself (once per page), which keeps working with the lid closed, like a dummy display plug. If the Mac locked when the lid closed, the login window shows on the virtual display; typing the password there needs the privileged input helper, which the Touch experiment build does not use (it shows the secure input notice instead).
+**Lid closed:** with a MacBook's lid closed and the Mac kept awake by another tool, the built-in panel is dark (turned off, or nominally on but asleep), and with no screen at all macOS adds a stand-in display that shows nothing. While `AppleClamshellState` is set, the host leaves the built-in panel and stand-in displays (no `IODisplayLocation`) out of `/api/displays` and reports `lidClosed: true` in `/api/status`; real monitors and TailRemote's virtual display stay. A viewer that then finds no display adds the virtual display by itself (once per page), which keeps working with the lid closed, like a dummy display plug. If the Mac locked when the lid closed, the login window shows on the virtual display.
 
 **Keeping windows fitted:** a window is placed the way Snug's mover does it: size, move, size again, read back, repeated up to 10 times 0.25 s apart until the frame matches, stopping early when the window is in place and its size stopped changing (the app's minimum size). A window that doesn't land on the display (some apps ignore a jump to a far display) is put on the main display first and moved again. After a mode change the host waits until AppKit reports the new size before measuring the usable area, instead of a fixed delay. The half-second watcher also refits the front filled window when the virtual display's usable area changed since it was fitted (the phone refit after a rotation or toolbar change, a wider mode being dropped), and up to two more times when, right after a fit, the window didn't take the size or runs off the display. Some apps (Electron ones such as the Claude app) take the smaller size and grow back past the display a moment later; the watcher sees the window running off the display, remembers that size for the app (by bundle ID, for this run) and refits with a wider mode, and next time that app's window is fitted the display is widened first, so it is placed once at a size it keeps. The phone skips mode changes where only the height moves by 4% or less, which phone browsers do as their toolbars slide.
 

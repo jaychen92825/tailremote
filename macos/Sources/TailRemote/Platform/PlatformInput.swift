@@ -117,10 +117,6 @@ final class PlatformInputSession: NSObject {
     private var lastClickPoint: CGPoint = .zero
     private var lastClickCount: Int64 = 1
     private let postEvent: (CGEvent) -> Void
-    /// Called (at most every few seconds) when keyboard input is dropped by
-    /// macOS Secure Event Input; the argument names the app holding it.
-    var onSecureInputBlocked: ((String?) -> Void)?
-    private var lastSecureInputNotice: TimeInterval = -.infinity
 
     init(display: CGDirectDisplayID) {
         self.display = display
@@ -176,7 +172,7 @@ final class PlatformInputSession: NSObject {
 
     /// The session selects the display. Coordinates are normalized within its captured image.
     func handle(_ data: Data) {
-        if IsSecureEventInputEnabled(),
+        if !AppIdentity.isTouchExperiment, IsSecureEventInputEnabled(),
            PrivilegedInputClient.shared.forward(sessionID: sessionID, display: display, data: data) {
             forwardedToDaemon = true
             return
@@ -293,11 +289,9 @@ final class PlatformInputSession: NSObject {
             postEvent(event)
 
         case .key(let down, let mods, let isRepeat, let code):
-            if down { noteSecureInputIfBlocked() }
             postKey(code: code, down: down, modifiers: Int(mods), isRepeat: isRepeat)
 
         case .text(let text):
-            noteSecureInputIfBlocked()
             postText(text)
 
         case .magnify(let phase, let hasPos, let xRaw, let yRaw, let amount):
@@ -389,26 +383,6 @@ final class PlatformInputSession: NSObject {
             event.setIntegerValueField(.mouseEventDeltaY, value: deltaY)
         }
         return event
-    }
-
-    /// Reached only when the Remote Unlock daemon did not take the event:
-    /// while any app holds Secure Event Input (a focused password field,
-    /// Terminal's Secure Keyboard Entry, a password manager, the Lock
-    /// Screen), macOS silently drops the key events TailRemote posts. Say so
-    /// to the viewer instead of letting typing fail without a word.
-    private func noteSecureInputIfBlocked() {
-        guard IsSecureEventInputEnabled() else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastSecureInputNotice > 5 else { return }
-        lastSecureInputNotice = now
-        onSecureInputBlocked?(Self.secureInputOwnerName())
-    }
-
-    /// The app holding Secure Event Input, from the window server session.
-    static func secureInputOwnerName() -> String? {
-        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
-              let pid = (session["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value, pid > 0 else { return nil }
-        return NSRunningApplication(processIdentifier: pid)?.localizedName
     }
 
     private func postKey(code: String, down: Bool, modifiers: Int, isRepeat: Bool) {
