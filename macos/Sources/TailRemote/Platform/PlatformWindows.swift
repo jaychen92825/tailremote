@@ -702,7 +702,7 @@ final class PlatformWindows {
         var area = Self.screenSettled(displayID) ? Self.usableArea(displayID) : await settledArea(displayID)
         let onVirtual = fill && isVirtualDisplay(displayID)
         let minimum = onVirtual ? learnedMinimum[Self.appKey(pid)] : nil
-        if onVirtual, !sizeLocked, let wide = widened, wide.display == displayID, wide.window != key {
+        if onVirtual, let wide = widened, wide.display == displayID, wide.window != key {
             // Back to the base width, unless this app needs a wider mode anyway
             // (then keep it and skip a second mode switch).
             let current = CGDisplayBounds(displayID).size
@@ -717,7 +717,7 @@ final class PlatformWindows {
         // An app seen to hold a larger size than the display (some apps, such
         // as Electron ones, take a smaller size and then grow back a moment
         // later): widen first, so the window is placed once at a size it keeps.
-        if onVirtual, !sizeLocked, let minimum, minimum.width > area.width + 2 || minimum.height > area.height + 2,
+        if onVirtual, let minimum, minimum.width > area.width + 2 || minimum.height > area.height + 2,
            let wider = Self.widerMode(current: CGDisplayBounds(displayID).size, base: widened?.base,
                                       need: max(minimum.width / area.width, minimum.height / area.height)) {
             let base = widened?.base ?? CGDisplayBounds(displayID).size
@@ -742,7 +742,7 @@ final class PlatformWindows {
         if onVirtual, let now = placed, now.width > area.width + 2 || now.height > area.height + 2 {
             learnMinimum(pid: pid, size: now.size)
         }
-        if onVirtual, !sizeLocked, let now = placed, now.width > area.width + 2 || now.height > area.height + 2,
+        if onVirtual, let now = placed, now.width > area.width + 2 || now.height > area.height + 2,
            let wider = Self.widerMode(current: CGDisplayBounds(displayID).size, base: widened?.base,
                                       need: max(now.width / area.width, now.height / area.height)) {
             let base = widened?.base ?? CGDisplayBounds(displayID).size
@@ -812,15 +812,16 @@ final class PlatformWindows {
     /// touch mode on the virtual display; nil turns it off.
     private(set) var autoFit: (key: String, fontSteps: Int, lock: Bool)?
 
-    /// lock: the viewer asked for a fixed screen size, so windows are fitted
-    /// into the display as it is and the display never changes mode for one
-    /// (no wider modes, no going back to the base width on a switch).
+    /// lock: the viewer asked for a fixed screen size: it keeps the base size
+    /// it set and does not refit for toolbars, the keyboard or app switches.
+    /// An app that won't get as narrow as the display (its minimum size, for
+    /// example Claude) still gets a wider mode that just fits it, like Snug,
+    /// and the display goes back to the base size when another app comes to
+    /// the front; the viewer leaves those host-side switches alone.
     func setAutoFit(displayKey: String?, fontSteps: Int = 0, lock: Bool = false) {
         autoFit = displayKey.map { (key: $0, fontSteps: fontSteps, lock: lock) }
         if autoFit != nil { ensureFitWatch() }
     }
-
-    private var sizeLocked: Bool { autoFit?.lock == true }
 
     private func fitTick() async {
         guard autoFit != nil || placements.values.contains(where: { $0.filled == true }) else {
