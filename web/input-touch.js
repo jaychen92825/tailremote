@@ -272,8 +272,12 @@ export function installTouchInput({
     pulseCursorClick();
     pointer('move', 0, tap.mods, 0, direct);
     const button = tap.button ?? 0;
-    pointer('down', button, tap.mods, 0, direct);
-    pointer('up', button, tap.mods, 0, direct);
+    // clicks: 2 sends a double click (the Mac counts quick clicks at one spot),
+    // which selects the word there.
+    for (let i = 0; i < (tap.clicks || 1); i += 1) {
+      pointer('down', button, tap.mods, 0, direct);
+      pointer('up', button, tap.mods, 0, direct);
+    }
   }
 
   function flushPendingTap() {
@@ -586,9 +590,15 @@ export function installTouchInput({
         state.pos = g.target;
         startInertia('scroll', g.vx, g.vy, g.scrollScale);
       }
-    } else if (remaining === 0 && g.target && !g.caughtInertia &&
-               (g.kind === 'touchPress' || g.kind === 'touchHold')) {
-      commitTap({ target: g.target, mods: modifiers(), button: g.kind === 'touchHold' ? 2 : 0 }, emitPendingTap);
+    } else if (remaining === 0 && g.target && !g.caughtInertia && g.kind === 'touchPress') {
+      commitTap({ target: g.target, mods: modifiers(), button: 0 }, emitPendingTap);
+    } else if (remaining === 0 && g.target && !g.caughtInertia && g.kind === 'touchHold') {
+      // Long press, as on a phone: select the word under the finger (a
+      // double click). Long press and drag still selects a range.
+      commitTap({ target: g.target, mods: modifiers(), button: 0, clicks: 2 }, emitPendingTap);
+    } else if (g.kind === 'touchPair' && g.pairTap && !g.caughtInertia && g.target) {
+      // Two-finger tap: right click (the menu that long press used to open).
+      commitTap({ target: g.target, mods: modifiers(), button: 2 }, emitPendingTap);
     }
     // Do not reinterpret the one finger left after a multi-touch gesture as a tap.
     gesture = null;
@@ -606,6 +616,7 @@ export function installTouchInput({
       const caughtInertia = Boolean(inertiaRaf && (mode() === 'touchscreen' || Math.hypot(inertiaVx, inertiaVy) >= INERTIA_CATCH_SPEED));
       stopPanInertia();
       zoom.stopSettle?.();
+      const prior = gesture;
       endDrag();
       finishTouchMagnify(gesture);
       const touches = event.targetTouches;
@@ -646,6 +657,10 @@ export function installTouchInput({
         vy: 0,
         lastSpeed: 0,
         velTs: now,
+        // A two-finger tap: both fingers came down together, or the second
+        // joined a plain press (not a drag, a hold or a scroll).
+        pairTap: touchscreen && count === 2 &&
+          (!prior || (prior.touchscreen && prior.kind === 'touchPress' && !prior.moved)),
       };
       if (touchscreen) {
         startTouchscreen(gesture, touches);

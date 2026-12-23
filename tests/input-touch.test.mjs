@@ -137,11 +137,17 @@ test('touchscreen horizontal swipe works even when local view is zoomed', (t) =>
   assert.deepEqual(buttons(f), []);
 });
 
-test('stationary long press waits until lift then emits only right-click', (t) => {
+test('stationary long press waits until lift then selects the word (double click)', (t) => {
   const f = fixture(t);
   f.start([100, 100]); f.advance(425);
   assert.deepEqual(buttons(f), []);
   f.end();
+  assert.deepEqual(buttons(f), [['down', 0], ['up', 0], ['down', 0], ['up', 0]]);
+});
+
+test('two-finger tap is a right click', (t) => {
+  const f = fixture(t);
+  f.start([100, 100], [140, 100]); f.end([100, 100]); f.end();
   assert.deepEqual(buttons(f), [['down', 2], ['up', 2]]);
 });
 
