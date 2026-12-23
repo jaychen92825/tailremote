@@ -87,6 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let headlessLaunch = CommandLine.arguments.contains("--headless")
         let loginLaunch = headlessLaunch || NSAppleEventManager.shared().currentAppleEvent?
             .paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == AEKeyword(keyAELaunchedAsLogInItem)
+        // Open TailRemote again if it ends without being quit (see AppRelaunch).
+        if !uiTestMode && !CommandLine.arguments.contains("--headless") { AppRelaunch.start() }
         // Control-Option-Command-Escape on the Mac's own keyboard gives the
         // screen back (cover off, main display back) if a viewer left without
         // the Mac noticing.
@@ -255,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        AppRelaunch.markQuitOnPurpose()
         #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
         let uiTestMode = UITestHarness.isEnabled(CommandLine.arguments)
         #else
