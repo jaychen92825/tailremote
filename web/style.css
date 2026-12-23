@@ -2311,7 +2311,14 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
 .appGrid.compact .appTile.running::after { display: none; }
 .appListActions { display: flex; justify-content: flex-end; padding-top: 2px; }
 /* On a phone the app list takes the whole height under the toolbar. */
-dialog[data-kind='apps'][open] { display: flex; flex-direction: column; overflow: hidden; max-height: calc(100dvh - 80px - env(safe-area-inset-bottom)); }
+dialog[data-kind='apps'][open] { display: flex; flex-direction: column; overflow: hidden; max-height: calc(100dvh - 80px - env(safe-area-inset-bottom)); transition: top 0.28s cubic-bezier(0.22, 1, 0.36, 1), max-height 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+/* With the toolbar hidden (opened from the Apps button at the bottom), the
+   app manager takes the top too; it moves down, with the same curve, when
+   the toolbar comes back. */
+body:has(#toolbar.collapsed) dialog[data-kind='apps'][open] { top: max(12px, env(safe-area-inset-top)); max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+@media (prefers-reduced-motion: reduce) {
+  dialog[data-kind='apps'][open] { transition: none; }
+}
 dialog[data-kind='apps'] #panelContent { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 dialog[data-kind='apps'] .appManager { max-height: none; min-height: 0; flex: 1; }
 dialog[data-kind='apps'] .appList { flex: 1; min-height: 0; }

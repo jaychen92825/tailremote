@@ -226,6 +226,9 @@ export function installPanels({
     if (panel.contains(e.target) || toolbar.contains(e.target)) return;
     // The Apps button at the bottom opens and closes the panel itself.
     if (e.target.closest?.('#dockApps')) return;
+    // Showing the toolbar over an open panel keeps the panel (the app
+    // manager moves down to make room).
+    if (e.target.closest?.('#revealBar')) return;
     closePanel();
   });
   document.addEventListener('keydown', (e) => {
