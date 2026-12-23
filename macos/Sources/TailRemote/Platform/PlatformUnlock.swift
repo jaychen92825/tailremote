@@ -40,7 +40,15 @@ final class PlatformUnlock {
     static let keychainService = AppIdentity.bundleIdentifier + ".unlock"
     static let keychainAccount = "mac-password"
 
+    static let enabledKey = "unlockPasswordSaved"
+
     private(set) var devices: [Device] = []
+    /// The saved password, read from the Keychain while the Mac is unlocked
+    /// and kept in memory: at the Lock Screen a read can fail, because an
+    /// ad-hoc signed rebuild has to be allowed to read its Keychain item
+    /// again, and nobody can answer that prompt on the Lock Screen.
+    private var cachedPassword: String?
+    private var unlockObserver: NSObjectProtocol?
     private var pending: [String: Pending] = [:]   // challenge (base64url) -> pending
     private var failures: [Date] = []
     private let file: URL
@@ -51,13 +59,65 @@ final class PlatformUnlock {
            let saved = try? JSONDecoder().decode([Device].self, from: data) {
             devices = saved
         }
+        // Read the password while the Mac is unlocked: now, and every time
+        // the screen is unlocked.
+        unlockObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.warmUp() }
+        }
+        warmUp()
     }
 
-    var passwordSaved: Bool { Self.readPassword() != nil }
+    /// Whether the password was saved (a flag, so it doesn't depend on the
+    /// Keychain answering at the Lock Screen).
+    var passwordSaved: Bool {
+        (SettingsStore.readDictionary()[Self.enabledKey] as? Bool) == true
+    }
+
+    /// allowPrompt: let macOS ask on the Mac whether this build may read the
+    /// item (after a rebuild); only on launch and when the screen unlocks,
+    /// never from a viewer's poll.
+    func warmUp(allowPrompt: Bool = true) {
+        guard cachedPassword == nil, !Self.screenLocked else { return }
+        if passwordSaved {
+            cachedPassword = Self.readPassword(allowPrompt: allowPrompt)
+        } else if let saved = Self.readPassword(allowPrompt: allowPrompt) {
+            // Saved by an earlier build, before the flag existed.
+            cachedPassword = saved
+            try? SettingsStore.update { $0[Self.enabledKey] = true }
+        }
+    }
+
+    /// Checks the password against this Mac account, saves it in the Keychain
+    /// and turns the feature on.
+    func savePassword(_ password: String) throws {
+        try Self.verify(password)
+        Self.deleteKeychainItem()
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.keychainService,
+            kSecAttrAccount as String: Self.keychainAccount,
+            kSecAttrLabel as String: "TailRemote Face ID unlock",
+            kSecValueData as String: Data(password.utf8),
+        ]
+        let status = SecItemAdd(query as CFDictionary, nil)
+        guard status == errSecSuccess else { throw PlatformError("Couldn't save to the Keychain (\(status)).") }
+        cachedPassword = password
+        try? SettingsStore.update { $0[Self.enabledKey] = true }
+    }
+
+    func forgetPassword() {
+        Self.deleteKeychainItem()
+        cachedPassword = nil
+        try? SettingsStore.update { $0.removeValue(forKey: Self.enabledKey) }
+    }
 
     func statusPayload(rpID: String?) -> [String: Any] {
-        [
+        warmUp(allowPrompt: false)
+        return [
             "enabled": passwordSaved,
+            "ready": cachedPassword != nil,
             "locked": Self.screenLocked,
             "devices": devices.filter { $0.rpID == rpID }.map { ["id": $0.id, "name": $0.name] },
         ]
@@ -65,13 +125,8 @@ final class PlatformUnlock {
 
     // MARK: Registration
 
+    /// Always given: the rules are checked when the passkey comes back.
     func registrationOptions(rpID: String, deviceName: String) throws -> [String: Any] {
-        guard passwordSaved else {
-            throw PlatformError("Save the Mac password in TailRemote on the Mac first (menu bar, Face ID unlock).", status: 409)
-        }
-        guard !Self.screenLocked else {
-            throw PlatformError("Unlock the Mac before adding a device.", status: 409)
-        }
         let challenge = newChallenge(rpID: rpID, kind: "create")
         var userID = Data(count: 16)
         _ = userID.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
@@ -96,7 +151,21 @@ final class PlatformUnlock {
         guard (try? P256.Signing.PublicKey(derRepresentation: keyDER)) != nil else {
             throw PlatformError("This passkey type isn't supported.", status: 400)
         }
-        guard !Self.screenLocked else { throw PlatformError("Unlock the Mac before adding a device.", status: 409) }
+        // Adding a device needs the Mac password in the same request when the
+        // password isn't saved yet (setup from the phone) or the Mac is
+        // locked (so nobody can add a device at the Lock Screen without it).
+        // Only an unlocked Mac with the password saved needs no password.
+        if let password = body["password"] as? String, !password.isEmpty {
+            try limitFailures()
+            do {
+                try savePassword(password)
+            } catch {
+                failures.append(Date())
+                throw PlatformError("That isn't the password of this Mac account.", status: 401)
+            }
+        } else if !passwordSaved || Self.screenLocked {
+            throw PlatformError("Enter the Mac password to set up unlock.", status: 409)
+        }
         let name = String(((body["name"] as? String) ?? "Phone").prefix(60))
         devices.removeAll { $0.id == id }
         devices.append(Device(id: id, publicKey: keyDER.base64EncodedString(), rpID: rpID, signCount: 0,
@@ -115,9 +184,7 @@ final class PlatformUnlock {
     }
 
     func unlock(_ body: [String: Any], rpID: String, origin: String) async throws -> [String: Any] {
-        // At most 5 failed tries in 5 minutes.
-        failures.removeAll { $0 < Date().addingTimeInterval(-300) }
-        guard failures.count < 5 else { throw PlatformError("Too many tries. Wait a few minutes.", status: 429) }
+        try limitFailures()
         do {
             try verifyAssertion(body, rpID: rpID, origin: origin)
         } catch {
@@ -125,7 +192,10 @@ final class PlatformUnlock {
             throw error
         }
         guard Self.screenLocked else { throw PlatformError("The Mac isn't locked.", status: 409) }
-        guard let password = Self.readPassword() else { throw PlatformError("Face ID unlock is off on this Mac.", status: 409) }
+        guard let password = cachedPassword ?? Self.readPassword() else {
+            throw PlatformError("The Mac can't read the saved password while locked. Unlock it once by typing, or save the password again; after that Face ID works.", status: 409)
+        }
+        cachedPassword = password
         await Self.typeAtLockScreen(password)
         return ["typed": true]
     }
@@ -171,6 +241,12 @@ final class PlatformUnlock {
         save()
     }
 
+    /// At most 5 failed tries in 5 minutes (signatures and passwords).
+    private func limitFailures() throws {
+        failures.removeAll { $0 < Date().addingTimeInterval(-300) }
+        guard failures.count < 5 else { throw PlatformError("Too many tries. Wait a few minutes.", status: 429) }
+    }
+
     private func checkClient(_ client: [String: Any], type: String, rpID: String, origin: String) throws {
         guard client["type"] as? String == type,
               client["origin"] as? String == origin,
@@ -214,24 +290,13 @@ final class PlatformUnlock {
 
     // MARK: Password (Keychain)
 
-    /// Checks the password against the current user's account, then saves it.
-    static func savePassword(_ password: String) throws {
+    static func verify(_ password: String) throws {
         let node = try ODNode(session: ODSession.default(), type: ODNodeType(kODNodeTypeLocalNodes))
         let record = try node.record(withRecordType: kODRecordTypeUsers, name: NSUserName(), attributes: nil)
         try record.verifyPassword(password)
-        forgetPassword()
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecAttrLabel as String: "TailRemote Face ID unlock",
-            kSecValueData as String: Data(password.utf8),
-        ]
-        let status = SecItemAdd(query as CFDictionary, nil)
-        guard status == errSecSuccess else { throw PlatformError("Couldn't save to the Keychain (\(status)).") }
     }
 
-    static func forgetPassword() {
+    static func deleteKeychainItem() {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
@@ -240,14 +305,15 @@ final class PlatformUnlock {
         SecItemDelete(query as CFDictionary)
     }
 
-    nonisolated static func readPassword() -> String? {
-        let query: [String: Any] = [
+    nonisolated static func readPassword(allowPrompt: Bool = false) -> String? {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
             kSecAttrAccount as String: keychainAccount,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
+        if !allowPrompt { query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail }
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
               let data = item as? Data, let password = String(data: data, encoding: .utf8), !password.isEmpty else { return nil }

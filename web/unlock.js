@@ -79,17 +79,70 @@ function requestOptions(options, mine) {
   };
 }
 
-async function finishSetup(credential) {
+async function finishSetup(credential, password) {
   const publicKey = credential.response.getPublicKey?.();
   if (!publicKey) throw new Error(t('unlock.unsupported'));
   const id = b64url(credential.rawId);
-  await api('/api/unlock/register', 'POST', {
+  const body = {
     id,
     clientDataJSON: b64url(credential.response.clientDataJSON),
     publicKey: b64url(publicKey),
     name: deviceName(),
-  });
+  };
+  // Sent once over the HTTPS connection; the Mac checks it against the
+  // account and keeps it in its Keychain. Not stored on this device.
+  if (password) body.password = password;
+  await api('/api/unlock/register', 'POST', body);
   storeId(id);
+}
+
+// A small sheet that asks for the Mac password, for setting up from the
+// phone. onSubmit(password) runs inside the Set up tap, so it can start the
+// Face ID sheet right away; resolves with its result, or null on cancel.
+function askPassword(onSubmit) {
+  return new Promise((resolve) => {
+    const back = document.createElement('div');
+    back.className = 'unlockSheetBack';
+    const sheet = document.createElement('form');
+    sheet.className = 'unlockSheet';
+    const title = document.createElement('div');
+    title.className = 'unlockSheetTitle';
+    title.textContent = t('unlock.sheetTitle');
+    const text = document.createElement('div');
+    text.className = 'unlockSheetText';
+    text.textContent = t('unlock.sheetText');
+    const field = document.createElement('input');
+    field.type = 'password';
+    field.autocomplete = 'current-password';
+    field.placeholder = t('unlock.passwordPlaceholder');
+    const row = document.createElement('div');
+    row.className = 'unlockSheetRow';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = t('unlock.cancel');
+    const ok = document.createElement('button');
+    ok.type = 'submit';
+    ok.className = 'primary';
+    ok.textContent = t('unlock.setupAction');
+    row.append(cancel, ok);
+    sheet.append(title, text, field, row);
+    back.append(sheet);
+    document.body.append(back);
+    setTimeout(() => field.focus(), 50);
+    const done = (value) => {
+      back.remove();
+      resolve(value);
+    };
+    cancel.onclick = () => done(null);
+    back.onclick = (e) => { if (e.target === back) done(null); };
+    sheet.onsubmit = (e) => {
+      e.preventDefault();
+      if (!field.value) return;
+      const value = field.value;
+      back.remove();
+      resolve(onSubmit(value));
+    };
+  });
 }
 
 async function finishUnlock(assertion) {
@@ -101,11 +154,12 @@ async function finishUnlock(assertion) {
   });
 }
 
-// Two controls. When the Mac shows its Lock Screen and this device is set
-// up, an unlock button sits over the remote picture; one tap brings up Face
-// ID or the fingerprint and the Mac types the saved password. The toolbar
-// button is only for setting this device up (shown until it is set up).
-// Removing devices is on the Mac (menu bar, Face ID Unlock).
+// Two controls. While the Mac shows its Lock Screen, an unlock button sits
+// over the remote picture: on a device that is set up, one tap brings up Face
+// ID or the fingerprint and the Mac types the saved password; otherwise the
+// tap sets the device up (asking for the Mac password if the Mac needs it).
+// The toolbar button sets the device up while the Mac is unlocked, and hides
+// once it is set up. Removing devices is on the Mac (menu bar, Face ID Unlock).
 export function installUnlock({ button, overlay, getHost, isConnected = () => true, showToast, every = 3000 }) {
   if (!button && !overlay) return { refresh() {} };
   let busy = false;
@@ -120,7 +174,7 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
   function render() {
     const supported = getHost()?.platform === 'macos' && unlockSupported();
     if (button) button.hidden = !supported || Boolean(mine);
-    if (overlay) overlay.hidden = !(supported && status?.enabled && mine && status?.locked && isConnected());
+    if (overlay) overlay.hidden = !(supported && status?.locked && isConnected());
   }
 
   async function poll() {
@@ -134,10 +188,13 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
         mine = '';
       }
       const now = Date.now();
-      if (status.enabled && !mine && !status.locked && (!create || now - create.at > FRESH)) {
+      if (!mine && (!create || now - create.at > FRESH)) {
         create = { options: await api('/api/unlock/register/options', 'POST', { name: deviceName() }), at: Date.now() };
       }
-      if (status.enabled && mine && status.locked && (!get || now - get.at > FRESH)) {
+      // Also when this device has no stored ID but the Mac knows devices: a
+      // Home Screen web app keeps its own storage apart from Safari, while
+      // the passkey itself is shared, so it can still be used.
+      if (status.enabled && (mine || (status.devices || []).length) && (!get || now - get.at > FRESH)) {
         get = { options: await api('/api/unlock/options', 'POST', {}), at: Date.now() };
       }
     } catch {
@@ -180,28 +237,54 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
     }
   }
 
-  // Safari only shows the Face ID sheet when the call comes straight from the
-  // tap, so the options were fetched ahead of time; nothing is awaited first.
-  if (button) {
-    button.onclick = () => guarded(async () => {
-      if (!status?.enabled) return showToast(t('unlock.offOnMac'), 6000);
-      if (status.locked) return showToast(t('unlock.setupWhileUnlocked'), 6000);
-      const ready = create && Date.now() - create.at < FRESH * 1.6 ? create : null;
-      create = null;
-      if (!ready) return showToast(t('unlock.tapAgain'), 4000);
-      const credential = await navigator.credentials.create(creationOptions(ready.options));
-      await finishSetup(credential);
-      mine = storedId();
-      showToast(t('unlock.setupDone'), 5000);
-    });
+  function take(slot) {
+    const ready = slot && Date.now() - slot.at < FRESH * 1.6 ? slot : null;
+    return ready;
   }
+
+  // Safari only shows the Face ID sheet when the call comes straight from a
+  // tap, so the options were fetched ahead of time and nothing is awaited
+  // between the tap and the call.
+  async function setUp() {
+    const ready = take(create);
+    create = null;
+    if (!ready) return showToast(t('unlock.tapAgain'), 4000);
+    const register = async (password) => {
+      // Called straight from a tap: start the Face ID sheet first.
+      const pending = navigator.credentials.create(creationOptions(ready.options));
+      const credential = await pending;
+      await finishSetup(credential, password);
+      mine = storedId();
+      showToast(status?.locked ? t('unlock.setupDoneLocked') : t('unlock.setupDone'), 5000);
+    };
+    // The Mac needs its password when it isn't saved yet or the Mac is locked.
+    if (!status?.enabled || status?.locked) {
+      const result = askPassword((password) => register(password));
+      return result;
+    }
+    return register(null);
+  }
+
+  if (button) button.onclick = () => guarded(setUp);
   if (overlay) {
     overlay.onclick = () => guarded(async () => {
-      const ready = get && Date.now() - get.at < FRESH * 1.6 ? get : null;
+      const known = (status?.devices || []).length > 0;
+      if (!status?.enabled || (!mine && !known)) return setUp();
+      const ready = take(get);
       get = null;
       if (!ready) return showToast(t('unlock.tapAgain'), 4000);
-      const assertion = await navigator.credentials.get(requestOptions(ready.options, mine));
+      let assertion;
+      try {
+        assertion = await navigator.credentials.get(requestOptions(ready.options, mine));
+      } catch (err) {
+        if (!mine && err?.name === 'NotAllowedError') return showToast(t('unlock.notFound'), 6000);
+        throw err;
+      }
       await finishUnlock(assertion);
+      if (!mine) {
+        storeId(b64url(assertion.rawId));
+        mine = storedId();
+      }
       showToast(t('unlock.sent'), 4000);
     });
   }

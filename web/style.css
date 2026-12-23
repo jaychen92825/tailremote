@@ -1362,6 +1362,49 @@ body.view-mode {
 #mouseDock.cursor-under .mouseWheel .wheelRidges {
   opacity: 0.75;
 }
+.unlockSheetBack {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: max(12vh, env(safe-area-inset-top)) 16px 16px;
+  background: rgba(0, 0, 0, 0.45);
+}
+.unlockSheet {
+  width: min(360px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  border-radius: 16px;
+  background: #1c1c20;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.unlockSheetTitle { font-size: 16px; font-weight: 600; }
+.unlockSheetText { font-size: 13px; color: rgba(255, 255, 255, 0.72); line-height: 1.45; }
+.unlockSheet input {
+  font-size: 16px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+}
+.unlockSheetRow { display: flex; gap: 8px; justify-content: flex-end; }
+.unlockSheetRow button {
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: transparent;
+  color: #fff;
+  font-size: 14px;
+}
+.unlockSheetRow button.primary { background: #0a84ff; border-color: #0a84ff; }
+
 #unlockOverlay {
   position: absolute;
   z-index: 3;

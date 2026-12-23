@@ -396,7 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         do {
-            try PlatformUnlock.savePassword(field.stringValue)
+            try host.unlock.savePassword(field.stringValue)
         } catch {
             let fail = NSAlert()
             fail.messageText = Self.tr("Password not saved", "密码没有保存")
@@ -407,7 +407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func forgetUnlockPassword() {
-        PlatformUnlock.forgetPassword()
+        host.unlock.forgetPassword()
     }
 
     @objc private func removeUnlockDevices() {
