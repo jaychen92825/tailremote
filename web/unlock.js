@@ -146,7 +146,7 @@ function askPassword(onSubmit) {
 }
 
 async function finishUnlock(assertion) {
-  await api('/api/unlock', 'POST', {
+  return api('/api/unlock', 'POST', {
     id: b64url(assertion.rawId),
     clientDataJSON: b64url(assertion.response.clientDataJSON),
     authenticatorData: b64url(assertion.response.authenticatorData),
@@ -154,7 +154,9 @@ async function finishUnlock(assertion) {
   });
 }
 
-// Two controls. While the Mac shows its Lock Screen, an unlock button sits
+// Two controls. While the Mac shows its Lock Screen or one of macOS's own
+// password dialogs (installing software, System Settings, Keychain), an unlock
+// button sits
 // over the remote picture: on a device that is set up, one tap brings up Face
 // ID or the fingerprint and the Mac types the saved password; otherwise the
 // tap sets the device up (asking for the Mac password if the Mac needs it).
@@ -178,7 +180,9 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
     if (button) button.hidden = !supported || Boolean(mine);
     // Right after an unlock the Mac still reports locked for a moment while
     // it types and opens the desktop; keep the button hidden meanwhile.
-    if (overlay) overlay.hidden = !(supported && status?.locked && isConnected() && Date.now() >= hideUntil);
+    // Shown at the Lock Screen and over macOS's own password dialogs.
+    const wanted = status?.locked || status?.prompt;
+    if (overlay) overlay.hidden = !(supported && wanted && isConnected() && Date.now() >= hideUntil);
   }
 
   async function poll() {
@@ -290,9 +294,12 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
         if (!mine && err?.name === 'NotAllowedError') return showToast(t('unlock.notFound'), 6000);
         throw err;
       }
-      await finishUnlock(assertion);
+      const result = await finishUnlock(assertion);
       // The Mac is typing the password: hide the button now.
-      if (status) status.locked = false;
+      if (status) {
+        status.locked = false;
+        status.prompt = false;
+      }
       hideUntil = Date.now() + 5000;
       fastUntil = Date.now() + 12000;
       render();
@@ -300,7 +307,7 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
         storeId(b64url(assertion.rawId));
         mine = storedId();
       }
-      showToast(t('unlock.sent'), 4000);
+      showToast(t(result?.target === 'prompt' ? 'unlock.sentPrompt' : 'unlock.sent'), 4000);
     });
   }
   refresh();

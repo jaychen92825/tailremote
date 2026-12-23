@@ -17,6 +17,9 @@ import Security
 //   fingerprint. The host checks the signature, origin, relying party, user
 //   verification flag and counter, makes sure the Mac really shows the Lock
 //   Screen, and then types the saved password and Return.
+// - The same works for macOS's own password dialogs (SecurityAgent: installing
+//   software, System Settings, Keychain access) while the Mac is unlocked; see
+//   PlatformAuthPrompt for which dialogs qualify and how typing is guarded.
 // Forget the password or remove the devices from the same menu; a viewer can
 // also remove its own device.
 @MainActor
@@ -119,6 +122,7 @@ final class PlatformUnlock {
             "enabled": passwordSaved,
             "ready": cachedPassword != nil,
             "locked": Self.screenLocked,
+            "prompt": !Self.screenLocked && (PlatformAuthPrompt.find() != nil || PlatformAuthPrompt.findTouchID() != nil),
             "devices": devices.filter { $0.rpID == rpID }.map { ["id": $0.id, "name": $0.name] },
         ]
     }
@@ -191,13 +195,33 @@ final class PlatformUnlock {
             failures.append(Date())
             throw error
         }
-        guard Self.screenLocked else { throw PlatformError("The Mac isn't locked.", status: 409) }
+        if Self.screenLocked {
+            guard let password = cachedPassword ?? Self.readPassword() else {
+                throw PlatformError("The Mac can't read the saved password while locked. Unlock it once by typing, or save the password again; after that passkey unlock works.", status: 409)
+            }
+            cachedPassword = password
+            await Self.typeAtLockScreen(password)
+            return ["typed": true, "target": "lockScreen"]
+        }
         guard let password = cachedPassword ?? Self.readPassword() else {
-            throw PlatformError("The Mac can't read the saved password while locked. Unlock it once by typing, or save the password again; after that passkey unlock works.", status: 409)
+            throw PlatformError("The Mac can't read the saved password. Save it again from the menu bar icon.", status: 409)
+        }
+        var found = PlatformAuthPrompt.find()
+        if found == nil, let touchID = PlatformAuthPrompt.findTouchID() {
+            // Touch ID view: switch it to the password view first.
+            found = await PlatformAuthPrompt.switchToPassword(touchID)
+            if found == nil {
+                throw PlatformError("The system dialog didn't switch to its password field, so nothing was typed.", status: 409)
+            }
+        }
+        guard let dialog = found else {
+            throw PlatformError("The Mac shows neither the Lock Screen nor a system password dialog.", status: 409)
         }
         cachedPassword = password
-        await Self.typeAtLockScreen(password)
-        return ["typed": true]
+        guard await PlatformAuthPrompt.fill(dialog, password: password) else {
+            throw PlatformError("The password dialog wasn't in front, so nothing was typed. Click it on the Mac and try again.", status: 409)
+        }
+        return ["typed": true, "target": "prompt"]
     }
 
     private func verifyAssertion(_ body: [String: Any], rpID: String, origin: String) throws {
