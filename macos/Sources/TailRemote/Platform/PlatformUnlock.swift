@@ -1,0 +1,303 @@
+import AppKit
+import CryptoKit
+import Foundation
+import OpenDirectory
+import Security
+
+// Face ID / fingerprint unlock (opt-in, off until the Mac password is saved
+// on the Mac itself).
+//
+// - The Mac password is typed once into TailRemote on the Mac (menu bar,
+//   "Face ID unlock"), checked against the account, and kept in the login
+//   Keychain. It never travels over the network and the viewer never sees it.
+// - A phone or tablet registers a passkey (WebAuthn, platform authenticator,
+//   user verification required). Only its public key is kept, in
+//   unlock-devices.json next to settings.json.
+// - To unlock, the viewer signs a one-time challenge with Face ID or the
+//   fingerprint. The host checks the signature, origin, relying party, user
+//   verification flag and counter, makes sure the Mac really shows the Lock
+//   Screen, and then types the saved password and Return.
+// Forget the password or remove the devices from the same menu; a viewer can
+// also remove its own device.
+@MainActor
+final class PlatformUnlock {
+    struct Device: Codable {
+        var id: String          // credential ID, base64url
+        var publicKey: String   // SubjectPublicKeyInfo (P-256), base64
+        var rpID: String
+        var signCount: UInt32
+        var name: String
+        var created: Date
+    }
+
+    private struct Pending {
+        var challenge: Data
+        var rpID: String
+        var expires: Date
+        var kind: String
+    }
+
+    static let keychainService = AppIdentity.bundleIdentifier + ".unlock"
+    static let keychainAccount = "mac-password"
+
+    private(set) var devices: [Device] = []
+    private var pending: [String: Pending] = [:]   // challenge (base64url) -> pending
+    private var failures: [Date] = []
+    private let file: URL
+
+    init() {
+        file = SettingsStore.defaultURL.deletingLastPathComponent().appending(path: "unlock-devices.json")
+        if let data = try? Data(contentsOf: file),
+           let saved = try? JSONDecoder().decode([Device].self, from: data) {
+            devices = saved
+        }
+    }
+
+    var passwordSaved: Bool { Self.readPassword() != nil }
+
+    func statusPayload(rpID: String?) -> [String: Any] {
+        [
+            "enabled": passwordSaved,
+            "locked": Self.screenLocked,
+            "devices": devices.filter { $0.rpID == rpID }.map { ["id": $0.id, "name": $0.name] },
+        ]
+    }
+
+    // MARK: Registration
+
+    func registrationOptions(rpID: String, deviceName: String) throws -> [String: Any] {
+        guard passwordSaved else {
+            throw PlatformError("Save the Mac password in TailRemote on the Mac first (menu bar, Face ID unlock).", status: 409)
+        }
+        guard !Self.screenLocked else {
+            throw PlatformError("Unlock the Mac before adding a device.", status: 409)
+        }
+        let challenge = newChallenge(rpID: rpID, kind: "create")
+        var userID = Data(count: 16)
+        _ = userID.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
+        return [
+            "challenge": challenge,
+            "rp": ["id": rpID, "name": "TailRemote"],
+            "user": ["id": Self.b64url(userID), "name": Host.current().localizedName ?? "Mac",
+                     "displayName": "TailRemote · " + (Host.current().localizedName ?? "Mac")],
+            "excludeCredentials": devices.filter { $0.rpID == rpID }.map { $0.id },
+        ]
+    }
+
+    func register(_ body: [String: Any], rpID: String, origin: String) throws -> [String: Any] {
+        guard let id = body["id"] as? String, !id.isEmpty, id.count <= 1024,
+              let clientB64 = body["clientDataJSON"] as? String, let clientData = Self.unb64url(clientB64),
+              let keyB64 = body["publicKey"] as? String, let keyDER = Self.unb64url(keyB64),
+              let client = try? JSONSerialization.jsonObject(with: clientData) as? [String: Any] else {
+            throw PlatformError("Incomplete passkey.", status: 400)
+        }
+        try checkClient(client, type: "webauthn.create", rpID: rpID, origin: origin)
+        // P-256 only (COSE -7), the default for Face ID, Touch ID and Android.
+        guard (try? P256.Signing.PublicKey(derRepresentation: keyDER)) != nil else {
+            throw PlatformError("This passkey type isn't supported.", status: 400)
+        }
+        guard !Self.screenLocked else { throw PlatformError("Unlock the Mac before adding a device.", status: 409) }
+        let name = String(((body["name"] as? String) ?? "Phone").prefix(60))
+        devices.removeAll { $0.id == id }
+        devices.append(Device(id: id, publicKey: keyDER.base64EncodedString(), rpID: rpID, signCount: 0,
+                              name: name, created: Date()))
+        save()
+        return ["id": id, "name": name]
+    }
+
+    // MARK: Unlock
+
+    func unlockOptions(rpID: String) throws -> [String: Any] {
+        guard passwordSaved else { throw PlatformError("Face ID unlock is off on this Mac.", status: 409) }
+        let mine = devices.filter { $0.rpID == rpID }
+        guard !mine.isEmpty else { throw PlatformError("This device isn't set up for Face ID unlock.", status: 404) }
+        return ["challenge": newChallenge(rpID: rpID, kind: "get"), "rpId": rpID, "allowCredentials": mine.map { $0.id }]
+    }
+
+    func unlock(_ body: [String: Any], rpID: String, origin: String) async throws -> [String: Any] {
+        // At most 5 failed tries in 5 minutes.
+        failures.removeAll { $0 < Date().addingTimeInterval(-300) }
+        guard failures.count < 5 else { throw PlatformError("Too many tries. Wait a few minutes.", status: 429) }
+        do {
+            try verifyAssertion(body, rpID: rpID, origin: origin)
+        } catch {
+            failures.append(Date())
+            throw error
+        }
+        guard Self.screenLocked else { throw PlatformError("The Mac isn't locked.", status: 409) }
+        guard let password = Self.readPassword() else { throw PlatformError("Face ID unlock is off on this Mac.", status: 409) }
+        await Self.typeAtLockScreen(password)
+        return ["typed": true]
+    }
+
+    private func verifyAssertion(_ body: [String: Any], rpID: String, origin: String) throws {
+        guard let id = body["id"] as? String,
+              let index = devices.firstIndex(where: { $0.id == id && $0.rpID == rpID }),
+              let clientData = (body["clientDataJSON"] as? String).flatMap(Self.unb64url),
+              let authData = (body["authenticatorData"] as? String).flatMap(Self.unb64url),
+              let signature = (body["signature"] as? String).flatMap(Self.unb64url),
+              let client = try? JSONSerialization.jsonObject(with: clientData) as? [String: Any],
+              authData.count >= 37 else {
+            throw PlatformError("Face ID check failed.", status: 401)
+        }
+        try checkClient(client, type: "webauthn.get", rpID: rpID, origin: origin)
+        // rpIdHash, then flags: user present (0x01) and user verified (0x04) are required.
+        guard authData.prefix(32) == Data(SHA256.hash(data: Data(rpID.utf8))) else {
+            throw PlatformError("Face ID check failed.", status: 401)
+        }
+        let flags = authData[authData.startIndex + 32]
+        guard flags & 0x01 != 0, flags & 0x04 != 0 else {
+            throw PlatformError("Face ID or fingerprint is required.", status: 401)
+        }
+        let counter = authData.subdata(in: (authData.startIndex + 33)..<(authData.startIndex + 37))
+            .reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        let device = devices[index]
+        guard let keyDER = Data(base64Encoded: device.publicKey),
+              let key = try? P256.Signing.PublicKey(derRepresentation: keyDER),
+              let sig = try? P256.Signing.ECDSASignature(derRepresentation: signature) else {
+            throw PlatformError("Face ID check failed.", status: 401)
+        }
+        var signed = authData
+        signed.append(Data(SHA256.hash(data: clientData)))
+        guard key.isValidSignature(sig, for: signed) else {
+            throw PlatformError("Face ID check failed.", status: 401)
+        }
+        // A counter that goes backwards means a cloned key; passkeys that
+        // sync (iCloud Keychain) always report 0.
+        if counter != 0 || device.signCount != 0 {
+            guard counter > device.signCount else { throw PlatformError("Face ID check failed.", status: 401) }
+        }
+        devices[index].signCount = counter
+        save()
+    }
+
+    private func checkClient(_ client: [String: Any], type: String, rpID: String, origin: String) throws {
+        guard client["type"] as? String == type,
+              client["origin"] as? String == origin,
+              let challenge = client["challenge"] as? String,
+              let entry = pending.removeValue(forKey: challenge),
+              entry.kind == (type == "webauthn.create" ? "create" : "get"),
+              entry.rpID == rpID, entry.expires > Date() else {
+            throw PlatformError("Face ID check failed. Try again.", status: 401)
+        }
+    }
+
+    private func newChallenge(rpID: String, kind: String) -> String {
+        pending = pending.filter { $0.value.expires > Date() }
+        var bytes = Data(count: 32)
+        _ = bytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
+        let key = Self.b64url(bytes)
+        pending[key] = Pending(challenge: bytes, rpID: rpID, expires: Date().addingTimeInterval(120), kind: kind)
+        return key
+    }
+
+    // MARK: Devices
+
+    func removeDevice(id: String) {
+        devices.removeAll { $0.id == id }
+        save()
+    }
+
+    func removeAllDevices() {
+        devices = []
+        save()
+    }
+
+    private func save() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .prettyPrinted
+        guard let data = try? encoder.encode(devices) else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: [.atomic])
+        chmod(file.path, 0o600)
+    }
+
+    // MARK: Password (Keychain)
+
+    /// Checks the password against the current user's account, then saves it.
+    static func savePassword(_ password: String) throws {
+        let node = try ODNode(session: ODSession.default(), type: ODNodeType(kODNodeTypeLocalNodes))
+        let record = try node.record(withRecordType: kODRecordTypeUsers, name: NSUserName(), attributes: nil)
+        try record.verifyPassword(password)
+        forgetPassword()
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+            kSecAttrLabel as String: "TailRemote Face ID unlock",
+            kSecValueData as String: Data(password.utf8),
+        ]
+        let status = SecItemAdd(query as CFDictionary, nil)
+        guard status == errSecSuccess else { throw PlatformError("Couldn't save to the Keychain (\(status)).") }
+    }
+
+    static func forgetPassword() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
+    nonisolated static func readPassword() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data, let password = String(data: data, encoding: .utf8), !password.isEmpty else { return nil }
+        return password
+    }
+
+    // MARK: Lock Screen
+
+    nonisolated static var screenLocked: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return (session["CGSSessionScreenIsLocked"] as? Bool) == true
+            || (session["CGSSessionScreenIsLocked"] as? NSNumber)?.boolValue == true
+    }
+
+    /// Wakes the Lock Screen, types the password and presses Return. Checks
+    /// right before typing that the Lock Screen is still up, so the password
+    /// never goes into an app.
+    static func typeAtLockScreen(_ password: String) async {
+        let source = CGEventSource(stateID: .hidSystemState)
+        func key(_ code: CGKeyCode) {
+            for down in [true, false] {
+                CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap)
+            }
+        }
+        key(0x38) // Shift: wakes the display and focuses the password field
+        try? await Task.sleep(for: .milliseconds(600))
+        guard screenLocked else { return }
+        for scalar in password.unicodeScalars {
+            var units = Array(String(scalar).utf16)
+            for down in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
+                event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
+                event.post(tap: .cghidEventTap)
+            }
+            try? await Task.sleep(for: .milliseconds(12))
+        }
+        guard screenLocked else { return }
+        key(0x24) // Return
+    }
+
+    // MARK: base64url
+
+    nonisolated static func b64url(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    nonisolated static func unb64url(_ text: String) -> Data? {
+        var s = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while s.count % 4 != 0 { s += "=" }
+        return Data(base64Encoded: s)
+    }
+}

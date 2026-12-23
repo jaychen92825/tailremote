@@ -1,0 +1,56 @@
+import Foundation
+
+// Routes for Face ID / fingerprint unlock (see PlatformUnlock).
+//   GET  /api/unlock                    {enabled, locked, devices}
+//   POST /api/unlock/register/options   {name}  -> creation options
+//   POST /api/unlock/register           {id, clientDataJSON, publicKey, name}
+//   POST /api/unlock/options            -> request options
+//   POST /api/unlock                    {id, clientDataJSON, authenticatorData, signature}
+//   POST /api/unlock/remove             {id}
+// Only over the Tailscale HTTPS name: passkeys need a domain, not an IP or
+// the local loopback address.
+extension HostController {
+    private func unlockRelyingParty(_ req: HostRequest) throws -> (rpID: String, origin: String) {
+        guard !req.local, !req.direct, let host = req.hostHeader, !host.isEmpty else {
+            throw PlatformError("Face ID unlock works over the Tailscale address only.", status: 400)
+        }
+        let name = host.split(separator: ":").first.map(String.init) ?? host
+        guard name.contains("."), name.rangeOfCharacter(from: .letters) != nil, !name.contains("[") else {
+            throw PlatformError("Face ID unlock needs the Tailscale name, not an IP address.", status: 400)
+        }
+        return (name.lowercased(), "https://" + host)
+    }
+
+    /// Returns nil when the request is not an unlock route.
+    @inline(never)
+    func handleUnlockRoute(_ req: HostRequest) async throws -> HostResponse? {
+        guard req.path == "/api/unlock" || req.path.hasPrefix("/api/unlock/") else { return nil }
+        switch (req.method, req.path) {
+        case ("GET", "/api/unlock"):
+            let rp = try? unlockRelyingParty(req)
+            return try .json(unlock.statusPayload(rpID: rp?.rpID))
+        case ("POST", "/api/unlock/register/options"):
+            let rp = try unlockRelyingParty(req)
+            let body = try JSONObject.decode(req.body)
+            return try .json(try unlock.registrationOptions(rpID: rp.rpID, deviceName: (try JSONObject.optString(body, "name")) ?? ""))
+        case ("POST", "/api/unlock/register"):
+            let rp = try unlockRelyingParty(req)
+            return try .json(try unlock.register(try JSONObject.decode(req.body), rpID: rp.rpID, origin: rp.origin))
+        case ("POST", "/api/unlock/options"):
+            let rp = try unlockRelyingParty(req)
+            return try .json(try unlock.unlockOptions(rpID: rp.rpID))
+        case ("POST", "/api/unlock"):
+            let rp = try unlockRelyingParty(req)
+            return try .json(try await unlock.unlock(try JSONObject.decode(req.body), rpID: rp.rpID, origin: rp.origin))
+        case ("POST", "/api/unlock/remove"):
+            let body = try JSONObject.decode(req.body)
+            guard let id = try JSONObject.optString(body, "id"), !id.isEmpty else {
+                throw PlatformError("Supply id.", status: 400)
+            }
+            unlock.removeDevice(id: id)
+            return try .json(["removed": true])
+        default:
+            return nil
+        }
+    }
+}

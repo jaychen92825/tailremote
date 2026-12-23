@@ -17,6 +17,7 @@ final class HostController {
     let windows = PlatformWindows()
     let mainDisplay = PlatformMainDisplay()
     let hostBlank = PlatformHostBlank()
+    let unlock = PlatformUnlock()
     var nativeFileDrag = NativeFileDrag()
 
     init(displays: PlatformDisplays? = nil) {
@@ -270,6 +271,9 @@ final class HostController {
             }
             if let windowsResponse = try await handleWindowsRoute(req) {
                 return windowsResponse
+            }
+            if let unlockResponse = try await handleUnlockRoute(req) {
+                return unlockResponse
             }
             let response: Any
             switch (req.method, req.path) {

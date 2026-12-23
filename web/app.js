@@ -12,6 +12,7 @@ import { installPanels } from './panels.js';
 import { $, initOverlay } from './overlay.js';
 import { codecName, initSession } from './session.js';
 import { createWakeLock } from './wake-lock.js';
+import { installUnlock } from './unlock.js';
 
 function measureViewerHz() {
   return new Promise((resolve) => {
@@ -69,6 +70,7 @@ function startViewer() {
   const toolbar = $('toolbar');
   const panel = $('panel');
   let host, display, prefs, input, panels, transfer, displaySwitcher, session, overlay;
+  let unlockUi = null;
   let hideTimer;
   let viewerHz = 60;
   let selectionGeneration = 0;
@@ -153,6 +155,8 @@ function startViewer() {
   };
 
   function refreshBadges() {
+    unlockUi ??= installUnlock({ button: $('unlockButton'), getHost: () => host, showToast: (msg, ms) => transfer?.showToast(msg, ms) });
+    unlockUi.refresh();
     const appsButton = $('appsButton');
     if (appsButton) appsButton.hidden = !touchViewer || host?.platform !== 'macos';
     if (!display || !prefs) return;

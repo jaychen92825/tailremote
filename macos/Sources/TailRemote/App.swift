@@ -356,6 +356,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // MARK: Face ID unlock (see PlatformUnlock)
+
+    private static var chinese: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") == true }
+    private static func tr(_ en: String, _ zh: String) -> String { chinese ? zh : en }
+
+    private func makeUnlockMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(title: Self.tr("Face ID Unlock", "面容/指纹解锁"), action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        let saved = host.unlock.passwordSaved
+        sub.addItem(withTitle: saved
+                    ? Self.tr("Change Saved Mac Password…", "更改保存的 Mac 密码…")
+                    : Self.tr("Turn On: Save Mac Password…", "开启：保存 Mac 密码…"),
+                    action: #selector(saveUnlockPassword), keyEquivalent: "").target = self
+        if saved {
+            sub.addItem(withTitle: Self.tr("Forget Saved Password", "忘记保存的密码"),
+                        action: #selector(forgetUnlockPassword), keyEquivalent: "").target = self
+        }
+        let count = host.unlock.devices.count
+        let remove = sub.addItem(withTitle: Self.tr("Remove All Unlock Devices (\(count))", "移除所有解锁设备（\(count)）"),
+                                 action: count > 0 ? #selector(removeUnlockDevices) : nil, keyEquivalent: "")
+        remove.target = self
+        item.submenu = sub
+        return item
+    }
+
+    @objc private func saveUnlockPassword() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = Self.tr("Save your Mac password for Face ID unlock",
+                                    "保存 Mac 密码，用面容或指纹解锁")
+        alert.informativeText = Self.tr(
+            "The password stays in this Mac's Keychain and is never sent to your phone. After Face ID or a fingerprint on a phone you set up, TailRemote types it on the Lock Screen.",
+            "密码只保存在这台 Mac 的钥匙串里，不会发到手机。在你设置过的手机上通过面容或指纹验证后，TailRemote 会在锁屏界面替你输入。")
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        alert.accessoryView = field
+        alert.addButton(withTitle: Self.tr("Save", "保存"))
+        alert.addButton(withTitle: Self.tr("Cancel", "取消"))
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            try PlatformUnlock.savePassword(field.stringValue)
+        } catch {
+            let fail = NSAlert()
+            fail.messageText = Self.tr("Password not saved", "密码没有保存")
+            fail.informativeText = Self.tr("Check the password for this Mac account and try again.",
+                                           "请确认这是当前 Mac 账户的密码，再试一次。")
+            fail.runModal()
+        }
+    }
+
+    @objc private func forgetUnlockPassword() {
+        PlatformUnlock.forgetPassword()
+    }
+
+    @objc private func removeUnlockDevices() {
+        host.unlock.removeAllDevices()
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let title = startupError ?? (host.access == nil
@@ -368,6 +426,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.open"), action: #selector(openMainWindow), keyEquivalent: ",").target = self
+        menu.addItem(makeUnlockMenuItem())
         if host.networkError != nil {
             menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
         }
