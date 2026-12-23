@@ -64,6 +64,24 @@ function actionButton(label, onClick, primary = false) {
   return b;
 }
 
+// Shrinks a picture the user picked to at most `maxSide` pixels on its long
+// side and returns it as base64 JPEG (no data: prefix).
+export async function pictureToJpegBase64(file, maxSide = 2560) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+  if (!blob) throw new Error('Could not read the picture.');
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
 // Renders into `content`. Returns a dispose function.
 export function renderAppManager(content, { getDisplay, getPrefs, onDone, showToast }) {
   const controller = new AbortController();
@@ -75,6 +93,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   let follow = null;
   let virtualId = null;
   let autoMain = false;
+  let blankHost = null;
   let error = '';
   let busy = false;
 
@@ -246,6 +265,38 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       label.append(check, el('span', t('apps.autoMain')));
       footer.append(label);
     }
+    if (tab === 'running' && running && blankHost) {
+      const label = el('label', null, 'appFollow');
+      const check = el('input');
+      check.type = 'checkbox';
+      check.checked = Boolean(blankHost.enabled);
+      check.onchange = () => act(null, async () => {
+        blankHost = await api('/api/host-blank', 'POST', { enabled: check.checked });
+      }, false);
+      label.title = t(blankHost.keyboard ? 'apps.blankHostHintKeyboard' : 'apps.blankHostHint');
+      label.append(check, el('span', t('apps.blankHost')));
+      footer.append(label);
+      if (blankHost.enabled) {
+        const picker = el('input');
+        picker.type = 'file';
+        picker.accept = 'image/*';
+        picker.hidden = true;
+        picker.onchange = () => {
+          const file = picker.files?.[0];
+          if (!file) return;
+          act(null, async () => {
+            const image = await pictureToJpegBase64(file);
+            blankHost = await api('/api/host-blank/picture', 'POST', { image });
+          }, false);
+        };
+        footer.append(picker, actionButton(t(blankHost.picture ? 'apps.blankPictureChange' : 'apps.blankPicturePick'), () => picker.click()));
+        if (blankHost.picture) {
+          footer.append(actionButton(t('apps.blankPictureClear'), (b) => act(b, async () => {
+            blankHost = await api('/api/host-blank/picture', 'POST', { image: null });
+          }, false)));
+        }
+      }
+    }
     if (tab === 'running' && (running || []).some((a) => (a.windows || []).some((w) => w.placed))) {
       footer.append(actionButton(t('apps.restoreAll'), (b) => act(b, () =>
         api('/api/windows/restore', 'POST', { display: displayId() }))));
@@ -260,6 +311,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       follow = result.follow ?? null;
       virtualId = result.virtualDisplay ?? null;
       autoMain = Boolean(result.autoMainDisplay?.enabled);
+      blankHost = result.blankHost ?? null;
       error = '';
     } catch (err) {
       if (!active()) return;

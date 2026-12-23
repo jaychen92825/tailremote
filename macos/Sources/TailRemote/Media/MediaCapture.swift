@@ -302,7 +302,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw MediaError("The selected display is no longer available.")
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let filter = SCContentFilter(display: display, excludingWindows: CaptureExclusions.windows(in: content))
         let (pixelWidth, pixelHeight) = Self.pixelSize(for: display, filter: filter, displayID: displayID)
         let wideGamut = Self.isWideGamutDisplay(displayID)
         let config = SCStreamConfiguration()
@@ -430,13 +430,23 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         return (max(2, Int(width.rounded()) / 2 * 2), max(2, Int(height.rounded()) / 2 * 2))
     }
 
+    /// Re-applies the filter so windows added to or removed from
+    /// CaptureExclusions (the screen cover) are left out of the stream.
+    @MainActor
+    func refreshExclusions() async throws {
+        guard let stream, displayID != 0 else { return }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
+        try await stream.updateContentFilter(SCContentFilter(display: display, excludingWindows: CaptureExclusions.windows(in: content)))
+    }
+
     @MainActor
     func refreshGeometry() async throws {
         guard let stream, let config, displayID != 0 else { return }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         try Task.checkCancellation()
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let filter = SCContentFilter(display: display, excludingWindows: CaptureExclusions.windows(in: content))
         let (pixelWidth, pixelHeight) = Self.pixelSize(for: display, filter: filter, displayID: displayID)
         let wideGamut = Self.isWideGamutDisplay(displayID)
         let prevColorSpaceName = config.colorSpaceName
@@ -476,7 +486,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let display = content.displays.first(where: { $0.displayID == newDisplayID }) else {
             throw MediaError("Display not found.")
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let filter = SCContentFilter(display: display, excludingWindows: CaptureExclusions.windows(in: content))
         let (pixelWidth, pixelHeight) = Self.pixelSize(for: display, filter: filter, displayID: newDisplayID)
         let wideGamut = Self.isWideGamutDisplay(newDisplayID)
         let prevDisplayID = self.displayID
@@ -685,5 +695,19 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             NSLog("Screen capture stopped: %@", error.localizedDescription)
             self.didStop?()
         }
+    }
+}
+
+/// TailRemote's own windows that must never appear in a stream: the cover
+/// shown on the Mac's screens while someone is connected (PlatformHostBlank).
+/// Excluded windows are simply not drawn into the capture, so the stream shows
+/// what is underneath them.
+@MainActor
+enum CaptureExclusions {
+    static var windowIDs: Set<CGWindowID> = []
+
+    static func windows(in content: SCShareableContent) -> [SCWindow] {
+        guard !windowIDs.isEmpty else { return [] }
+        return content.windows.filter { windowIDs.contains($0.windowID) }
     }
 }

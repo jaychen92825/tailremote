@@ -11,6 +11,8 @@ import ApplicationServices
 //   POST /api/apps/open          {bundleID, display?, fill?}
 //   POST /api/windows/follow     {enabled, display?, fill?}  new windows follow to the display
 //   POST /api/main-display/auto  {enabled}  make the virtual display main while it is viewed
+//   POST /api/host-blank         {enabled}  cover the Mac's own screens while someone is connected
+//   POST /api/host-blank/picture {image: base64 JPEG or PNG, or null}  picture shown on the cover
 // display defaults to the virtual display.
 extension HostController {
     private func displayTarget(_ raw: String?) throws -> (id: CGDirectDisplayID, key: String) {
@@ -49,6 +51,7 @@ extension HostController {
                 "virtualDisplay": virtual as Any,
                 "follow": windows.follow?.key as Any,
                 "autoMainDisplay": mainDisplay.statusPayload,
+                "blankHost": hostBlank.statusPayload,
             ]
             return try .json(payload)
         case ("GET", "/api/apps"):
@@ -114,6 +117,25 @@ extension HostController {
             mainDisplay.setEnabled(enabled)
             refreshMainDisplay()
             return try .json(mainDisplay.statusPayload)
+        case ("POST", "/api/host-blank"):
+            let body = try JSONObject.decode(req.body)
+            guard let enabled = try JSONObject.optBool(body, "enabled") else {
+                throw PlatformError("Supply enabled.", status: 400)
+            }
+            hostBlank.setEnabled(enabled)
+            refreshMainDisplay()
+            return try .json(hostBlank.statusPayload)
+        case ("POST", "/api/host-blank/picture"):
+            let body = try JSONObject.decode(req.body)
+            if let encoded = try JSONObject.optString(body, "image") {
+                guard let data = Data(base64Encoded: encoded) else {
+                    throw PlatformError("That picture can't be used.", status: 400)
+                }
+                try hostBlank.setPicture(data)
+            } else {
+                try hostBlank.setPicture(nil)
+            }
+            return try .json(hostBlank.statusPayload)
         case ("POST", "/api/apps/open"):
             let body = try JSONObject.decode(req.body)
             guard let bundleID = try JSONObject.optString(body, "bundleID"), !bundleID.isEmpty, bundleID.count <= 255 else {

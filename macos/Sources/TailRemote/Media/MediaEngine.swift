@@ -324,6 +324,25 @@ final class MediaEngine {
         }
     }
 
+    /// Re-applies every stream's filter after CaptureExclusions changed.
+    /// Returns false when a running stream could not be updated.
+    func refreshCaptureExclusions() async -> Bool {
+        var ok = true
+        for (id, session) in Array(sessions) {
+            do {
+                try await session.serializedSwitch { [weak self] in
+                    guard let self, self.sessions[id] === session else { return }
+                    try await session.waitUntilPrepared()
+                    guard self.sessions[id] === session else { return }
+                    try await session.capture.refreshExclusions()
+                }
+            } catch {
+                ok = false
+            }
+        }
+        return ok
+    }
+
     func refreshDisplayGeometry(displayID: CGDirectDisplayID) async {
         for (id, session) in Array(sessions) where session.displayID == displayID {
             _ = try? await session.serializedSwitch { [weak self] in

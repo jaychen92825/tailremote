@@ -16,11 +16,18 @@ final class HostController {
     let dropProbe = DropTargetProbe()
     let windows = PlatformWindows()
     let mainDisplay = PlatformMainDisplay()
+    let hostBlank = PlatformHostBlank()
     var nativeFileDrag = NativeFileDrag()
 
     init(displays: PlatformDisplays? = nil) {
         self.displays = displays ?? PlatformDisplays()
         windows.currentShift = { [mainDisplay] in mainDisplay.shift }
+        hostBlank.excluded = { [weak self] in
+            Set(self?.displays.resolve("virtual").map { [$0] } ?? [])
+        }
+        hostBlank.hideFromCapture = { [weak self] in
+            await self?.media.refreshCaptureExclusions() ?? true
+        }
         windows.isVirtualDisplay = { [weak self] id in
             self?.displays.resolve("virtual") == id
         }
@@ -42,11 +49,13 @@ final class HostController {
     }
 
     /// Re-checks whether the virtual display should be the main display
-    /// (only when the automatic main display setting is on).
+    /// (only when the automatic main display setting is on), and which of the
+    /// Mac's screens to cover (only when the blackout setting is on).
     func refreshMainDisplay() {
         let viewed = media.viewedDisplayIDs()
         let virtual = displays.resolve("virtual").flatMap { viewed.contains($0) ? $0 : nil }
         mainDisplay.update(viewedVirtual: virtual)
+        hostBlank.update(viewers: media.sessionCount, viewed: viewed)
     }
     lazy var pasteAtAction: @MainActor (_ normX: Double, _ normY: Double, _ displayID: CGDirectDisplayID) async -> Bool = { [weak self] normX, normY, displayID in
         guard let self else { return false }

@@ -254,6 +254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // Give the main display back to the Mac's own screen.
         host.mainDisplay.revertNow()
+        // Turn the Mac's screens and keyboard light back on.
+        host.hostBlank.releaseNow()
         tailnetRecovery.stop()
         menuDiscoveryGen &+= 1
         pathMonitor?.cancel()
