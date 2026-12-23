@@ -135,18 +135,19 @@ export function installPanels({
   };
 
   const appsButton = $('appsButton');
-  if (appsButton) {
-    appsButton.onclick = () => {
-      if (!openPanel(t('apps.title'), appsButton, 'apps')) return;
-      // The panel calls disposeModes() whenever it closes or switches content.
-      disposeModes = renderAppManager(content, {
-        getDisplay,
-        getPrefs,
-        showToast,
-        onDone: () => closePanel(),
-      });
-    };
+  // Opened from the toolbar or from the Apps button next to the keyboard
+  // button at the bottom.
+  function openApps(trigger = appsButton) {
+    if (!openPanel(t('apps.title'), trigger, 'apps')) return;
+    // The panel calls disposeModes() whenever it closes or switches content.
+    disposeModes = renderAppManager(content, {
+      getDisplay,
+      getPrefs,
+      showToast,
+      onDone: () => closePanel(),
+    });
   }
+  if (appsButton) appsButton.onclick = () => openApps(appsButton);
 
   function closePanel() {
     if (!panel.open) return;
@@ -525,5 +526,5 @@ export function installPanels({
     disposeStream = streamPanel.dispose;
   };
 
-  return { closePanel, openDisplayPanel, refreshUpdate, setDataSaver };
+  return { closePanel, openApps, openDisplayPanel, refreshUpdate, setDataSaver };
 }

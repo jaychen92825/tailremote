@@ -1156,7 +1156,8 @@ body.view-mode {
     box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
     background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
-#dockKeyboard {
+#dockKeyboard,
+#dockApps {
   position: absolute;
   z-index: 2;
   left: 50%;
@@ -1243,10 +1244,56 @@ body.view-mode {
 #dockKeyboard.dock-solo:active {
   transform: translate3d(-23px, 0, 0) scale(0.94);
 }
-#dockKeyboard[hidden] {
+#dockKeyboard[hidden],
+#dockApps[hidden] {
   display: none;
 }
-#dockKeyboard .icon {
+#dockKeyboard .tempMouseIcon,
+#dockKeyboard.temp-mouse .kbIcon {
+  display: none;
+}
+#dockKeyboard.temp-mouse .tempMouseIcon {
+  display: block;
+}
+/* Temporary mouse: the button shows a mouse, lit, and a tap goes back. */
+#dockKeyboard.temp-mouse {
+  background: rgba(59, 130, 246, 0.42);
+  border-color: rgba(96, 165, 250, 0.75);
+}
+/* Apps button: left of the mouse buttons, or of the keyboard button. */
+#dockApps {
+  --apps-x: -147px;
+  transform: translate3d(var(--apps-x), 0, 0) scale(1);
+}
+#dockApps.dock-solo {
+  --apps-x: -81px;
+}
+#dockApps.dock-hidden {
+  opacity: 0;
+  transform: translate3d(var(--apps-x), 18px, 0) scale(0.86);
+  pointer-events: none;
+}
+#viewer:has(#mouseDock.dragging) #dockApps {
+  opacity: 0;
+  pointer-events: none;
+}
+#dockApps:active {
+  transform: translate3d(var(--apps-x), 0, 0) scale(0.94);
+  background: rgba(59, 130, 246, 0.36);
+  border-color: rgba(96, 165, 250, 0.65);
+}
+@media (min-width: 390px) {
+  #dockApps:not(.dock-solo) {
+    --apps-x: -158px;
+  }
+}
+@media (min-width: 430px) {
+  #dockApps:not(.dock-solo) {
+    --apps-x: -162px;
+  }
+}
+#dockKeyboard .icon,
+#dockApps .icon {
   width: 20px;
   height: 20px;
 }
@@ -2077,6 +2124,45 @@ body.touch-mode #toolbar .divider {
 body.touch-mode #toolbar .touch-only:not([hidden]) {
   display: inline-flex;
 }
+/* "More" menu under the toolbar on phones and tablets. */
+#moreWrap {
+  position: relative;
+}
+#moreMenu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: -4px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 168px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(20, 20, 24, 0.9);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+}
+#toolbar #moreMenu[hidden] {
+  display: none;
+}
+#toolbar #moreMenu button:not([hidden]) {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 9px;
+}
+#toolbar #moreMenu button .btnLabel {
+  display: inline;
+  font-size: 13.5px;
+}
+#toolbar #moreMenu button[aria-pressed='true'] {
+  color: #93c5fd;
+}
 body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transferStack {
   left: 50%;
   right: auto;
@@ -2163,7 +2249,20 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
 .appTile .appIcon { width: 44px; height: 44px; }
 .appTile.running::after { content: ''; position: absolute; top: 52px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent-ink); }
 .appTileName { font-size: 11.5px; line-height: 1.2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.appFooter:empty { display: none; }
-.appFooter { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; }
+/* Settings tab: one setting per line, buttons under the cover screen one. */
+.appSettings { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 2px 2px 8px; }
+.appSettings .appFollow { flex: 1 0 100%; }
+.appSettings .appFollow span { line-height: 1.3; }
+/* Background apps: one line, a compact grid when opened. */
+.appBackgroundToggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 6px 10px; border-radius: 11px; border: 1px dashed var(--line); background: transparent; color: var(--faint); font-size: 13px; text-align: left; }
+.appGrid.compact { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); }
+.appGrid.compact .appIcon { width: 34px; height: 34px; }
+.appGrid.compact .appTile.running::after { display: none; }
+.appListActions { display: flex; justify-content: flex-end; padding-top: 2px; }
+/* On a phone the app list takes the whole height under the toolbar. */
+dialog[data-kind='apps'][open] { display: flex; flex-direction: column; overflow: hidden; max-height: calc(100dvh - 80px - env(safe-area-inset-bottom)); }
+dialog[data-kind='apps'] #panelContent { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+dialog[data-kind='apps'] .appManager { max-height: none; min-height: 0; flex: 1; }
+dialog[data-kind='apps'] .appList { flex: 1; min-height: 0; }
 .appFollow { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 13px; color: var(--ink); min-height: 34px; }
 .appFollow input { width: 18px; height: 18px; accent-color: var(--accent); }

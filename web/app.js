@@ -320,6 +320,7 @@ function startViewer() {
     const waitMs = Math.max(baseMs, initialHideUntil - performance.now());
     hideTimer = setTimeout(() => {
       if (toolbarPinned || toolbar.matches(':focus-within') || panel.open) return;
+      if ($('moreMenu') && !$('moreMenu').hidden) return scheduleHide(delay);
       collapse();
     }, waitMs);
   }
@@ -628,13 +629,16 @@ function startViewer() {
     getHostName: () => host?.name || 'host',
     restoreStageFocus,
   });
+  const tempMouse = { on: false };
   input = installInput({
     zoom,
     touchViewer,
     stage,
     touchCursor: $('touchCursor'),
     softKeyboard: $('softKeyboard'),
-    mode: () => prefs?.touch || DEFAULTS.touch,
+    // Temporary mouse mode (dragged out of the keyboard button) acts as mouse
+    // mode for input only; the saved mode, and so the display fit, stay.
+    mode: () => (tempMouse.on ? 'mouse' : prefs?.touch || DEFAULTS.touch),
     getHost,
     getDisplay,
     getSwapCtrlCmd,
@@ -696,6 +700,9 @@ function startViewer() {
   });
   const { refreshTouchMode } = installMobileUI({
     touchViewer,
+    tempMouse,
+    showToast: (msg, ms) => transfer?.showToast(msg, ms),
+    openApps: (trigger) => panels.openApps(trigger),
     zoom,
     input,
     getHost,

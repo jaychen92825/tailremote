@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterInstalled, filterRunning, windowPlace } from '../web/app-manager.js';
+import { splitRunning, filterInstalled, filterRunning, windowPlace } from '../web/app-manager.js';
 
 const running = [
   { pid: 1, name: 'Safari', bundleID: 'com.apple.Safari', windows: [
@@ -54,4 +54,16 @@ test('pinyin from the host matches full spelling and initials', () => {
     windows: [{ id: 1, title: '图片和视频', pinyin: 'tupianheshipin tphsp' }, { id: 2, title: '聊天', pinyin: 'liaotian lt' }] }];
   assert.deepEqual(filterRunning(running, 'tphsp')[0].windows.map((w) => w.id), [1]);
   assert.equal(filterRunning(running, 'wx')[0].windows.length, 2);
+});
+
+test('apps without windows are kept apart as background apps', () => {
+  const apps = [
+    { name: 'Safari', windows: [{ id: 1 }] },
+    { name: 'Music', windows: [] },
+    { name: 'Agent' },
+  ];
+  const { withWindows, background } = splitRunning(apps);
+  assert.deepEqual(withWindows.map((a) => a.name), ['Safari']);
+  assert.deepEqual(background.map((a) => a.name), ['Music', 'Agent']);
+  assert.deepEqual(splitRunning(null), { withWindows: [], background: [] });
 });

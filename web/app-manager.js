@@ -38,6 +38,15 @@ export function filterRunning(apps, query) {
   return out;
 }
 
+// Apps with windows come first and get a card each; apps with no window
+// (running in the background) are only counted, and listed on request.
+export function splitRunning(apps) {
+  const withWindows = [];
+  const background = [];
+  for (const app of apps || []) ((app.windows || []).length ? withWindows : background).push(app);
+  return { withWindows, background };
+}
+
 export function filterInstalled(apps, query) {
   const q = norm(query).trim();
   if (!q) return apps;
@@ -96,16 +105,18 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   let blankHost = null;
   let error = '';
   let busy = false;
+  let showBackground = false;
 
   const box = el('div', null, 'appManager');
   const tabs = el('div', null, 'segmented appTabs');
   tabs.setAttribute('role', 'tablist');
-  const tabButtons = [['running', t('apps.running')], ['all', t('apps.all')]].map(([value, label]) => {
+  const tabButtons = [['running', t('apps.running')], ['all', t('apps.all')], ['settings', t('apps.settings')]].map(([value, label]) => {
     const b = el('button', label);
     b.type = 'button';
     b.setAttribute('role', 'tab');
     b.onclick = () => {
       tab = value;
+      search.hidden = value === 'settings';
       render();
       if (value === 'all' && !installed) loadInstalled();
     };
@@ -122,8 +133,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     render();
   };
   const list = el('div', null, 'appList');
-  const footer = el('div', null, 'appFooter');
-  box.append(tabs, search, list, footer);
+  box.append(tabs, search, list);
   content.append(box);
 
   const displayId = () => getDisplay()?.id;
@@ -173,12 +183,12 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   }
 
   function renderRunning() {
-    const apps = filterRunning(running || [], query);
-    if (!apps.length) {
+    const { withWindows, background } = splitRunning(filterRunning(running || [], query));
+    if (!withWindows.length && !background.length) {
       list.append(el('div', t('apps.empty'), 'appEmpty'));
       return;
     }
-    for (const app of apps) {
+    for (const app of withWindows) {
       const card = el('div', null, 'appCard');
       const head = el('div', null, 'appHead');
       head.append(iconImg(app.bundleID), el('span', app.name, 'appName'));
@@ -204,6 +214,38 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       }
       list.append(card);
     }
+    if (background.length) {
+      // A search shows them right away; otherwise one line until tapped.
+      const open = showBackground || Boolean(query.trim());
+      const toggle = el('button', null, 'appBackgroundToggle');
+      toggle.type = 'button';
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.append(el('span', t('apps.background', { count: background.length })), el('span', open ? '▴' : '▾', 'appMeta'));
+      toggle.onclick = () => {
+        showBackground = !showBackground;
+        render();
+      };
+      list.append(toggle);
+      if (open) {
+        const grid = el('div', null, 'appGrid compact');
+        for (const app of background) {
+          const tile = el('button', null, 'appTile running');
+          tile.type = 'button';
+          tile.title = t('apps.noWindows');
+          tile.append(iconImg(app.bundleID), el('span', app.name, 'appTileName'));
+          if (app.bundleID) tile.onclick = () => openHere(app.bundleID)(tile);
+          else tile.disabled = true;
+          grid.append(tile);
+        }
+        list.append(grid);
+      }
+    }
+    if ((running || []).some((a) => (a.windows || []).some((w) => w.placed))) {
+      const row = el('div', null, 'appListActions');
+      row.append(actionButton(t('apps.restoreAll'), (b) => act(b, () =>
+        api('/api/windows/restore', 'POST', { display: displayId() }))));
+      list.append(row);
+    }
   }
 
   function renderInstalled() {
@@ -228,19 +270,26 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     if (!active()) return;
     for (const b of tabButtons) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
     list.replaceChildren();
-    footer.replaceChildren();
     if (error) {
       list.append(el('div', error, 'appEmpty'));
       return;
     }
-    const data = tab === 'running' ? running : installed;
+    const data = tab === 'all' ? installed : running;
     if (!data) {
       list.append(el('div', t('apps.loading'), 'appEmpty'));
       return;
     }
     if (tab === 'running') renderRunning();
-    else renderInstalled();
-    if (tab === 'running' && running) {
+    else if (tab === 'all') renderInstalled();
+    else renderSettings();
+  }
+
+  // Settings that used to sit under the running list, where they covered it
+  // on a phone.
+  function renderSettings() {
+    const footer = el('div', null, 'appSettings');
+    list.append(footer);
+    if (running) {
       const label = el('label', null, 'appFollow');
       const check = el('input');
       check.type = 'checkbox';
@@ -252,7 +301,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       label.append(check, el('span', t('apps.follow')));
       footer.append(label);
     }
-    if (tab === 'running' && running && virtualId && virtualId === displayId()) {
+    if (running && virtualId && virtualId === displayId()) {
       const label = el('label', null, 'appFollow');
       const check = el('input');
       check.type = 'checkbox';
@@ -265,7 +314,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       label.append(check, el('span', t('apps.autoMain')));
       footer.append(label);
     }
-    if (tab === 'running' && running && blankHost) {
+    if (running && blankHost) {
       const label = el('label', null, 'appFollow');
       const check = el('input');
       check.type = 'checkbox';
@@ -297,10 +346,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
         }
       }
     }
-    if (tab === 'running' && (running || []).some((a) => (a.windows || []).some((w) => w.placed))) {
-      footer.append(actionButton(t('apps.restoreAll'), (b) => act(b, () =>
-        api('/api/windows/restore', 'POST', { display: displayId() }))));
-    }
+    if (!footer.childElementCount) footer.append(el('div', t('apps.empty'), 'appEmpty'));
   }
 
   async function loadRunning() {

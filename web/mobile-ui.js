@@ -19,9 +19,13 @@ export function installMobileUI({
   closePanel,
   restoreStageFocus,
   onTouchModeChange = () => {},
+  tempMouse = { on: false },
+  showToast = () => {},
+  openApps = () => {},
 }) {
   const mouseDock = $('mouseDock');
   const dockKeyboard = $('dockKeyboard');
+  const dockApps = $('dockApps');
   const mouseButton = $('mouseButton');
   const keyBar = $('keyBar');
   const softKeyboard = $('softKeyboard');
@@ -79,12 +83,14 @@ export function installMobileUI({
     if (!touchViewer) {
       mouseDock.hidden = true;
       if (dockKeyboard) dockKeyboard.hidden = true;
+      if (dockApps) dockApps.hidden = true;
       return;
     }
     const prefs = getPrefs();
     if (!prefs) return;
     const mode = ['mouse', 'touchscreen', 'direct'].includes(prefs.touch) ? prefs.touch : 'mouse';
-    const mouseOn = mode === 'mouse';
+    if (mode === 'mouse') tempMouse.on = false;
+    const mouseOn = mode === 'mouse' || tempMouse.on;
     const kbOpen = !keyBar.hidden;
     if (draggingCount === 0) {
       mouseDock.style.transition = '';
@@ -94,9 +100,19 @@ export function installMobileUI({
     mouseDock.hidden = false;
     if (dockKeyboard) {
       setClass(dockKeyboard, 'dock-solo', !mouseOn);
+      setClass(dockKeyboard, 'temp-mouse', tempMouse.on);
       setDockHidden(dockKeyboard, kbOpen);
       dockKeyboard.setAttribute('aria-pressed', String(kbOpen));
+      const kbLabel = t(tempMouse.on ? 'mouse.tempExit' : 'toolbar.keys');
+      dockKeyboard.setAttribute('aria-label', kbLabel);
+      dockKeyboard.title = tempMouse.on ? kbLabel : t('mouse.tempHint');
       dockKeyboard.hidden = false;
+    }
+    if (dockApps) {
+      const show = getHost()?.platform === 'macos';
+      setClass(dockApps, 'dock-solo', !mouseOn);
+      setDockHidden(dockApps, kbOpen);
+      dockApps.hidden = !show;
     }
     mouseButton.dataset.inputMode = mode;
     const modeName = t(mode === 'touchscreen' ? 'toolbar.touchMode' : mode === 'direct' ? 'toolbar.directMode' : 'toolbar.mouse');
@@ -119,6 +135,7 @@ export function installMobileUI({
     const prefs = getPrefs();
     if (!prefs) return;
     input.releaseAll();
+    tempMouse.on = false;
     const modes = ['mouse', 'touchscreen', 'direct'];
     prefs.touch = modes[(modes.indexOf(prefs.touch) + 1) % modes.length];
     save();
@@ -447,10 +464,13 @@ export function installMobileUI({
         ? [
             ['ControlLeft', 'KeyC', '^C'],
             ['ControlLeft', 'KeyV', '^V'],
+            ['AltLeft', 'Tab', 'Alt⇥'],
           ]
         : [
             ['MetaLeft', 'KeyC', '⌘C'],
             ['MetaLeft', 'KeyV', '⌘V'],
+            // Back to the last app; with ⌘ latched, Tab steps through them.
+            ['MetaLeft', 'Tab', '⌘⇥'],
           ];
 
     const preventBlur = (btn) => {
@@ -541,10 +561,103 @@ export function installMobileUI({
       input.openSoftKeyboard();
     }
   };
+  // Temporary mouse mode: drag a finger out of the keyboard button to get the
+  // mouse (the finger keeps moving the pointer, and the mouse buttons show);
+  // tap the button, now showing a mouse, to go back. The saved input mode
+  // doesn't change, so the display isn't refitted.
+  let toldTempMouse = false;
+  function setTempMouse(on) {
+    if (tempMouse.on === on) return;
+    input.releaseAll();
+    tempMouse.on = on;
+    refreshTouchMode();
+    if (on && !toldTempMouse) {
+      toldTempMouse = true;
+      showToast(t('mouse.tempOn'), 3500);
+    }
+  }
   if (dockKeyboard) {
+    let drag = null;
+    let swallowClick = false;
+    dockKeyboard.addEventListener('pointerdown', (e) => {
+      swallowClick = false;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, active: false };
+      try { dockKeyboard.setPointerCapture?.(e.pointerId); } catch {}
+    });
+    dockKeyboard.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (!drag.active) {
+        if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 14) return;
+        const prefs = getPrefs();
+        if (!prefs || prefs.touch === 'mouse' || !keyBar.hidden) {
+          drag = null;
+          return;
+        }
+        drag.active = true;
+        swallowClick = true;
+        if (!tempMouse.on) setTempMouse(true);
+        input.showCursor();
+      } else {
+        e.preventDefault();
+        input.dragMouse(e.clientX - drag.x, e.clientY - drag.y);
+      }
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+    });
+    const end = (e) => {
+      if (drag && e.pointerId === drag.id) drag = null;
+    };
+    dockKeyboard.addEventListener('pointerup', end);
+    dockKeyboard.addEventListener('pointercancel', end);
+    dockKeyboard.addEventListener('lostpointercapture', end);
     dockKeyboard.onclick = (e) => {
       e.stopPropagation();
+      if (swallowClick) {
+        swallowClick = false;
+        return;
+      }
+      if (tempMouse.on) {
+        setTempMouse(false);
+        return;
+      }
       toggleSoftKeyboard();
+    };
+  }
+  // "More" in the toolbar on phones and tablets: the buttons used less often
+  // move into a small menu under it, so the bar fits without scrolling.
+  const moreWrap = $('moreWrap');
+  const moreButton = $('moreButton');
+  const moreMenu = $('moreMenu');
+  if (touchViewer && moreWrap && moreButton && moreMenu) {
+    for (const id of ['sound', 'keyBarToggle', 'unlockButton']) {
+      const item = $(id);
+      if (!item) continue;
+      item.setAttribute('role', 'menuitem');
+      moreMenu.append(item);
+    }
+    moreWrap.hidden = false;
+    const setOpen = (open) => {
+      moreMenu.hidden = !open;
+      moreButton.setAttribute('aria-expanded', String(open));
+    };
+    moreButton.onclick = (e) => {
+      e.stopPropagation();
+      setOpen(moreMenu.hidden);
+    };
+    // Close after a choice (the button still does its own thing) and on any
+    // tap elsewhere.
+    moreMenu.addEventListener('click', () => setTimeout(() => setOpen(false), 0));
+    document.addEventListener('pointerdown', (e) => {
+      if (!moreMenu.hidden && !moreWrap.contains(e.target)) setOpen(false);
+    }, true);
+  }
+
+  if (dockApps) {
+    dockApps.addEventListener('pointerdown', (e) => e.preventDefault());
+    dockApps.onclick = (e) => {
+      e.stopPropagation();
+      input.flushPendingTap?.();
+      openApps(dockApps);
     };
   }
 
