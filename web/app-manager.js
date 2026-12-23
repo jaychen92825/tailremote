@@ -178,6 +178,11 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       tab = value;
       search.hidden = value === 'settings';
       render();
+      // Let the new tab's list slide in.
+      list.classList.remove('tabIn');
+      void list.offsetWidth;
+      list.classList.add('tabIn');
+      setTimeout(() => list.classList.remove('tabIn'), 400);
       if (value === 'all' && !installed) loadInstalled();
     };
     b.dataset.tab = value;

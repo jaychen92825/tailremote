@@ -149,14 +149,39 @@ export function installPanels({
   }
   if (appsButton) appsButton.onclick = () => openApps(appsButton);
 
+  // Closing plays a short shrink-and-fade (the same curves as the mouse
+  // buttons) before the dialog goes; a new open during it cancels it.
+  let closingTimer = 0;
+  const reducedMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   function closePanel() {
-    if (!panel.open) return;
+    if (!panel.open || panel.classList.contains('closing')) return;
     disposeModes();
+    if (reducedMotion()) {
+      panel.close();
+      return;
+    }
+    panel.classList.add('closing');
+    closingTimer = setTimeout(() => {
+      closingTimer = 0;
+      panel.classList.remove('closing');
+      if (panel.open) panel.close();
+    }, 190);
+  }
+  function cancelClosing() {
+    if (!closingTimer) return;
+    clearTimeout(closingTimer);
+    closingTimer = 0;
+    panel.classList.remove('closing');
     panel.close();
   }
 
   function openPanel(title, trigger, kind = '') {
     if (!getPrefs() || !getDisplay()) return false;
+    if (closingTimer) {
+      // A tap on the same button while it closes just lets it close.
+      if (activeTrigger === trigger) return false;
+      cancelClosing();
+    }
     if (panel.open && activeTrigger === trigger) {
       closePanel();
       return false;
