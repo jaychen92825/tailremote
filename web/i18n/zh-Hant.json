@@ -90,6 +90,8 @@
   "panel.copyPerf": "複製效能數據（最近一分鐘）",
   "panel.copiedPerf": "效能數據已複製",
   "panel.copyFailed": "複製失敗",
+  "panel.jbTarget": "抖動緩衝（測試用）",
+  "panel.jbBrowser": "瀏覽器預設",
   "panel.sendCad": "傳送 Ctrl+Alt+Del",
   "sas.requiresUnlock": "請在 Windows 端 TailRemote 應用程式中開啟「遠端解鎖」以傳送 Ctrl+Alt+Del。",
   "panel.advanced": "進階與診斷",

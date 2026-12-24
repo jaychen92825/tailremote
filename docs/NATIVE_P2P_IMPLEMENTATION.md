@@ -287,6 +287,8 @@ for the exchange; the data path still excludes Tailscale:
 | 2026-12-24 | `tests/remote-sw.test.mjs` (4) | pass |
 | 2026-12-24 | Real phone, Tailscale off (user) | remote control works; latency feels higher, not measured yet |
 | 2026-12-24 | `tests/perf-stats.test.mjs` (4) | pass |
+| 2026-12-24 | A/B, 60 s each (user) | table above; P2P slower |
+| 2026-12-24 | `tests/jitter-policy.test.mjs` (7), `perf-stats` (5) | pass |
 | - | Real Chromium against the bootstrap | **not run** (no browser in sandbox); `/_tr/diagnostics/` runs the key lifecycle on the phone |
 | - | Swift build of the Remote/ code | **not run** (no Swift in sandbox) |
 | - | Real-device run of the integrated feature | **not run yet** |
@@ -459,6 +461,71 @@ RTT/2 + receive-to-decoded). Path changes are recorded. "Copy performance"
 copies min / avg / max for the last minute, to compare the Tailscale page
 with the remote one. Mac-side sender numbers beyond encode time (Mac RTT,
 NACKs, target bitrate) need trace mode and are not shown.
+
+### A/B data and fixes (2.4.27, 2026-12-24)
+
+Phone test, 60 s each, same phone on 4G (user's numbers):
+
+| Metric | Tailscale | Native P2P |
+|---|---:|---:|
+| Path | host/host UDP | srflx/srflx UDP |
+| RTT avg / max | 40.7 / 87 ms | 69.3 / 129 ms |
+| Est. video delay avg | 63.6 ms | 112.6 ms |
+| Jitter buffer avg | 30.1 ms | 66.6 ms |
+| Receive-to-decoded avg | 34.5 ms | 70.5 ms |
+| Encode / decode avg | 9.2 / 4.3 ms | 7.1 / 3.9 ms |
+| FPS avg / max | 31.7 / 56 | 25 / 32 |
+| Mbps avg / max | 3.1 / 11.4 | 1.6 / 3.3 |
+| Loss max | 2.3% | 5% |
+
+Findings:
+1. Same media stack in both modes. Video and input use the viewer's own
+   WebRTC connection to TailRTC on the Mac in both cases; the only Mac
+   differences for a remote viewer are the candidate list (LAN IPv4 + STUN
+   srflx, no Tailscale) and `tailscale_only` off. Same encoder
+   ("VideoToolbox Low Latency" rate control for H.264), same congestion
+   control and caps (4 Mbps start, 25 Mbps cap unless Data Saver), same
+   jitter buffer code on the phone. The HUD reads both modes from the same
+   getStats() fields. No extra forwarding, copy or reliable queue: the
+   tunnel only carries `/api`.
+2. Jitter buffer: the phone set `jitterBufferTarget` from RTT, 30 ms from
+   20 ms RTT and 50 ms from 80 ms. Chrome treats the target as a floor, so
+   the measured averages are those floors: 30.1 ms on Tailscale (RTT 41) and
+   66.6 ms on P2P (RTT 69, often above 80). This explains about 36 ms of the
+   49 ms gap in estimated delay. "Low Latency" in TailRemote is the Mac
+   encoder's rate control; it never touched the receive buffer.
+3. 32 fps / 3.3 Mbps cap: Data Saver asks for exactly 30 fps and 3 Mbps
+   (the encoder's 0.5 s burst allowance gives a little over 3). Stream
+   settings are stored per web address, so the P2P page keeps its own
+   choice, separate from the Tailscale page; the slow-network hint and the
+   slow-connect screen both offer Data Saver. Not proven from the data;
+   the copied report now records the mode, requested fps, target and
+   available bitrate.
+4. RTT 41 vs 69 ms: different network routes. Possible cause: Tailscale can
+   use a direct IPv6 path, while the remote viewer only offers the Mac's
+   IPv4 LAN address plus an IPv4 STUN address, so P2P goes through the
+   carrier's IPv4 NAT. Unverified; the HUD now shows IPv4/IPv6 and
+   `tailscale status` on the Mac shows which address Tailscale uses.
+
+Changes:
+- `web/jitter-policy.js`: the target follows measured network jitter (2x the
+  10 s p90, 10 to 60 ms), rises 10 ms (to 80) for 10 s after a freeze, 2%
+  loss or 3 dropped frames, and comes down 10 ms per 3 s at most. LAN
+  behaviour unchanged. Chrome's own estimator still adds what the network
+  needs. Stream panel (Detailed HUD): Auto, browser default, 10, 20, 30 or
+  50 ms for A/B tests.
+- HUD and copied report: p50/p95/p99, network jitter, jitter buffer actual,
+  set and browser target, requested vs actual fps, Mac target vs actual
+  Mbps, Mac available bandwidth estimate, IPv4/IPv6 path, resolution,
+  decoder, stream settings. The Mac now always reports target bitrate,
+  available bitrate and its RTT in session stats (before: trace only).
+
+Real input-to-display test (not automated): film the phone and the Mac
+screen together with a 240 fps camera, tap a button that changes the
+screen (for example a key press in a text field), and count frames from the
+finger touching the glass to the change on the phone. Ten taps per mode,
+same place and settings; report median and worst. The HUD estimate leaves
+out capture and display, so it reads lower than this.
 
 ## 9. Open items
 

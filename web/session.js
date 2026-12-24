@@ -546,8 +546,9 @@ export function initSession({
           }
         });
       };
-      const jb = createJitterBufferController(pc, () => current === session);
+      const jb = createJitterBufferController(pc, () => current === session, () => getPrefs()?.jbMode || 'auto');
       session.stopJb = jb.stop;
+      session.jbState = jb.state;
       const presentationWatchdog = createPresentationWatchdog({
         video,
         isSessionActive: () => current === session && session.pc?.connectionState === 'connected',

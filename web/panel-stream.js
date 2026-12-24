@@ -109,6 +109,7 @@ export function renderStreamPanel({
       save();
       refreshHud();
       perfBtn.hidden = v !== 'detail';
+      jbRow.hidden = v !== 'detail';
     },
   );
   // Detailed HUD: copy the last minute's numbers, to compare a Tailscale
@@ -126,6 +127,28 @@ export function renderStreamPanel({
     }
   };
   content.append(perfBtn);
+  // For latency tests: the receive jitter buffer target (Auto adapts to
+  // measured jitter; the fixed values and the browser default are for A/B).
+  const jbRow = selectField(
+    content,
+    t('panel.jbTarget'),
+    [
+      ['auto', t('panel.auto')],
+      ['browser', t('panel.jbBrowser')],
+      ['10', '10 ms'],
+      ['20', '20 ms'],
+      ['30', '30 ms'],
+      ['50', '50 ms'],
+    ],
+    prefs.jbMode || 'auto',
+    (value) => {
+      const currentPrefs = getPrefs();
+      if (!currentPrefs) return;
+      currentPrefs.jbMode = value;
+      save();
+    },
+  );
+  jbRow.hidden = !(prefs.hud && prefs.hudDetail);
   if (getHost()?.platform === 'windows') {
     const cadBtn = el('button', t('panel.sendCad'), 'panelActionBtn');
     cadBtn.type = 'button';

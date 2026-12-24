@@ -90,6 +90,8 @@
   "panel.copyPerf": "复制性能数据（最近一分钟）",
   "panel.copiedPerf": "性能数据已复制",
   "panel.copyFailed": "复制失败",
+  "panel.jbTarget": "抖动缓冲（测试用）",
+  "panel.jbBrowser": "浏览器默认",
   "panel.sendCad": "发送 Ctrl+Alt+Del",
   "sas.requiresUnlock": "请在 Windows 端 TailRemote 中开启「远程解锁」后，再发送 Ctrl+Alt+Del。",
   "panel.advanced": "高级与诊断",

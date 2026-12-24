@@ -724,6 +724,9 @@ final class TailRTCSession {
         updateCachedRttMs(st.rtt_ms)
         let encSnap = encoderSnapshot()
         let currentTargetBps = stateLock.withLock { $0.targetBitrateBps }
+        let targetBitrate: Int = st.target_bitrate_bps > 0 ? Int(st.target_bitrate_bps) : currentTargetBps
+        let availableBitrate: Double = Double(st.available_outgoing_bitrate_bps)
+        let rttSeconds: Double = st.rtt_ms / 1000.0
 
         var result: [String: Any] = [
             "encoderImplementation": encSnap.name,
@@ -734,7 +737,12 @@ final class TailRTCSession {
             "framesEncoded": encSnap.frames,
             "totalEncodeTime": encSnap.totalEncodeSec,
             "avgEncodeMs": encSnap.avgEncodeMs,
-            "qualityLimitationReason": "none"
+            "qualityLimitationReason": "none",
+            // Always sent (not only when tracing): the viewer's detailed stats
+            // HUD compares the bitrate the Mac aims for with what arrives.
+            "targetBitrate": targetBitrate,
+            "availableOutgoingBitrate": availableBitrate,
+            "currentRoundTripTime": rttSeconds
         ]
         if includeExtended {
             result["framesSent"] = Int(st.frames_sent)
@@ -745,9 +753,6 @@ final class TailRTCSession {
             result["nackCount"] = Int(st.nack_count)
             result["retransmittedPacketsSent"] = Int(st.retransmitted_packets_sent)
             result["retransmittedBytesSent"] = Int(st.retransmitted_bytes_sent)
-            result["currentRoundTripTime"] = st.rtt_ms / 1000.0
-            result["availableOutgoingBitrate"] = Double(st.available_outgoing_bitrate_bps)
-            result["targetBitrate"] = Int(st.target_bitrate_bps > 0 ? st.target_bitrate_bps : UInt32(currentTargetBps))
             if st.audio_enabled != 0 || st.audio_packets_sent > 0 {
                 result["audioPacketsSent"] = Int(st.audio_packets_sent)
                 result["audioBytesSent"] = Int(st.audio_bytes_sent)

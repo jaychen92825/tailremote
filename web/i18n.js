@@ -207,6 +207,8 @@ const EN_DICT = {
   "panel.copyPerf": "Copy performance (last minute)",
   "panel.copiedPerf": "Performance numbers copied",
   "panel.copyFailed": "Could not copy",
+  "panel.jbTarget": "Jitter buffer (test)",
+  "panel.jbBrowser": "Browser default",
   "panel.sendCad": "Send Ctrl+Alt+Del",
   "sas.requiresUnlock": "Enable Remote Unlock in the Windows TailRemote app to send Ctrl+Alt+Del.",
   "panel.advanced": "Advanced & diagnostics",

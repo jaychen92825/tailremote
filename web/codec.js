@@ -1,3 +1,4 @@
+import { createJitterPolicy } from './jitter-policy.js';
 // H.264 level limits, in macroblocks per frame and macroblocks per second.
 const levels = [
   [0x1f, 3600, 108000], [0x20, 5120, 216000], [0x28, 8192, 245760],
@@ -372,12 +373,22 @@ export async function setViewerOffer(pc, display, fps, codec, preferHdr = false)
   return { hevcLevel: preferHdr ? (verifiedMain10Level ?? verifiedMainLevel) : verifiedMainLevel };
 }
 
-export function createJitterBufferController(pc, isActive) {
+/**
+ * Sets the video receiver's jitter buffer target once a second, from
+ * createJitterPolicy (jitter-policy.js). getMode() gives 'auto', 'browser' or
+ * a fixed number of milliseconds as text. state() is read by the stats HUD.
+ */
+export function createJitterBufferController(pc, isActive, getMode = () => 'auto') {
   let videoReceiver = null;
-  let targetMs = null;
+  let targetMs; // undefined until first set
   let timer = null;
+  let policy = createJitterPolicy();
+  let prev = null;
+  let lastReason = 'starting';
+  const supported = typeof RTCRtpReceiver !== 'undefined' &&
+    ('jitterBufferTarget' in RTCRtpReceiver.prototype || 'playoutDelayHint' in RTCRtpReceiver.prototype);
   const apply = (ms) => {
-    if (!videoReceiver || targetMs === ms) return;
+    if (!videoReceiver || ms === undefined || targetMs === ms) return;
     targetMs = ms;
     if ('playoutDelayHint' in videoReceiver) videoReceiver.playoutDelayHint = ms === null ? null : ms / 1000;
     if ('jitterBufferTarget' in videoReceiver) videoReceiver.jitterBufferTarget = ms;
@@ -394,34 +405,58 @@ export function createJitterBufferController(pc, isActive) {
       const report = await pc.getStats();
       if (!isActive()) return;
       let pair = null;
+      let inbound = null;
       for (const r of report.values()) {
-        if (r.type === 'candidate-pair' && (r.selected || (r.nominated && r.state === 'succeeded'))) {
-          pair = r;
-          break;
-        }
+        if (!pair && r.type === 'candidate-pair' && (r.selected || (r.nominated && r.state === 'succeeded'))) pair = r;
+        if (r.type === 'inbound-rtp' && (r.kind === 'video' || r.mediaType === 'video')) inbound = r;
       }
       const rttMs = Number.isFinite(pair?.currentRoundTripTime) ? pair.currentRoundTripTime * 1000 : null;
-      if (rttMs !== null) {
-        if (rttMs >= 80) apply(50);
-        else if (rttMs >= 20) apply(30);
-        else if (rttMs < 3) apply(0);
-        else if (rttMs < 15) apply(null);
+      const cur = inbound ? {
+        recv: inbound.packetsReceived || 0, lost: inbound.packetsLost || 0,
+        freezes: inbound.freezeCount || 0, dropped: inbound.framesDropped || 0,
+      } : null;
+      let lossPct = 0;
+      let freezes = 0;
+      let dropped = 0;
+      if (cur && prev) {
+        const dRecv = Math.max(0, cur.recv - prev.recv);
+        const dLost = Math.max(0, cur.lost - prev.lost);
+        lossPct = dRecv + dLost > 0 ? (dLost * 100) / (dRecv + dLost) : 0;
+        freezes = Math.max(0, cur.freezes - prev.freezes);
+        dropped = Math.max(0, cur.dropped - prev.dropped);
       }
+      prev = cur;
+      const decision = policy.next({
+        mode: String(getMode() || 'auto'),
+        rttMs,
+        jitterMs: Number.isFinite(inbound?.jitter) ? inbound.jitter * 1000 : null,
+        lossPct, freezes, dropped,
+      });
+      lastReason = decision.reason;
+      apply(decision.targetMs);
     } catch {}
   };
-  const schedule = (delayMs, step = 0) => {
+  const schedule = (delayMs) => {
     stop();
     if (!isActive() || pc.connectionState !== 'connected') return;
     timer = setTimeout(async () => {
       timer = null;
       await probe();
-      schedule(step === 0 ? 400 : (step === 1 ? 900 : 5000), step + 1);
+      schedule(1000);
     }, delayMs);
   };
   return {
     setReceiver(receiver) { videoReceiver = receiver || null; },
-    start() { schedule(200, 0); },
+    start() {
+      policy = createJitterPolicy();
+      prev = null;
+      schedule(200);
+    },
     stop,
+    /** For the stats HUD: what this controller asked the browser for. */
+    state() {
+      return { supported, targetMs: targetMs === undefined ? null : targetMs, mode: String(getMode() || 'auto'), reason: lastReason };
+    },
   };
 }
 

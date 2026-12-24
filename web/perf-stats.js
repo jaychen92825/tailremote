@@ -48,10 +48,13 @@ export function describePath(report) {
   else if ((lk === 'private' || lk === 'mdns') && (rk === 'private' || rk === 'mdns') && l.candidateType === 'host' && r.candidateType === 'host') kind = 'LAN';
   else kind = 'Direct P2P';
   const protocol = l.protocol || r.protocol || '';
+  const addr = r.address || r.ip || l.address || l.ip || '';
+  const family = addr.includes(':') ? 'IPv6' : /^\d+\.\d+\.\d+\.\d+$/.test(addr) ? 'IPv4' : '';
   return {
     pairId: pair.id,
     kind,
-    key: `${kind} ${l.candidateType || '?'}/${r.candidateType || '?'} ${protocol}`.trim(),
+    family,
+    key: `${kind} ${l.candidateType || '?'}/${r.candidateType || '?'} ${protocol}${family ? ' ' + family : ''}`.trim(),
     rttMs: Number.isFinite(pair.currentRoundTripTime) ? Math.round(pair.currentRoundTripTime * 1000) : null,
   };
 }
@@ -91,6 +94,21 @@ export function createPerfTracker({ now = () => Date.now() } = {}) {
         inputQueueBytes: Number.isFinite(extras.inputQueueBytes) ? extras.inputQueueBytes : null,
         encodeMs: Number.isFinite(extras.encodeMs) ? round1(extras.encodeMs) : null,
         estimatedDelayMs: null,
+        // Network jitter (RTP interarrival, RFC 3550), the jitter buffer
+        // target this page asked for, and the one the browser actually used.
+        networkJitterMs: v && Number.isFinite(v.jitter) ? round1(v.jitter * 1000) : null,
+        jbTargetSetMs: extras.jb ? extras.jb.targetMs : null,
+        jbMode: extras.jb ? extras.jb.mode : null,
+        jbSupported: extras.jb ? extras.jb.supported : null,
+        jbBrowserTargetMs: null,
+        jbMinimumMs: null,
+        targetFps: Number.isFinite(extras.targetFps) ? extras.targetFps : null,
+        macFps: Number.isFinite(extras.macFps) ? Math.round(extras.macFps) : null,
+        targetMbps: Number.isFinite(extras.targetBitrateBps) ? round1(extras.targetBitrateBps / 1e6) : null,
+        availableMbps: Number.isFinite(extras.availableBitrateBps) && extras.availableBitrateBps > 0 ? round1(extras.availableBitrateBps / 1e6) : null,
+        width: v?.frameWidth || null,
+        height: v?.frameHeight || null,
+        decoder: v?.decoderImplementation || null,
       };
       if (path?.key && path.key !== lastPathKey) {
         if (lastPathKey !== null) pathChanges.push({ at, from: lastPathKey, to: path.key });
@@ -103,6 +121,7 @@ export function createPerfTracker({ now = () => Date.now() } = {}) {
           decoded: v.framesDecoded || 0, decodeTime: v.totalDecodeTime || 0,
           jbDelay: v.jitterBufferDelay || 0, jbCount: v.jitterBufferEmittedCount || 0,
           proc: v.totalProcessingDelay || 0, dropped: v.framesDropped || 0,
+          jbTarget: v.jitterBufferTargetDelay || 0, jbMin: v.jitterBufferMinimumDelay || 0,
           nacks: v.nackCount || 0, plis: v.pliCount || 0, freezes: v.freezeCount || 0,
         };
         if (prev && cur.ts > prev.ts) {
@@ -115,6 +134,8 @@ export function createPerfTracker({ now = () => Date.now() } = {}) {
           out.decodeMs = round1(perFrame(cur.decodeTime - prev.decodeTime, dDec));
           out.processingMs = round1(perFrame(cur.proc - prev.proc, dDec));
           out.jitterBufferMs = round1(perFrame(cur.jbDelay - prev.jbDelay, cur.jbCount - prev.jbCount));
+          if (v.jitterBufferTargetDelay != null) out.jbBrowserTargetMs = round1(perFrame(cur.jbTarget - prev.jbTarget, cur.jbCount - prev.jbCount));
+          if (v.jitterBufferMinimumDelay != null) out.jbMinimumMs = round1(perFrame(cur.jbMin - prev.jbMin, cur.jbCount - prev.jbCount));
           out.framesDropped = Math.max(0, cur.dropped - prev.dropped);
           out.nacks = Math.max(0, cur.nacks - prev.nacks);
           out.plis = Math.max(0, cur.plis - prev.plis);
@@ -141,24 +162,39 @@ export function createPerfTracker({ now = () => Date.now() } = {}) {
 
     get pathChanges() { return pathChanges.slice(); },
 
-    /** Plain text for copying: min / average / max over the kept samples. */
-    summary(title = 'TailRemote performance') {
+    /**
+     * Plain text for copying: p50 / p95 / p99, min, average and max over the
+     * kept samples, and the stream settings. config: { mode, requestedFps,
+     * maxBitrateMbps, codec, maxSize } from the page.
+     */
+    summary(title = 'TailRemote performance', config = {}) {
       const lines = [title, `samples: ${samples.length} (1/s)`];
       const last = samples[samples.length - 1];
-      if (last) lines.push(`path: ${last.pathKey || 'unknown'}`);
+      if (last) {
+        lines.push(`path: ${last.pathKey || 'unknown'}`);
+        lines.push(`video: ${last.width && last.height ? last.width + 'x' + last.height : '?'} decoder ${last.decoder || '?'}`);
+        lines.push(`jitter buffer: mode ${last.jbMode || '?'}, target set ${last.jbTargetSetMs ?? 'browser default'}, supported ${last.jbSupported ?? '?'}`);
+      }
+      const cfg = Object.entries(config).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}=${v}`).join(' ');
+      if (cfg) lines.push(`settings: ${cfg}`);
       const fields = [
-        ['rttMs', 'RTT ms'], ['estimatedDelayMs', 'est. video delay ms'], ['encodeMs', 'encode ms (Mac)'],
-        ['jitterBufferMs', 'jitter buffer ms'], ['decodeMs', 'decode ms'], ['processingMs', 'receive-to-decoded ms'],
-        ['fps', 'fps'], ['mbps', 'Mbps'], ['lossPct', 'loss %'], ['framesDropped', 'frames dropped/s'],
+        ['rttMs', 'RTT ms'], ['networkJitterMs', 'network jitter ms'], ['estimatedDelayMs', 'est. video delay ms'],
+        ['encodeMs', 'encode ms (Mac)'], ['jitterBufferMs', 'jitter buffer ms'], ['jbBrowserTargetMs', 'jitter buffer target (browser) ms'],
+        ['jbMinimumMs', 'jitter buffer minimum ms'], ['decodeMs', 'decode ms'], ['processingMs', 'receive-to-decoded ms'],
+        ['fps', 'fps'], ['macFps', 'fps sent (Mac)'], ['targetFps', 'fps requested'], ['mbps', 'Mbps'], ['targetMbps', 'target Mbps (Mac)'],
+        ['availableMbps', 'available Mbps (Mac estimate)'], ['lossPct', 'loss %'], ['framesDropped', 'frames dropped/s'],
         ['nacks', 'NACK/s'], ['plis', 'PLI/s'], ['freezes', 'freezes/s'], ['inputQueueBytes', 'input queue bytes'],
       ];
       for (const [key, label] of fields) {
         const vals = samples.map((s) => s[key]).filter((x) => x != null && Number.isFinite(x));
         if (!vals.length) continue;
+        const sorted = vals.slice().sort((a, b) => a - b);
+        const pct = (p) => sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
         const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
-        lines.push(`${label}: min ${round1(Math.min(...vals))} avg ${round1(avg)} max ${round1(Math.max(...vals))}`);
+        lines.push(`${label}: p50 ${round1(pct(50))} p95 ${round1(pct(95))} p99 ${round1(pct(99))} min ${round1(sorted[0])} avg ${round1(avg)} max ${round1(sorted[sorted.length - 1])}`);
       }
       for (const c of pathChanges) lines.push(`path change at ${new Date(c.at).toISOString()}: ${c.from} -> ${c.to}`);
+      lines.push('note: est. video delay = encode + RTT/2 + receive-to-decoded; it leaves out capture and display, so it is not the real input-to-display time.');
       return lines.join('\n');
     },
   };
@@ -168,10 +204,12 @@ export function createPerfTracker({ now = () => Date.now() } = {}) {
 export function formatPerfLines(m) {
   if (!m) return [];
   const n = (v, unit) => (v == null ? '–' : `${v}${unit}`);
+  const jbSet = m.jbTargetSetMs == null ? 'default' : m.jbTargetSetMs + ' ms';
   return [
-    `${m.path || '–'} · RTT ${n(m.rttMs, ' ms')} · loss ${n(m.lossPct, '%')}`,
-    `${n(m.fps, ' fps')} · ${n(m.mbps, ' Mbps')} · drop ${n(m.framesDropped, '')}`,
-    `encode ${n(m.encodeMs, ' ms')} · jitter buf ${n(m.jitterBufferMs, ' ms')} · decode ${n(m.decodeMs, ' ms')}`,
+    `${m.path || '–'} · RTT ${n(m.rttMs, ' ms')} · jitter ${n(m.networkJitterMs, ' ms')} · loss ${n(m.lossPct, '%')}`,
+    `${n(m.fps, '')}/${n(m.targetFps, ' fps')} · ${n(m.mbps, '')}/${n(m.targetMbps, ' Mbps')} · ${m.width && m.height ? m.width + 'x' + m.height : '–'}`,
+    `encode ${n(m.encodeMs, ' ms')} · decode ${n(m.decodeMs, ' ms')} · drop ${n(m.framesDropped, '')}`,
+    `jitter buf ${n(m.jitterBufferMs, ' ms')} (set ${jbSet}, browser ${n(m.jbBrowserTargetMs, ' ms')})`,
     `≈ video delay ${n(m.estimatedDelayMs, ' ms')} · input queue ${n(m.inputQueueBytes, ' B')}`,
   ];
 }

@@ -200,6 +200,7 @@ export function initOverlay({
   const perf = createPerfTracker();
   let perfSession = null;
   let hudEncodeMs = null;
+  let hudMac = {};
   const statsListeners = new Set();
   let latestStats = null;
   const weakNet = createWeakNetworkDetector();
@@ -400,6 +401,11 @@ export function initOverlay({
               if (getCurrent() !== curSession) return;
               hudPath = rec.networkPath || '';
               hudEncodeMs = Number.isFinite(Number(rec.avgEncodeMs)) ? Number(rec.avgEncodeMs) : null;
+              hudMac = {
+                macFps: Number(rec.framesPerSecond),
+                targetBitrateBps: Number(rec.targetBitrate),
+                availableBitrateBps: Number(rec.availableOutgoingBitrate),
+              };
               setRevealRelayState(hudPath);
             })
             .catch(() => {});
@@ -417,10 +423,14 @@ export function initOverlay({
             perf.reset();
             perfSession = curSession;
             hudEncodeMs = null;
+            hudMac = {};
           }
           const queued = (curSession.channels || []).reduce((n, c) => n + (c?.readyState === 'open' ? c.bufferedAmount || 0 : 0), 0);
           const before = perf.pathChanges.length;
-          perfNow = perf.sample(report, { inputQueueBytes: queued, encodeMs: hudEncodeMs });
+          perfNow = perf.sample(report, {
+            inputQueueBytes: queued, encodeMs: hudEncodeMs, jb: curSession.jbState?.(),
+            targetFps: Number(getPrefs()?.fps), ...hudMac,
+          });
           const changes = perf.pathChanges;
           if (changes.length > before) console.info('TailRemote: network path changed', changes[changes.length - 1]);
         }
@@ -723,6 +733,18 @@ export function initOverlay({
     showAuth,
     subscribeRtcStats,
     getLatestRtcStats,
-    getPerfSummary: () => perf.summary('TailRemote performance (' + location.host + ')'),
+    getPerfSummary: () => {
+      const prefs = getPrefs() || {};
+      const cur = getCurrent();
+      return perf.summary('TailRemote performance (' + location.host + ', ' + new Date().toISOString() + ')', {
+        mode: prefs.dataSaver ? 'dataSaver' : 'auto',
+        requestedFps: prefs.fps,
+        maxBitrateMbps: prefs.dataSaver ? 3 : 'none',
+        codec: prefs.codec,
+        jbMode: prefs.jbMode,
+        maxSize: cur?.offerMaxSize ? cur.offerMaxSize.maxWidth + 'x' + cur.offerMaxSize.maxHeight : 'none',
+        viewer: navigator.userAgent.replace(/^Mozilla\/5\.0 /, '').slice(0, 120),
+      });
+    },
   };
 }
