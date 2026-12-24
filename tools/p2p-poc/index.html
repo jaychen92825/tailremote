@@ -3,79 +3,98 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TailRemote P2P 测试</title>
+<title>TailRemote 直连测试</title>
 <style>
   body { font: 15px/1.45 -apple-system, system-ui, sans-serif; margin: 16px; max-width: 720px; }
   h1 { font-size: 19px; }
-  h2 { font-size: 16px; margin-top: 22px; }
-  textarea { width: 100%; height: 84px; font: 12px ui-monospace, monospace; box-sizing: border-box; }
-  button { font-size: 15px; padding: 9px 14px; margin: 6px 6px 6px 0; border-radius: 8px; border: 1px solid #888; background: #f4f4f5; }
+  button { font-size: 16px; padding: 11px 16px; margin: 6px 6px 6px 0; border-radius: 10px; border: 1px solid #888; background: #f4f4f5; }
   button.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+  #verdict { font-size: 17px; font-weight: 600; margin: 14px 0; padding: 12px; border-radius: 10px; background: #f4f4f5; }
+  .ok { color: #15803d; } .bad { color: #b91c1c; } .wait { color: #a16207; }
   pre { background: #f4f4f5; padding: 10px; border-radius: 8px; white-space: pre-wrap; font-size: 12px; }
-  .ok { color: #15803d; font-weight: 600; } .bad { color: #b91c1c; font-weight: 600; }
 </style>
 </head>
 <body>
 <h1>TailRemote 免 VPN 直连测试</h1>
-<p>手机只开移动数据（关 Wi-Fi、关 Tailscale）。这个页面不连任何服务器，连接信息靠你手动复制。</p>
-
-<h2>1. 生成连接信息</h2>
-<button class="primary" id="make">生成</button>
-<div id="gather"></div>
-<textarea id="offer" readonly placeholder="生成后出现在这里"></textarea>
-<button id="copyOffer">复制，发到 Mac</button>
-
-<h2>2. 粘贴 Mac 的回复</h2>
-<textarea id="answer" placeholder="把 Mac 终端里打印的那一整行粘贴到这里"></textarea>
-<button class="primary" id="connect">连接</button>
-
-<h2>3. 结果</h2>
-<div id="state">未连接</div>
+<p>手机关 Wi-Fi 只用 4G，Tailscale 先开着。Tailscale 只用来交换连接信息，数据不允许走它。</p>
+<button class="primary" id="start">开始测试</button>
+<button id="copyReport">复制结果</button>
+<div id="verdict">还没开始</div>
 <pre id="stats"></pre>
-<button id="copyReport">复制结果，发给 Claude</button>
 <pre id="log"></pre>
+<textarea id="clip" style="position:absolute;left:-9999px"></textarea>
 
 <script>
 const $ = (id) => document.getElementById(id);
 const log = (t) => { $('log').textContent = new Date().toLocaleTimeString() + ' ' + t + '\n' + $('log').textContent; };
-const b64 = (s) => btoa(unescape(encodeURIComponent(s)));
-const unb64 = (s) => decodeURIComponent(escape(atob(s.trim())));
-let pc, dc, t0 = 0, sent = 0, echoes = 0, fromMac = 0, rtts = [], openAt = 0, connectAt = 0, lastStats = '';
-const candidates = [];
 
-$('make').onclick = async () => {
+// Tailscale: 100.64.0.0/10 and fd7a:115c:a1e0::/48.
+function isTailscale(ip) {
+  if (!ip) return false;
+  const m = ip.match(/^(\d+)\.(\d+)\./);
+  if (m) return Number(m[1]) === 100 && Number(m[2]) >= 64 && Number(m[2]) <= 127;
+  return ip.toLowerCase().startsWith('fd7a:115c:a1e0');
+}
+function isPrivate(ip) {
+  if (!ip) return false;
+  const p = ip.split('.').map(Number);
+  if (p.length !== 4) return /^f[cd]|^fe80/i.test(ip);
+  return p[0] === 10 || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 192 && p[1] === 168);
+}
+function candIp(line) { const f = line.replace(/^a=/, '').split(' '); return f[4]; }
+function stripTailscale(sdp, removed) {
+  return sdp.split('\r\n').filter((l) => {
+    if (l.startsWith('a=candidate:') && isTailscale(candIp(l))) { removed.push(candIp(l)); return false; }
+    return true;
+  }).join('\r\n');
+}
+
+let pc, dc, t0 = 0, openAt = 0;
+let sent = 0, echoes = 0, fromMac = 0, macGot = 0, rtts = [];
+let tsOffAt = 0, sentAtOff = 0, echoesAtOff = 0, fromMacAtOff = 0, macGotAtOff = 0;
+let signaling = '未知', phoneCands = [], removedPhone = [], removedMac = [], lastPair = null, report = '';
+let ticker;
+
+async function ping() {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 1500);
+  try {
+    const r = await fetch('/ping', { cache: 'no-store', signal: ctl.signal });
+    clearTimeout(timer);
+    return r.ok;
+  } catch { clearTimeout(timer); return false; }
+}
+
+$('start').onclick = async () => {
+  if (ticker) clearInterval(ticker);
+  if (pc) pc.close();
+  sent = echoes = fromMac = macGot = 0; rtts = []; openAt = 0;
+  tsOffAt = 0; phoneCands = []; removedPhone = []; removedMac = []; lastPair = null;
+  $('log').textContent = '';
+  const net = navigator.connection && navigator.connection.type;
+  if (net === 'wifi') log('注意：手机现在连着 Wi-Fi，结果可能是局域网直连，不算数。请关 Wi-Fi 再测。');
+  if (!(await ping())) { setVerdict('bad', '连不上 Mac：确认两边 Tailscale 都开着，Mac 上测试工具在运行'); return; }
+  setVerdict('wait', '正在收集手机的网络地址…');
   pc = new RTCPeerConnection({ iceServers: [
     { urls: 'stun:stun.cloudflare.com:3478' },
     { urls: 'stun:stun.l.google.com:19302' },
   ] });
-  // TailRTC expects a video section like the real viewer; nothing is sent on it here.
   pc.addTransceiver('video', { direction: 'recvonly' });
   dc = pc.createDataChannel('input');
   dc.onopen = () => {
     openAt = performance.now();
-    $('state').innerHTML = '<span class="ok">数据通道已打开</span>';
-    log('数据通道打开，用时 ' + ((openAt - connectAt) / 1000).toFixed(2) + ' 秒');
-    setInterval(() => {
-      if (dc.readyState !== 'open') return;
-      dc.send('phone:' + (++sent) + ':' + performance.now().toFixed(1));
-    }, 1000);
+    log('数据通道打开，用时 ' + ((openAt - t0) / 1000).toFixed(2) + ' 秒');
+    setInterval(() => { if (dc.readyState === 'open') dc.send('phone:' + (++sent) + ':' + performance.now().toFixed(1)); }, 1000);
   };
   dc.onmessage = ({ data }) => {
     const text = String(data);
-    if (text.startsWith('echo:phone:')) {
-      const parts = text.split(':');
-      rtts.push(performance.now() - Number(parts[3]));
-      echoes++;
-    } else if (text.startsWith('mac:')) {
-      fromMac++;
-    }
+    if (text.startsWith('echo:phone:')) { rtts.push(performance.now() - Number(text.split(':')[3])); echoes++; }
+    else if (text.startsWith('mac:')) { fromMac++; const g = text.match(/got=(\d+)/); if (g) macGot = Number(g[1]); }
   };
   dc.onclose = () => log('数据通道关闭');
   pc.oniceconnectionstatechange = () => log('ICE 状态：' + pc.iceConnectionState);
   pc.onicecandidate = ({ candidate }) => {
-    if (!candidate) return;
-    candidates.push(candidate.type + ' ' + candidate.protocol + ' ' + (candidate.address || '') + ':' + (candidate.port || ''));
-    $('gather').textContent = '已收集：' + candidates.join('，');
+    if (candidate) phoneCands.push(candidate.type + ' ' + (candidate.address || '?') + ':' + (candidate.port || ''));
   };
   await pc.setLocalDescription(await pc.createOffer());
   await new Promise((resolve) => {
@@ -83,63 +102,84 @@ $('make').onclick = async () => {
     pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && resolve();
     setTimeout(resolve, 5000);
   });
-  $('offer').value = b64(pc.localDescription.sdp);
-  const srflx = candidates.some((c) => c.startsWith('srflx'));
-  log(srflx ? '拿到了手机的公网地址（srflx）' : '没拿到手机的公网地址：STUN 可能被挡了');
+  const offer = stripTailscale(pc.localDescription.sdp, removedPhone);
+  if (removedPhone.length) log('已去掉手机的 Tailscale 地址：' + removedPhone.join('，'));
+  if (!phoneCands.some((c) => c.startsWith('srflx'))) log('手机没拿到公网地址（srflx），可能被 Tailscale 或运营商挡了，继续试');
+  setVerdict('wait', '正在通过 Tailscale 交换连接信息…');
+  let answer;
+  try {
+    const r = await fetch('/offer', { method: 'POST', body: offer, headers: { 'Content-Type': 'application/sdp' } });
+    if (!r.ok) throw new Error(await r.text());
+    answer = stripTailscale(await r.text(), removedMac);
+  } catch (e) { setVerdict('bad', '交换失败：' + e.message); return; }
+  t0 = performance.now();
+  await pc.setRemoteDescription({ type: 'answer', sdp: answer });
+  log('交换完成，开始打洞（只走公网）');
+  ticker = setInterval(tick, 1000);
 };
 
-$('copyOffer').onclick = async () => {
-  try { await navigator.clipboard.writeText($('offer').value); log('已复制'); }
-  catch { $('offer').select(); document.execCommand('copy'); log('已复制'); }
-};
-
-$('connect').onclick = async () => {
-  if (!pc) return log('先点「生成」');
-  connectAt = performance.now();
-  await pc.setRemoteDescription({ type: 'answer', sdp: unb64($('answer').value) });
-  log('已设置 Mac 的回复，开始打洞');
-  setInterval(refreshStats, 2000);
-};
-
-async function refreshStats() {
-  const report = await pc.getStats();
-  let pair = null;
-  report.forEach((s) => {
-    if (s.type === 'transport' && s.selectedCandidatePairId) pair = report.get(s.selectedCandidatePairId);
-  });
-  if (!pair) report.forEach((s) => { if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
-  const mid = (arr) => arr.length ? arr.slice().sort((a, b) => a - b)[Math.floor(arr.length / 2)].toFixed(1) : '-';
-  let lines = ['ICE 状态: ' + pc.iceConnectionState];
-  if (pair) {
-    const l = report.get(pair.localCandidateId) || {};
-    const r = report.get(pair.remoteCandidateId) || {};
-    const relay = l.candidateType === 'relay' || r.candidateType === 'relay';
-    lines.push(
-      '选中的路径: 手机 ' + l.candidateType + ' ' + (l.address || '') + ':' + (l.port || '') +
-        '  ->  Mac ' + r.candidateType + ' ' + (r.address || '') + ':' + (r.port || ''),
-      '协议: ' + (l.protocol || '') + '   经过中继: ' + (relay ? '是' : '否'),
-      'ICE RTT: ' + (pair.currentRoundTripTime != null ? (pair.currentRoundTripTime * 1000).toFixed(1) + ' ms' : '-'),
-      '字节 发/收: ' + (pair.bytesSent || 0) + ' / ' + (pair.bytesReceived || 0));
-  } else {
-    lines.push('还没有选中的路径');
+let pinging = false, tickCount = 0;
+async function tick() {
+  tickCount++;
+  if (!pinging && tickCount % 2 === 0) {
+    pinging = true;
+    const up = await ping();
+    pinging = false;
+    signaling = up ? '通' : '不通';
+    if (!up && !tsOffAt && openAt) {
+      tsOffAt = performance.now();
+      sentAtOff = sent; echoesAtOff = echoes; fromMacAtOff = fromMac; macGotAtOff = macGot;
+      log('Tailscale 已断开（连不上 Mac 的 Tailscale 地址），开始统计之后的数据');
+    }
   }
-  lines.push(
-    '手机发出: ' + sent + '   Mac 回显收到: ' + echoes + '   Mac 主动发来: ' + fromMac,
-    '数据往返中位数: ' + mid(rtts) + ' ms',
-    '打开用时: ' + (openAt ? ((openAt - connectAt) / 1000).toFixed(2) + ' 秒' : '-'),
-    '手机候选: ' + candidates.join('，'),
-    '浏览器: ' + navigator.userAgent);
-  lastStats = lines.join('\n');
-  $('stats').textContent = lastStats;
-  const both = echoes > 0 && fromMac > 0;
-  if (both) $('state').innerHTML = '<span class="ok">打通了：数据双向都在走</span>';
-  else if (pc.iceConnectionState === 'failed') $('state').innerHTML = '<span class="bad">失败：没打通</span>';
+  const stats = await pc.getStats();
+  let pair = null;
+  stats.forEach((s) => { if (s.type === 'transport' && s.selectedCandidatePairId) pair = stats.get(s.selectedCandidatePairId); });
+  if (!pair) stats.forEach((s) => { if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
+  let l = {}, r = {};
+  if (pair) { l = stats.get(pair.localCandidateId) || {}; r = stats.get(pair.remoteCandidateId) || {}; lastPair = { l, r, pair }; }
+  const mid = (a) => a.length ? a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)].toFixed(1) : '-';
+  const relay = l.candidateType === 'relay' || r.candidateType === 'relay';
+  const viaTs = isTailscale(l.address) || isTailscale(r.address);
+  const lan = isPrivate(r.address) && isPrivate(l.address);
+  const afterSent = sent - sentAtOff, afterEcho = echoes - echoesAtOff, afterMac = fromMac - fromMacAtOff, afterMacGot = macGot - macGotAtOff;
+
+  const lines = [
+    'ICE 状态: ' + pc.iceConnectionState + '    Tailscale 信令: ' + signaling,
+    pair ? '选中的路径: 手机 ' + l.candidateType + ' ' + (l.address || '?') + ':' + (l.port || '') +
+           '  ->  Mac ' + r.candidateType + ' ' + (r.address || '?') + ':' + (r.port || '') : '选中的路径: 还没有',
+    '经过中继: ' + (relay ? '是' : '否') + '    经过 Tailscale: ' + (viaTs ? '是' : '否') + '    局域网: ' + (lan ? '是' : '否'),
+    'ICE RTT: ' + (pair && pair.currentRoundTripTime != null ? (pair.currentRoundTripTime * 1000).toFixed(1) + ' ms' : '-') +
+      '    数据往返中位数: ' + mid(rtts) + ' ms',
+    '手机发出 ' + sent + '，Mac 收到 ' + macGot + '，回显收到 ' + echoes + '，Mac 主动发来 ' + fromMac,
+    tsOffAt ? '关掉 Tailscale 之后: 手机发出 ' + afterSent + '，Mac 收到 ' + afterMacGot + '，Mac 发来 ' + afterMac + '，回显 ' + afterEcho : '关掉 Tailscale 之后: 还没关',
+    '打开用时: ' + (openAt ? ((openAt - t0) / 1000).toFixed(2) + ' 秒' : '-'),
+    '网络类型: ' + ((navigator.connection && navigator.connection.type) || '未知'),
+    '手机候选: ' + phoneCands.join('，'),
+    '去掉的 Tailscale 候选: 手机 ' + (removedPhone.join('，') || '无') + '；Mac ' + (removedMac.join('，') || '无'),
+    '浏览器: ' + navigator.userAgent,
+  ];
+  report = lines.join('\n');
+  $('stats').textContent = report;
+
+  if (viaTs) setVerdict('bad', '无效：走了 Tailscale（不应该发生，请把结果发给 Claude）');
+  else if (lan) setVerdict('bad', '走的是局域网，不算公网直连。请关掉手机 Wi-Fi 再点「开始测试」');
+  else if (relay) setVerdict('bad', '走了中继，不是直连');
+  else if (tsOffAt && afterMacGot > 2 && afterMac > 2) setVerdict('ok', '成功：关掉 Tailscale 后数据仍在双向传，走的是公网直连');
+  else if (tsOffAt && performance.now() - tsOffAt > 15000) setVerdict('bad', '关掉 Tailscale 后数据停了');
+  else if (tsOffAt) setVerdict('wait', 'Tailscale 已关，正在确认数据还在走…');
+  else if (macGot > 0 && fromMac > 0) setVerdict('ok', '已打通，没走 Tailscale。现在去关掉手机的 Tailscale，回到这里看结果');
+  else if (pc.iceConnectionState === 'failed' || (!openAt && performance.now() - t0 > 20000)) setVerdict('bad', '没打通：两边网络之间打不通洞，需要中继（TURN）');
+  else setVerdict('wait', '正在打洞…');
 }
 
+function setVerdict(cls, text) { $('verdict').className = cls; $('verdict').textContent = text; }
+
 $('copyReport').onclick = async () => {
-  const text = 'TailRemote P2P 测试结果\n' + lastStats + '\n\n日志:\n' + $('log').textContent;
-  try { await navigator.clipboard.writeText(text); log('结果已复制'); }
-  catch { prompt('复制这段：', text); }
+  const text = 'TailRemote 直连测试结果\n结论: ' + $('verdict').textContent + '\n' + report + '\n\n日志:\n' + $('log').textContent;
+  try { await navigator.clipboard.writeText(text); log('结果已复制'); return; } catch {}
+  const c = $('clip'); c.value = text; c.select();
+  if (document.execCommand('copy')) log('结果已复制'); else prompt('复制这段：', text);
 };
 </script>
 </body>

@@ -1,24 +1,25 @@
-# TailRemote P2P proof of concept (no Tailscale, no server)
+# TailRemote P2P proof of concept (one tap, no server)
 
 Tests whether a phone on mobile data can reach TailRTC on a Mac behind home
-NAT directly, using only public STUN. Not part of the app; nothing here is
-served by TailRemote or changes its connection flow.
+NAT directly, using only public STUN. Not part of the app; it doesn't change
+the app's connection flow or expose the app's HTTP mode.
 
-- `macos/Sources/TailRTCP2PPoC/main.c`: command-line answerer on the Mac.
+- `macos/Sources/TailRTCP2PPoC/main.c` (`tailrtc-p2p-poc`): serves this page
+  and `POST /offer` on the Mac's Tailscale address only, answers each offer
+  with a fresh TailRTC session that has a STUN srflx candidate, and echoes /
+  sends DataChannel messages (`mac:N:got=M`).
   Build: `cd macos && TAILREMOTE_SKIP_WEBRTC=1 swift build -c release --product tailrtc-p2p-poc`,
-  then run `.build/release/tailrtc-p2p-poc`.
-- `tools/p2p-poc/index.html`: the test page for the phone (self-contained).
-- TailRTC change: `tailrtc_gather_srflx()` (off unless called) asks a STUN
-  server from the session's socket and adds a `typ srflx` candidate to the
-  answer. Test: `tailrtc/tests/test_srflx.c`.
+  run from the repo root: `macos/.build/release/tailrtc-p2p-poc`.
+- `tools/p2p-poc/index.html`: the phone page. One button.
+- TailRTC change: `tailrtc_gather_srflx()` (off unless called). Test:
+  `tailrtc/tests/test_srflx.c`.
 
-Flow: phone page makes an offer (base64) -> copy to the Mac tool -> the tool
-prints an answer (base64) -> paste into the page -> the page shows the
-selected candidate pair, relay or not, RTT and message counts both ways.
+Why it's honest: Tailscale carries only the offer and answer. Both sides drop
+Tailscale candidates (100.64.0.0/10, fd7a:115c:a1e0::/48) before ICE, so ICE
+can only find public paths (or the LAN, which the page flags as not counting).
+After it connects, turning Tailscale off makes the page's `/ping` fail; the
+page then checks that messages keep flowing both ways, which shows the data
+path never depended on Tailscale. No ICE restart is needed because the path
+doesn't change when Tailscale goes away.
 
-Loading the page on the phone: while the phone is still on home Wi-Fi, serve
-this folder on the LAN for a moment, for example
-`python3 -m http.server 8799 --bind <Mac LAN IP> --directory tools/p2p-poc`,
-open `http://<Mac LAN IP>:8799/`, then stop the server, switch the phone to
-mobile data and turn Tailscale off before pressing the first button. The page
-needs nothing more from the network than STUN.
+Don't use a Tailscale exit node on either side during the test.
