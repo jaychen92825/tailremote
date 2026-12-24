@@ -378,11 +378,15 @@ final class KeyboardBacklight {
 
     var available: Bool { keyboardID != nil }
 
-    private var keyboardID: UInt64? {
+    // Asked once: the private method's ownership of the array it returns is
+    // unknown, and taking it as owned on every call (the panel asks every few
+    // seconds) could free it too often and crash. Taking it unowned can at
+    // worst leak one small array.
+    private lazy var keyboardID: UInt64? = {
         guard let client, client.responds(to: NSSelectorFromString("copyKeyboardBacklightIDs")),
-              let ids = client.perform(NSSelectorFromString("copyKeyboardBacklightIDs"))?.takeRetainedValue() as? [NSNumber] else { return nil }
+              let ids = client.perform(NSSelectorFromString("copyKeyboardBacklightIDs"))?.takeUnretainedValue() as? [NSNumber] else { return nil }
         return ids.first?.uint64Value
-    }
+    }()
 
     private func call<T>(_ name: String, as type: T.Type) -> T? {
         let sel = NSSelectorFromString(name)
