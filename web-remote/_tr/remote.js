@@ -1,6 +1,7 @@
 // Remote bootstrap: pairing, signaling, the control connection and the
 // viewer frame. Security model: docs/NATIVE_P2P_IMPLEMENTATION.md (D4).
-import { b64urlDecode, createPhoneKey, hmac, nonce, sha256B64, sign, verify } from './crypto.js';
+import { b64urlDecode, hmac, nonce, sha256B64, sign, verify } from './crypto.js';
+import { loadDeviceKey } from './keys.js';
 import { msg } from './protocol.js';
 import { openSignal } from './signal.js';
 import { store } from './store.js';
@@ -52,19 +53,19 @@ export async function preflight(log) {
   }
 }
 
+let keyNotice = null;
+
+/** Why the phone needs pairing again, if its old key couldn't be used. */
+export function deviceKeyNotice() { return keyNotice; }
+
 async function phoneKey(log = () => {}) {
   try {
-    let key = await store.getKey();
-    let created = false;
-    if (!key) {
-      key = await createPhoneKey();
-      await store.setKey(key);
-      created = true;
+    const result = await loadDeviceKey(store, log);
+    if (result.status === 'regenerated' && result.pairedMacs > 0) {
+      keyNotice = tr('This phone\'s saved key could not be used, so it got a new one. Pair it with your Mac again.', '这台手机保存的密钥无法使用，已生成新的密钥。请重新和 Mac 配对。');
     }
-    log('device-key', 'ok', { value: created ? 'created' : 'loaded' });
-    return key;
+    return result.key;
   } catch (e) {
-    log('device-key', 'failed', { error: e.name + ': ' + e.message });
     throw new Error(tr('Could not create or read this phone\'s key: ', '无法生成或读取这台手机的密钥：') + e.message);
   }
 }

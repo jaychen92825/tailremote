@@ -2,7 +2,8 @@
 // diagnostics page show and let the user copy. Only whitelisted, non-secret
 // fields are kept (never keys, signatures, nonces, pairing secrets or links).
 const SAFE_KEYS = new Set(['error', 'code', 'reason', 'wsState', 'conn', 'transport', 'role', 'ms', 'url', 'sawError',
-  'online', 'rttMs', 'kind', 'serverCode', 'mac', 'count', 'value', 'wasClean', 'version', 'name']);
+  'online', 'rttMs', 'kind', 'serverCode', 'mac', 'count', 'value', 'wasClean', 'version', 'name',
+  'keyType', 'extractable', 'usages', 'schema', 'id', 'signs']);
 
 const zh = /^zh/i.test(globalThis.navigator?.language || '');
 const LABELS = {

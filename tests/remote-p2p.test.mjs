@@ -162,7 +162,7 @@ test('pairing with the QR secret, then a signed offer gets an answer signed by t
     // A tampered answer (e.g. another DTLS fingerprint) fails the check.
     assert.equal(await verify(mac.pub, answer.sig, msg.answer(mac.id, phone.id, n, await sha256B64(answer.sdp + 'x'))), false);
     s.ws.close(); macSock.ws.close();
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
 });
 
 test('a wrong pairing secret is refused and an unpaired phone gets no answer', async () => {
@@ -182,7 +182,7 @@ test('a wrong pairing secret is refused and an unpaired phone gets no answer', a
     s.send({ t: 'msg', body: { k: 'offer', nonce: n2, ts, sdp: offer, sig: await sign(phone.privateKey, msg.offer(mac.id, phone.id, n2, ts, await sha256B64(offer))) } });
     assert.equal((await s.next()).body.code, 'not-paired');
     s.ws.close(); macSock.ws.close();
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
 });
 
 test('base64url helpers round-trip', () => {

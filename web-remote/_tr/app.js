@@ -1,4 +1,4 @@
-import { $, connect, pair, pathInfo, readPairingLink, startBridge, store, tr } from './remote.js';
+import { $, connect, deviceKeyNotice, pair, pathInfo, readPairingLink, startBridge, store, tr } from './remote.js';
 import { DiagLog, copyText, label } from './diag.js';
 
 let live = null;
@@ -37,7 +37,7 @@ async function render() {
     row.className = 'mac';
     const name = document.createElement('div');
     name.className = 'name';
-    name.textContent = mac.name;
+    name.textContent = mac.name + (mac.needsRepair ? tr(' · pair again', ' · 需要重新配对') : '');
     const go = document.createElement('button');
     go.textContent = tr('Connect', '连接');
     go.onclick = () => start(mac);
@@ -75,6 +75,7 @@ async function start(mac) {
   } catch (error) {
     failed(error);
     showRetry(tr('Try again', '重试'), () => start(mac));
+    if (deviceKeyNotice()) status(deviceKeyNotice(), true);
   }
 }
 

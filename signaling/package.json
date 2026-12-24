@@ -6,7 +6,7 @@
   "description": "TailRemote signaling relay (no dependencies). See docs/NATIVE_P2P_IMPLEMENTATION.md.",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test --test-timeout=30000 test/*.test.mjs"
   },
   "engines": { "node": ">=20" }
 }

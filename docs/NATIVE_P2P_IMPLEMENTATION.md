@@ -280,7 +280,10 @@ for the exchange; the data path still excludes Tailscale:
 | 2026-12-24 | Old server with a frame in the upgrade's head | hello lost (reproduces "did not answer") |
 | 2026-12-24 | `tests/sign-identity.test.mjs` (6) | pass |
 | 2026-12-24 | `node --test tests/*.test.mjs` (101) | pass |
-| - | Real Chromium against the bootstrap | **not run** (no browser in sandbox) |
+| 2026-12-24 | Real phone, 2.4.24 (user) | fail at `sign`: private key not a CryptoKey (root cause above) |
+| 2026-12-24 | Old store.js over fake IndexedDB | returns the IDBRequest; signing throws the same TypeError |
+| 2026-12-24 | `tests/remote-keys.test.mjs` (8), signaling (15) | pass |
+| - | Real Chromium against the bootstrap | **not run** (no browser in sandbox); `/_tr/diagnostics/` runs the key lifecycle on the phone |
 | - | Swift build of the Remote/ code | **not run** (no Swift in sandbox) |
 | - | Real-device run of the integrated feature | **not run yet** |
 
@@ -348,6 +351,52 @@ app's identity or "TailRemote Touch Local Signing"; a missing identity is an
 error; `SIGN_IDENTITY=-` needs `ALLOW_ADHOC=1`; after signing the designated
 requirement must match the installed app's (`ALLOW_IDENTITY_CHANGE=1` to
 override). Tests: `tests/sign-identity.test.mjs` (stubbed codesign).
+
+### Root cause found with 2.4.24 (phone diagnostics, 2026-12-24)
+
+Phone log (Android Chrome 159, Singtel 4G): `ws-open ok`, `challenge ok
+conn=c2`, then `sign failed TypeError: Failed to execute 'sign' on
+'SubtleCrypto': parameter 2 is not of type 'CryptoKey'`, with `device-key
+value=loaded` just before. So WebSocket, Tailscale Serve and the server were
+fine.
+
+Cause: `web-remote/_tr/store.js` resolved `request.result ?? request`. For a
+key that was never saved, `result` is undefined, so `getKey()` returned the
+IDBRequest object. That looked like a saved key, so the phone never created
+one, and `key.privateKey` was undefined at signing. Evidence: the old
+store.js over a fake IndexedDB returns the request object, and signing with
+its `privateKey` throws the same TypeError. 2.4.23's "The signaling server
+did not answer" was the same failure: the exception happened inside the
+WebSocket message handler, was swallowed, and the 10 s timer fired. The
+upgrade-head bug fixed in 2.4.24 was real but was not what the phone hit.
+Since no key was ever stored, no phone had a working pairing; nothing to
+migrate in practice.
+
+Fix (2.4.25):
+- `store.js`: resolves exactly `request.result`; key record schema 2
+  `{v, privateKey, pub, id, created}`; transaction abort/error and blocked
+  opens reject.
+- `keys.js`: `checkDeviceKey` (CryptoKey, private, ECDSA P-256, `sign`
+  usage, non-extractable reported, public key format, id = hash of public
+  key, real sign + verify with the stored public key) and `loadDeviceKey`:
+  created / loaded / migrated (schema 1) / repaired (id only) /
+  regenerated. A key that can't be used can't be recovered (it is
+  non-extractable by design), so a new one is made, paired Macs are kept but
+  marked `needsRepair`, and the page says to pair again. A new key is read
+  back from IndexedDB and checked before use.
+- Diagnostics: the device-key step shows key type, extractable, usages,
+  schema, a short id and whether it signs; `/_tr/diagnostics/` checks the
+  stored key and runs a create, store, reload, read, sign lifecycle in the
+  real browser (own database).
+- Tests: `tests/remote-keys.test.mjs` (fake IndexedDB that clones CryptoKey
+  like browsers): empty store, create + reload + sign, schema 1 migration,
+  id repair, broken/missing/JSON-damaged keys, mismatched public key, a
+  public key in place of the private one, IndexedDB open and transaction
+  failures.
+- Test runs exit cleanly: the signaling server's close() now also destroys
+  upgraded WebSocket sockets (which `server.close()` doesn't track) and
+  pending polls, and waits for the server; tests await it; a test checks
+  that a process exits right after close() with a client still connected.
 
 ## 9. Open items
 

@@ -84,7 +84,7 @@ test('mac registers, phone reaches it, messages relay both ways', async () => {
     phone.ws.close();
     assert.equal((await mac.next()).t, 'peer-left');
     mac.ws.close();
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
 });
 
 test('phone gets offline when the mac is not connected', async () => {
@@ -94,7 +94,7 @@ test('phone gets offline when the mac is not connected', async () => {
     const phone = await phoneConnect(srv.port, await makeKey(), macKey.id);
     assert.deepEqual(await phone.next(), { t: 'error', code: 'offline' });
     assert.equal((await phone.closed).code, 4004);
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
 });
 
 test('a signature by another key is refused, so a mac id cannot be taken over', async () => {
@@ -115,7 +115,7 @@ test('a signature by another key is refused, so a mac id cannot be taken over', 
     await d.next();
     d.send({ t: 'auth', pub: real.pub, sig: await real.sign('tr-sig-v1|mac-auth|' + ch.nonce) });
     assert.equal((await d.closed).code, 4001);
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
 });
 
 test('a phone can only talk to the mac it connected to', async () => {
@@ -133,7 +133,7 @@ test('a phone can only talk to the mac it connected to', async () => {
     assert.equal(got.body, 'hi');
     await assert.rejects(b.next(300));
     a.ws.close(); b.ws.close(); phone.ws.close();
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
 });
 
 test('the newest mac connection replaces the old one', async () => {
@@ -144,7 +144,7 @@ test('the newest mac connection replaces the old one', async () => {
     const second = await macOnline(srv.port, key);
     assert.equal((await first.closed).code, 4009);
     second.ws.close();
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
 });
 
 test('flooding and oversized frames close the socket', async () => {
@@ -160,5 +160,5 @@ test('flooding and oversized frames close the socket', async () => {
     await bad.opened;
     bad.send({ t: 'hello', role: 'mac', v: 99 });
     assert.equal((await bad.closed).code, 4000);
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
 });

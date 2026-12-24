@@ -70,7 +70,7 @@ test('a frame sent together with the upgrade request is not lost', async () => {
     const f = await c.next();
     assert.equal(JSON.parse(f.text).t, 'challenge');
     c.sock.destroy();
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
 });
 
 test('frames split byte by byte, coalesced, and fragmented all arrive', async () => {
@@ -90,7 +90,7 @@ test('frames split byte by byte, coalesced, and fragmented all arrive', async ()
     c.sock.write(Buffer.concat([maskedFrame(1, '{"t":"pi', false), maskedFrame(0, 'ng","ts":3}')]));
     assert.equal(JSON.parse((await c.next()).text).ts, 3);
     c.sock.destroy();
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
 });
 
 test('the close code a client sends is logged with the stage', async () => {
@@ -109,7 +109,7 @@ test('the close code a client sends is logged with the stage', async () => {
     const closed = lines.find((l) => l.event === 'conn-close');
     assert.equal(closed.code, 4321);
     assert.equal(closed.stage, 'hello');
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
 });
 
 async function macOnline(port, key) {
@@ -149,7 +149,7 @@ test('phone joins over HTTPS polling when WebSockets are blocked, and messages f
     assert.ok(steps.includes('poll-open:ok'));
     assert.ok(steps.includes('ready:ok'));
     phone.close();
-  } finally { srv.close(); srvWs.close(); }
+  } finally { await srv.close(); await srvWs.close(); }
 });
 
 test('pairing messages relay with an ack over polling to a WebSocket Mac', async () => {
@@ -168,7 +168,7 @@ test('pairing messages relay with an ack over polling to a WebSocket Mac', async
     assert.equal(ack.k, 'pair-ack');
     phone.close();
     mac.ws.close();
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
 });
 
 test('phone gets a clear mac-offline error, also after a server restart', async () => {
@@ -176,7 +176,7 @@ test('phone gets a clear mac-offline error, also after a server restart', async 
   const port = srv.port;
   const macKey = await anyKey();
   const mac = await macOnline(port, macKey);
-  srv.close();
+  await srv.close();
   await new Promise((r) => setTimeout(r, 100));
   srv = await startServer({ port, log: () => {} });
   try {
@@ -186,11 +186,13 @@ test('phone gets a clear mac-offline error, also after a server restart', async 
       (e) => e.stage === 'ready' && e.message === 'mac-offline',
     );
     mac.ws.close();
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
 });
 
 test('a server that never answers fails at the challenge stage, with the stage named', async () => {
+  const sockets = new Set();
   const silent = net.createServer((s) => {
+    sockets.add(s);
     s.once('data', () => s.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: x\r\n\r\n`));
   });
   await new Promise((r) => silent.listen(0, '127.0.0.1', r));
@@ -201,7 +203,10 @@ test('a server that never answers fails at the challenge stage, with the stage n
       (e) => ['ws-open', 'challenge'].includes(e.stage),
     );
     assert.ok(steps.some((x) => x.st === 'failed'));
-  } finally { silent.close(); }
+  } finally {
+    for (const s of sockets) s.destroy();
+    await new Promise((r) => silent.close(r));
+  }
 });
 
 test('logs carry no keys, signatures, nonces or message bodies', async () => {
@@ -224,5 +229,23 @@ test('logs carry no keys, signatures, nonces or message bodies', async () => {
     }
     assert.ok(all.includes('"event":"relay"'));
     assert.ok(all.includes('"kind":"pair-req"'));
-  } finally { srv.close(); }
+  } finally { await srv.close(); }
+});
+
+test('after close() the process can exit even with a client still connected', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const script = `
+    import { startServer } from ${JSON.stringify(new URL('../server.mjs', import.meta.url).href)};
+    const srv = await startServer({ port: 0, log: () => {}, pollWaitMs: 200 });
+    const ws = new WebSocket('ws://127.0.0.1:' + srv.port + '/v1/ws');
+    await new Promise((ok) => { ws.onopen = ok; });
+    await fetch('http://127.0.0.1:' + srv.port + '/v1/poll/open', { method: 'POST' });
+    await srv.close();
+    console.log('closed');
+  `;
+  const started = Date.now();
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 15000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /closed/);
+  assert.ok(Date.now() - started < 8000, 'process took too long to exit');
 });

@@ -99,6 +99,7 @@ export function startServer({ port = 8787, host = '127.0.0.1', staticDir = resol
   const emit = typeof log === 'function' ? log : makeLogger({ debug });
   const hub = new SignalingHub({ log: emit });
   const polls = new Map(); // sid -> PollConnection
+  const upgraded = new Set(); // WebSocket sockets: server.close() doesn't track them
   const root = resolve(staticDir);
 
   const json = (res, status, obj) => {
@@ -169,6 +170,8 @@ export function startServer({ port = 8787, host = '127.0.0.1', staticDir = resol
     const info = { ua: uaFamily(req.headers['user-agent']), http: req.httpVersion, head: head?.length || 0,
       ext: req.headers['sec-websocket-extensions'] ? 'yes' : 'no' };
     if (path !== '/v1/ws' || !websocket) { emit('upgrade-rejected', { ...info, path: path.slice(0, 32) }); socket.destroy(); return; }
+    upgraded.add(socket);
+    socket.once('close', () => upgraded.delete(socket));
     const ws = acceptWebSocket(req, socket, head, { maxPayload: 16 * 1024 });
     if (!ws) { emit('upgrade-rejected', { ...info, reason: 'not-websocket' }); return; }
     emit('upgrade', info);
@@ -189,7 +192,17 @@ export function startServer({ port = 8787, host = '127.0.0.1', staticDir = resol
   sweeper.unref();
   return new Promise((ok) => server.listen(port, host, () => {
     emit('listening', { host, port: server.address().port, static: root, debug });
-    ok({ server, hub, port: server.address().port, close: () => { clearInterval(sweeper); for (const c of polls.values()) c.close(1001, 'server-stop'); server.close(); server.closeAllConnections?.(); } });
+    // close(): stops everything so a process (or a test run) can exit.
+    const close = () => new Promise((done) => {
+      clearInterval(sweeper);
+      for (const c of polls.values()) c.close(1001, 'server-stop');
+      polls.clear();
+      for (const sock of upgraded) sock.destroy();
+      upgraded.clear();
+      server.close(() => done());
+      server.closeAllConnections?.();
+    });
+    ok({ server, hub, port: server.address().port, close });
   }));
 }
 

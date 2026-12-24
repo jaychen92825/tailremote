@@ -3,7 +3,8 @@
 // paired Macs are online. It never pairs and has no access to any Mac.
 import { openSignal } from '../signal.js';
 import { sign, verify, b64url } from '../crypto.js';
-import { store } from '../store.js';
+import { store, createStore } from '../store.js';
+import { checkDeviceKey, loadDeviceKey } from '../keys.js';
 import { DiagLog, copyText } from '../diag.js';
 
 const $ = (id) => document.getElementById(id);
@@ -104,10 +105,64 @@ async function run() {
     diag.log('indexeddb', 'ok');
     return r;
   });
+  await step(tr('This phone\'s device key', '这台手机的设备密钥'), async () => {
+    const record = await store.getKey();
+    if (record == null) {
+      diag.log('device-key', 'info', { value: 'none yet' });
+      return tr('none yet (made when you pair)', '还没有（配对时生成）');
+    }
+    const check = await checkDeviceKey(record);
+    diag.log('device-key', check.ok ? 'ok' : 'failed', { ...check.info, error: check.problems.join('; ') });
+    if (!check.ok) throw new Error(check.problems.join('; '));
+    return `${check.info.keyType} · extractable=${check.info.extractable} · ${check.info.usages} · schema ${check.info.schema} · id ${check.info.id}`;
+  });
+  await step(tr('Key survives a page reload', '密钥在刷新页面后仍可用'), () => lifecycleStart());
   if (key) {
     await step(tr('Signaling over WebSocket', '通过 WebSocket 连信令'), () => signalCheck('websocket', key));
     await step(tr('Signaling over HTTPS polling (fallback)', '通过 HTTPS 轮询连信令（备用）'), () => signalCheck('poll', key));
   }
+}
+
+// Full key lifecycle in this browser: create and store a throwaway device
+// key, reload the page, read it back, sign. Uses its own database.
+const LIFECYCLE_DB = 'tailremote-diag-lifecycle';
+
+async function lifecycleStart() {
+  const params = new URLSearchParams(location.search);
+  if (params.get('lifecycle') === 'done') {
+    const result = sessionStorage.getItem('tr-lifecycle') || '';
+    diag.log('device-key', result.startsWith('✓') ? 'ok' : 'failed', { value: 'reload lifecycle', error: result.startsWith('✓') ? undefined : result });
+    if (!result.startsWith('✓')) throw new Error(result || 'no result');
+    return result;
+  }
+  const test = createStore(LIFECYCLE_DB);
+  const first = await loadDeviceKey(test);
+  if (first.status !== 'created' && first.status !== 'loaded') throw new Error('unexpected ' + first.status);
+  sessionStorage.setItem('tr-lifecycle-start', '1');
+  location.replace(location.pathname + '?lifecycle=verify');
+  return new Promise(() => {}); // the page reloads
+}
+
+async function lifecycleVerify() {
+  const test = createStore(LIFECYCLE_DB);
+  let result;
+  try {
+    const again = await loadDeviceKey(test);
+    const check = await checkDeviceKey(again.key);
+    result = again.status === 'loaded' && check.ok && check.info.signs
+      ? `✓ ${tr('read back after reload and signed', '刷新后读回并成功签名')} (${check.info.keyType}, extractable=${check.info.extractable})`
+      : `✗ ${again.status}: ${check.problems.join('; ')}`;
+  } catch (e) {
+    result = '✗ ' + e.message;
+  }
+  indexedDB.deleteDatabase(LIFECYCLE_DB);
+  sessionStorage.setItem('tr-lifecycle', result);
+  location.replace(location.pathname + '?lifecycle=done');
+}
+
+if (new URLSearchParams(location.search).get('lifecycle') === 'verify' && sessionStorage.getItem('tr-lifecycle-start')) {
+  sessionStorage.removeItem('tr-lifecycle-start');
+  await lifecycleVerify();
 }
 
 $('title').textContent = tr('TailRemote connection check', 'TailRemote 连接检查');
