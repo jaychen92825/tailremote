@@ -1,6 +1,7 @@
 #include "tailrtc_internal.h"
 
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -483,6 +484,8 @@ static int generate_session_answer(const tailrtc_t *rtc,
     ap.local_port = rtc->local_port;
     ap.host_ips = host_ips;
     ap.host_ip_count = host_ip_count;
+    ap.srflx_ip = rtc->srflx_ip;
+    ap.srflx_port = rtc->srflx_port;
     return tailrtc_sdp_generate_answer(&ap, answer_buf, answer_cap);
 }
 
@@ -776,4 +779,120 @@ void tailrtc_get_stats(tailrtc_t *rtc, tailrtc_stats_t *out)
 uint16_t tailrtc_local_port(const tailrtc_t *rtc)
 {
     return rtc ? rtc->local_port : 0;
+}
+
+/* ---- Optional server-reflexive candidate (STUN, RFC 5389) ---- */
+
+#if !defined(_WIN32)
+#include <netdb.h>
+#include <sys/select.h>
+#endif
+
+int tailrtc_gather_srflx(tailrtc_t *rtc,
+                         const char *stun_host,
+                         uint16_t stun_port,
+                         int timeout_ms,
+                         char *out_ip,
+                         size_t out_ip_cap,
+                         uint16_t *out_port)
+{
+    if (!rtc || !stun_host || !stun_host[0] || stun_port == 0 || timeout_ms <= 0) {
+        return -1;
+    }
+    /* IPv4 STUN server: the mapping that matters for carrier NAT. */
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    char port_str[8];
+    snprintf(port_str, sizeof(port_str), "%u", (unsigned)stun_port);
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(stun_host, port_str, &hints, &res) != 0 || !res) {
+        return -2;
+    }
+    struct sockaddr_storage server;
+    memset(&server, 0, sizeof(server));
+    memcpy(&server, res->ai_addr, res->ai_addrlen);
+    freeaddrinfo(res);
+    struct sockaddr_storage dest;
+    socklen_t dest_len = 0;
+    if (tailrtc_normalize_peer_addr(rtc, &server, &dest, &dest_len) != 0) {
+        return -3;
+    }
+
+    /* Binding request: no attributes, random transaction ID. */
+    uint8_t req[20];
+    uint8_t tx[12];
+    if (tailrtc_random_bytes(tx, sizeof(tx)) != 0) {
+        return -4;
+    }
+    tailrtc_wr_be16(req, 0x0001u);
+    tailrtc_wr_be16(req + 2, 0);
+    tailrtc_wr_be32(req + 4, 0x2112A442u);
+    memcpy(req + 8, tx, 12);
+
+    int elapsed = 0;
+    const int resend_ms = 300;
+    while (elapsed < timeout_ms) {
+        (void)tailrtc_sendto(rtc->sock, req, sizeof(req), 0, (struct sockaddr *)&dest, dest_len);
+        int waited = 0;
+        while (waited < resend_ms && elapsed + waited < timeout_ms) {
+            fd_set rfds;
+            FD_ZERO(&rfds);
+            FD_SET(rtc->sock, &rfds);
+            struct timeval tv;
+            tv.tv_sec = 0;
+            tv.tv_usec = 50 * 1000;
+            int sel = select((int)rtc->sock + 1, &rfds, NULL, NULL, &tv);
+            waited += 50;
+            if (sel <= 0) {
+                continue;
+            }
+            uint8_t buf[1500];
+            struct sockaddr_storage from;
+            socklen_t from_len = sizeof(from);
+            ssize_t n = tailrtc_recvfrom(rtc->sock, buf, sizeof(buf), 0, (struct sockaddr *)&from, &from_len);
+            if (n < 20) {
+                continue;
+            }
+            /* Binding success response with our transaction ID. */
+            if (tailrtc_rd_be16(buf) != 0x0101u || tailrtc_rd_be32(buf + 4) != 0x2112A442u ||
+                memcmp(buf + 8, tx, 12) != 0) {
+                continue;
+            }
+            size_t end = 20u + tailrtc_rd_be16(buf + 2);
+            if (end > (size_t)n) {
+                continue;
+            }
+            size_t off = 20;
+            while (off + 4 <= end) {
+                uint16_t type = tailrtc_rd_be16(buf + off);
+                uint16_t alen = tailrtc_rd_be16(buf + off + 2);
+                size_t val = off + 4;
+                if (val + alen > end) {
+                    break;
+                }
+                if (type == 0x0020u && alen >= 8 && buf[val + 1] == 0x01u) {
+                    uint16_t port = (uint16_t)(tailrtc_rd_be16(buf + val + 2) ^ 0x2112u);
+                    uint32_t addr = tailrtc_rd_be32(buf + val + 4) ^ 0x2112A442u;
+                    char ip[64];
+                    snprintf(ip, sizeof(ip), "%u.%u.%u.%u",
+                             (unsigned)((addr >> 24) & 0xFFu), (unsigned)((addr >> 16) & 0xFFu),
+                             (unsigned)((addr >> 8) & 0xFFu), (unsigned)(addr & 0xFFu));
+                    snprintf(rtc->srflx_ip, sizeof(rtc->srflx_ip), "%s", ip);
+                    rtc->srflx_port = port;
+                    if (out_ip && out_ip_cap > 0) {
+                        snprintf(out_ip, out_ip_cap, "%s", ip);
+                    }
+                    if (out_port) {
+                        *out_port = port;
+                    }
+                    return 0;
+                }
+                off = val + (size_t)((alen + 3u) & ~3u);
+            }
+        }
+        elapsed += waited;
+    }
+    return -5;
 }

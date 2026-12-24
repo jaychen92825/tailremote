@@ -100,6 +100,8 @@ packageTargets.append(contentsOf: [
     ),
     .target(name: "VirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("Foundation")]),
     .executableTarget(name: "TailRemote", dependencies: ["CTailRTC", "VirtualDisplay"]),
+    // Stand-alone P2P test tool (tools/p2p-poc); not part of the app.
+    .executableTarget(name: "TailRTCP2PPoC", dependencies: ["CTailRTC"]),
     .testTarget(name: "HostHTTPServerTests", dependencies: ["TailRemote"])
 ])
 
@@ -113,7 +115,10 @@ if let webrtcDep {
 let package = Package(
     name: "TailRemote",
     platforms: [.macOS(.v13)],
-    products: [.executable(name: "TailRemote", targets: ["TailRemote"])],
+    products: [
+        .executable(name: "TailRemote", targets: ["TailRemote"]),
+        .executable(name: "tailrtc-p2p-poc", targets: ["TailRTCP2PPoC"])
+    ],
     dependencies: packageDeps,
     targets: packageTargets
 )

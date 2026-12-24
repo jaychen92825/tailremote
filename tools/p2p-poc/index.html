@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TailRemote P2P 测试</title>
+<style>
+  body { font: 15px/1.45 -apple-system, system-ui, sans-serif; margin: 16px; max-width: 720px; }
+  h1 { font-size: 19px; }
+  h2 { font-size: 16px; margin-top: 22px; }
+  textarea { width: 100%; height: 84px; font: 12px ui-monospace, monospace; box-sizing: border-box; }
+  button { font-size: 15px; padding: 9px 14px; margin: 6px 6px 6px 0; border-radius: 8px; border: 1px solid #888; background: #f4f4f5; }
+  button.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+  pre { background: #f4f4f5; padding: 10px; border-radius: 8px; white-space: pre-wrap; font-size: 12px; }
+  .ok { color: #15803d; font-weight: 600; } .bad { color: #b91c1c; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>TailRemote 免 VPN 直连测试</h1>
+<p>手机只开移动数据（关 Wi-Fi、关 Tailscale）。这个页面不连任何服务器，连接信息靠你手动复制。</p>
+
+<h2>1. 生成连接信息</h2>
+<button class="primary" id="make">生成</button>
+<div id="gather"></div>
+<textarea id="offer" readonly placeholder="生成后出现在这里"></textarea>
+<button id="copyOffer">复制，发到 Mac</button>
+
+<h2>2. 粘贴 Mac 的回复</h2>
+<textarea id="answer" placeholder="把 Mac 终端里打印的那一整行粘贴到这里"></textarea>
+<button class="primary" id="connect">连接</button>
+
+<h2>3. 结果</h2>
+<div id="state">未连接</div>
+<pre id="stats"></pre>
+<button id="copyReport">复制结果，发给 Claude</button>
+<pre id="log"></pre>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const log = (t) => { $('log').textContent = new Date().toLocaleTimeString() + ' ' + t + '\n' + $('log').textContent; };
+const b64 = (s) => btoa(unescape(encodeURIComponent(s)));
+const unb64 = (s) => decodeURIComponent(escape(atob(s.trim())));
+let pc, dc, t0 = 0, sent = 0, echoes = 0, fromMac = 0, rtts = [], openAt = 0, connectAt = 0, lastStats = '';
+const candidates = [];
+
+$('make').onclick = async () => {
+  pc = new RTCPeerConnection({ iceServers: [
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:stun.l.google.com:19302' },
+  ] });
+  // TailRTC expects a video section like the real viewer; nothing is sent on it here.
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  dc = pc.createDataChannel('input');
+  dc.onopen = () => {
+    openAt = performance.now();
+    $('state').innerHTML = '<span class="ok">数据通道已打开</span>';
+    log('数据通道打开，用时 ' + ((openAt - connectAt) / 1000).toFixed(2) + ' 秒');
+    setInterval(() => {
+      if (dc.readyState !== 'open') return;
+      dc.send('phone:' + (++sent) + ':' + performance.now().toFixed(1));
+    }, 1000);
+  };
+  dc.onmessage = ({ data }) => {
+    const text = String(data);
+    if (text.startsWith('echo:phone:')) {
+      const parts = text.split(':');
+      rtts.push(performance.now() - Number(parts[3]));
+      echoes++;
+    } else if (text.startsWith('mac:')) {
+      fromMac++;
+    }
+  };
+  dc.onclose = () => log('数据通道关闭');
+  pc.oniceconnectionstatechange = () => log('ICE 状态：' + pc.iceConnectionState);
+  pc.onicecandidate = ({ candidate }) => {
+    if (!candidate) return;
+    candidates.push(candidate.type + ' ' + candidate.protocol + ' ' + (candidate.address || '') + ':' + (candidate.port || ''));
+    $('gather').textContent = '已收集：' + candidates.join('，');
+  };
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise((resolve) => {
+    if (pc.iceGatheringState === 'complete') return resolve();
+    pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && resolve();
+    setTimeout(resolve, 5000);
+  });
+  $('offer').value = b64(pc.localDescription.sdp);
+  const srflx = candidates.some((c) => c.startsWith('srflx'));
+  log(srflx ? '拿到了手机的公网地址（srflx）' : '没拿到手机的公网地址：STUN 可能被挡了');
+};
+
+$('copyOffer').onclick = async () => {
+  try { await navigator.clipboard.writeText($('offer').value); log('已复制'); }
+  catch { $('offer').select(); document.execCommand('copy'); log('已复制'); }
+};
+
+$('connect').onclick = async () => {
+  if (!pc) return log('先点「生成」');
+  connectAt = performance.now();
+  await pc.setRemoteDescription({ type: 'answer', sdp: unb64($('answer').value) });
+  log('已设置 Mac 的回复，开始打洞');
+  setInterval(refreshStats, 2000);
+};
+
+async function refreshStats() {
+  const report = await pc.getStats();
+  let pair = null;
+  report.forEach((s) => {
+    if (s.type === 'transport' && s.selectedCandidatePairId) pair = report.get(s.selectedCandidatePairId);
+  });
+  if (!pair) report.forEach((s) => { if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
+  const mid = (arr) => arr.length ? arr.slice().sort((a, b) => a - b)[Math.floor(arr.length / 2)].toFixed(1) : '-';
+  let lines = ['ICE 状态: ' + pc.iceConnectionState];
+  if (pair) {
+    const l = report.get(pair.localCandidateId) || {};
+    const r = report.get(pair.remoteCandidateId) || {};
+    const relay = l.candidateType === 'relay' || r.candidateType === 'relay';
+    lines.push(
+      '选中的路径: 手机 ' + l.candidateType + ' ' + (l.address || '') + ':' + (l.port || '') +
+        '  ->  Mac ' + r.candidateType + ' ' + (r.address || '') + ':' + (r.port || ''),
+      '协议: ' + (l.protocol || '') + '   经过中继: ' + (relay ? '是' : '否'),
+      'ICE RTT: ' + (pair.currentRoundTripTime != null ? (pair.currentRoundTripTime * 1000).toFixed(1) + ' ms' : '-'),
+      '字节 发/收: ' + (pair.bytesSent || 0) + ' / ' + (pair.bytesReceived || 0));
+  } else {
+    lines.push('还没有选中的路径');
+  }
+  lines.push(
+    '手机发出: ' + sent + '   Mac 回显收到: ' + echoes + '   Mac 主动发来: ' + fromMac,
+    '数据往返中位数: ' + mid(rtts) + ' ms',
+    '打开用时: ' + (openAt ? ((openAt - connectAt) / 1000).toFixed(2) + ' 秒' : '-'),
+    '手机候选: ' + candidates.join('，'),
+    '浏览器: ' + navigator.userAgent);
+  lastStats = lines.join('\n');
+  $('stats').textContent = lastStats;
+  const both = echoes > 0 && fromMac > 0;
+  if (both) $('state').innerHTML = '<span class="ok">打通了：数据双向都在走</span>';
+  else if (pc.iceConnectionState === 'failed') $('state').innerHTML = '<span class="bad">失败：没打通</span>';
+}
+
+$('copyReport').onclick = async () => {
+  const text = 'TailRemote P2P 测试结果\n' + lastStats + '\n\n日志:\n' + $('log').textContent;
+  try { await navigator.clipboard.writeText(text); log('结果已复制'); }
+  catch { prompt('复制这段：', text); }
+};
+</script>
+</body>
+</html>

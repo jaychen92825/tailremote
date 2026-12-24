@@ -148,7 +148,7 @@ endif()
 
 if(TAILRTC_BUILD_TESTS)
     enable_testing()
-    foreach(t test_sdp test_stun test_rtp_packetizer test_dtls_srtp test_bwe test_bwe_chaos test_sctp test_session test_session_dualstack)
+    foreach(t test_sdp test_stun test_srflx test_rtp_packetizer test_dtls_srtp test_bwe test_bwe_chaos test_sctp test_session test_session_dualstack)
         add_executable(${t} tests/${t}.c)
         if(t STREQUAL "test_session")
             target_sources(${t} PRIVATE tests/session/audio.c tests/session/negotiation.c)
