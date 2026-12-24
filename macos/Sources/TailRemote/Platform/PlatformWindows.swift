@@ -19,7 +19,23 @@ enum WindowAX {
     /// system default of about six.
     static let timeout: Float = 1
 
+    /// TailRemote's own windows are never reached through accessibility.
+    /// These helpers run on a background queue, and an accessibility call
+    /// into our own process is served on the calling thread, so it would
+    /// read or move our windows (and their Auto Layout) off the main thread:
+    /// AppKit then throws, the exception is swallowed, and the main thread
+    /// waits forever on the view hierarchy lock (the hang after a virtual
+    /// display change).
+    static func isOwnProcess(_ pid: pid_t) -> Bool { pid == getpid() }
+
+    /// Debug check for the helpers that touch other apps' windows: they run
+    /// off the main thread, so they must never be handed our own process.
+    static func assertNotOwn(_ pid: pid_t) {
+        assert(!isOwnProcess(pid) || Thread.isMainThread, "Accessibility into TailRemote itself off the main thread")
+    }
+
     static func application(_ pid: pid_t) -> AXUIElement {
+        assertNotOwn(pid)
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, timeout)
         return app
@@ -46,6 +62,7 @@ enum WindowAX {
     /// Windows in the current Space (minimized ones included), or nil when
     /// the app does not answer.
     static func windows(pid: pid_t) -> [AXUIElement]? {
+        guard !isOwnProcess(pid) else { return nil }
         var value: AnyObject?
         switch AXUIElementCopyAttributeValue(application(pid), kAXWindowsAttribute as CFString, &value) {
         case .success:
@@ -72,7 +89,7 @@ enum WindowAX {
     /// windows, then by scanning the app's elements (windows in other Spaces
     /// and full-screen windows are not in the app's window list).
     static func element(pid: pid_t, window: UInt32) -> AXUIElement? {
-        guard let visible = windows(pid: pid) else { return nil }
+        guard !isOwnProcess(pid), let visible = windows(pid: pid) else { return nil }
         if let hit = visible.first(where: { windowID($0) == window }) { return hit }
         return remoteWindow(pid: pid, window: window)
     }
@@ -85,6 +102,7 @@ enum WindowAX {
     /// id) until one is the wanted window. This is the public technique AltTab
     /// uses to reach windows in other Spaces.
     static func remoteWindow(pid: pid_t, window wanted: UInt32) -> AXUIElement? {
+        guard !isOwnProcess(pid) else { return nil }
         var token = Data(count: 20)
         token.replaceSubrange(0..<4, with: withUnsafeBytes(of: pid) { Data($0) })
         token.replaceSubrange(8..<12, with: withUnsafeBytes(of: Int32(0x636F_636F)) { Data($0) })
@@ -145,7 +163,7 @@ enum WindowAX {
 
     /// The app's focused standard window: its number and frame.
     static func focusedWindow(pid: pid_t) -> (id: UInt32, frame: CGRect?)? {
-        guard let value = attribute(application(pid), kAXFocusedWindowAttribute),
+        guard !isOwnProcess(pid), let value = attribute(application(pid), kAXFocusedWindowAttribute),
               CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         let element = value as! AXUIElement
         AXUIElementSetMessagingTimeout(element, timeout)
@@ -159,6 +177,7 @@ enum WindowAX {
     /// app hand activation on, and a tap from the phone never makes
     /// TailRemote active).
     static func makeFrontmost(pid: pid_t) {
+        guard !isOwnProcess(pid) else { return }
         set(application(pid), kAXFrontmostAttribute, kCFBooleanTrue)
     }
 
@@ -604,6 +623,7 @@ final class PlatformWindows {
     func move(pid: Int32, window: UInt32, to displayID: CGDirectDisplayID, displayKey: String, fill: Bool,
               fontSteps: Int = 0) async throws -> [String: Any] {
         try requireTrusted()
+        guard !WindowAX.isOwnProcess(pid) else { throw PlatformError("TailRemote's own windows can't be moved.", status: 400) }
         let key = Self.key(pid: pid, window: window)
         let alreadyRecorded = placements[key] != nil
         // Look and remember the original place before changing anything.
@@ -830,8 +850,11 @@ final class PlatformWindows {
             fittedWindow = nil
             return
         }
+        // Never TailRemote's own windows (its window or panel can be in front
+        // on the virtual display after a display change).
         guard !fitBusy, !followBusy, AXIsProcessTrusted(),
-              let front = NSWorkspace.shared.frontmostApplication else { return }
+              let front = NSWorkspace.shared.frontmostApplication,
+              !WindowAX.isOwnProcess(front.processIdentifier) else { return }
         let pid = front.processIdentifier
         let found: (id: UInt32, frame: CGRect?)? = await background { WindowAX.focusedWindow(pid: pid) }
         guard let focused = found?.id else { return }

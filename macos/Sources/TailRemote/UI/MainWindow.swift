@@ -558,10 +558,21 @@ final class HubViewController: NSViewController {
         return scrollContentHeight + HubTheme.titlebarHeight + footerHeight
     }
 
+    private var desiredHeightPending = false
+
+    /// Measures on the next turn of the run loop, once: render can be called
+    /// while AppKit is laying the window out (a display change), and calling
+    /// layoutSubtreeIfNeeded inside a layout pass is not allowed.
     private func notifyDesiredHeight() {
-        let desired = naturalContentHeight()
-        if desired > 0 {
-            onDesiredHeight?(desired)
+        guard !desiredHeightPending else { return }
+        desiredHeightPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.desiredHeightPending = false
+            let desired = self.naturalContentHeight()
+            if desired > 0 {
+                self.onDesiredHeight?(desired)
+            }
         }
     }
 
