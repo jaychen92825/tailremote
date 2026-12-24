@@ -68,6 +68,10 @@ final class TailRTCSession {
     private var callbackBoxPtr: Unmanaged<TailRTCCallbackBox>?
 
     @MainActor private var closed = false
+    /// While a STUN lookup runs on a background thread, close() leaves the
+    /// engine to negotiateOffer to destroy once the lookup returns.
+    @MainActor private var gatheringPublicAddress = false
+    @MainActor private var rtcAwaitingDestroy: OpaquePointer?
     @MainActor private var negotiationComplete = false
     @MainActor private var pendingConnectedCallback = false
     @MainActor private var connected = false
@@ -456,7 +460,7 @@ final class TailRTCSession {
         }
     }
 
-    private static func callOfferAPI(
+    static func callOfferAPI(
         offerSDP: String,
         hostIPs: [String],
         _ body: (UnsafePointer<CChar>, UnsafePointer<UnsafePointer<CChar>?>?, Int, UnsafeMutablePointer<CChar>, Int) -> Int32
@@ -503,6 +507,17 @@ final class TailRTCSession {
 
         tailrtc_set_preferred_codec(rtc, wantHEVC ? "H265" : "H264")
         tailrtc_set_tailscale_only(rtc, options.direct ? 0 : 1)
+        if options.publicCandidate {
+            gatheringPublicAddress = true
+            let found = await RemoteSTUN.gatherPublicCandidate(rtc)
+            gatheringPublicAddress = false
+            if let pending = rtcAwaitingDestroy {
+                rtcAwaitingDestroy = nil
+                tailrtc_destroy(pending)
+            }
+            guard !closed, self.rtc == rtc else { throw MediaError("Session closed.") }
+            Self.logger.info("Remote viewer: public candidate \(found ?? "none", privacy: .public)")
+        }
         if let fixedBps {
             tailrtc_set_bitrate_limits(rtc, UInt32(fixedBps), UInt32(fixedBps))
         } else {
@@ -773,7 +788,11 @@ final class TailRTCSession {
             $0.onKeyframeRequest = nil
         }
         if let activeRTC {
-            tailrtc_destroy(activeRTC)
+            if gatheringPublicAddress {
+                rtcAwaitingDestroy = activeRTC
+            } else {
+                tailrtc_destroy(activeRTC)
+            }
         }
         if let ptr = callbackBoxPtr {
             callbackBoxPtr = nil

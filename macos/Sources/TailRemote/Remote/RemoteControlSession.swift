@@ -1,0 +1,258 @@
+import CTailRTC
+import Foundation
+
+/// A request that came through the remote tunnel, for HostHTTPServer.
+struct RemoteTunnelRequest: Sendable {
+    let method: String
+    let path: String
+    let query: [String: String]
+    let headers: [String: String]
+    let body: Data
+    let phoneId: String
+}
+
+/// The data-only TailRTC session a paired phone opens through the signaling
+/// service ("control session", design D1/D2). Everything the viewer asks the
+/// Mac for, including POST /api/offer for the video session, travels over its
+/// DataChannel as framed HTTP requests and responses:
+///
+///   byte 0      frame type
+///   bytes 1..4  request id (big endian)
+///   bytes 5..   payload
+///
+///   0x01 request head  JSON {"m": method, "p": path?query, "h": {headers}}
+///   0x02 request body  bytes (repeat)
+///   0x03 request end
+///   0x11 response head JSON {"s": status, "h": {headers}}
+///   0x12 response body bytes (repeat, <= 60 KB each)
+///   0x13 response end
+///   0x20 ping / 0x21 pong (id 0)
+@MainActor
+final class RemoteControlSession {
+    let phoneId: String
+    let peer: String
+    let createdAt = Date()
+    private(set) var connected = false
+    private(set) var selectedPeer = ""
+
+    var onClosed: ((RemoteControlSession) -> Void)?
+
+    private var rtc: OpaquePointer?
+    private var box: Unmanaged<Box>?
+    private let dispatch: @Sendable (RemoteTunnelRequest) async -> HostResponse
+    private var incoming: [UInt32: Incoming] = [:]
+    private var outgoing: [Data] = []
+    private var flushScheduled = false
+    private var closed = false
+    private var connectTimeout: DispatchWorkItem?
+
+    private struct Incoming {
+        var method: String
+        var target: String
+        var headers: [String: String]
+        var body = Data()
+    }
+
+    static let maxRequestBody = 13 * 1024 * 1024
+    static let maxConcurrentRequests = 32
+    static let chunkSize = 60 * 1024
+
+    final class Box: @unchecked Sendable {
+        private let lock = NSLock()
+        private weak var _owner: RemoteControlSession?
+        init(_ owner: RemoteControlSession) { _owner = owner }
+        var owner: RemoteControlSession? { lock.withLock { _owner } }
+        func detach() { lock.withLock { _owner = nil } }
+    }
+
+    init(phoneId: String, peer: String, dispatch: @escaping @Sendable (RemoteTunnelRequest) async -> HostResponse) throws {
+        self.phoneId = phoneId
+        self.peer = peer
+        self.dispatch = dispatch
+        var cfg = tailrtc_config_t()
+        let box = Unmanaged.passRetained(Box(self))
+        self.box = box
+        cfg.user_data = box.toOpaque()
+        cfg.on_connected = { user in
+            guard let user, let owner = Unmanaged<Box>.fromOpaque(user).takeUnretainedValue().owner else { return }
+            Task { @MainActor in owner.handleConnected() }
+        }
+        cfg.on_disconnected = { user in
+            guard let user, let owner = Unmanaged<Box>.fromOpaque(user).takeUnretainedValue().owner else { return }
+            Task { @MainActor in owner.close() }
+        }
+        cfg.on_datachannel_message = { user, ptr, len in
+            guard let user, let owner = Unmanaged<Box>.fromOpaque(user).takeUnretainedValue().owner,
+                  let ptr, len > 0 else { return }
+            let data = Data(bytes: ptr, count: len)
+            Task { @MainActor in owner.handleFrame(data) }
+        }
+        cfg.tailscale_only = 0
+        cfg.mtu = 1200
+        guard let created = tailrtc_create(&cfg) else {
+            box.release()
+            self.box = nil
+            throw MediaError("Failed to start a remote session.")
+        }
+        rtc = created
+    }
+
+    /// Answers the phone's offer: public (STUN) candidate plus LAN candidates,
+    /// never Tailscale ones, so the path is the same with Tailscale on or off.
+    func answer(offer: String) async throws -> String {
+        guard let rtc, !closed else { throw MediaError("Session closed.") }
+        let publicAddress = await RemoteSTUN.gatherPublicCandidate(rtc)
+        guard !closed, let rtc = self.rtc else { throw MediaError("Session closed.") }
+        NSLog("TailRemote remote: public address %@", publicAddress ?? "none (LAN candidates only)")
+        var hostIPs = RemoteConnect.lanAddresses()
+        if hostIPs.isEmpty { hostIPs = ["0.0.0.0"] }
+        let (rc, sdp) = TailRTCSession.callOfferAPI(offerSDP: RemoteConnect.stripTailscaleCandidates(offer), hostIPs: hostIPs) { offerPtr, ips, count, buf, cap in
+            tailrtc_handle_offer(rtc, offerPtr, ips, count, buf, cap)
+        }
+        guard rc == 0 else { throw MediaError("Couldn't answer the remote offer (rc=\(rc)).") }
+        let timeout = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.connected else { return }
+                NSLog("TailRemote remote: no connection from %@ within 30 s", self.phoneId)
+                self.close()
+            }
+        }
+        connectTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: timeout)
+        return sdp
+    }
+
+    func close() {
+        guard !closed else { return }
+        closed = true
+        connectTimeout?.cancel()
+        box?.takeUnretainedValue().detach()
+        if let rtc { tailrtc_destroy(rtc) }
+        rtc = nil
+        box?.release()
+        box = nil
+        incoming.removeAll()
+        outgoing.removeAll()
+        onClosed?(self)
+    }
+
+    private func handleConnected() {
+        connected = true
+        connectTimeout?.cancel()
+        if let rtc {
+            let capacity = 80
+            var buf = [CChar](repeating: 0, count: capacity)
+            tailrtc_get_selected_peer(rtc, &buf, capacity)
+            selectedPeer = String(cString: buf)
+        }
+        NSLog("TailRemote remote: %@ connected via %@ (%@)", phoneId, selectedPeer, RemoteConnect.pathKind(selectedPeer))
+    }
+
+    // MARK: - Tunnel
+
+    private func handleFrame(_ data: Data) {
+        guard !closed, data.count >= 5 else { return }
+        let bytes = [UInt8](data)
+        let type = bytes[0]
+        let id = UInt32(bytes[1]) << 24 | UInt32(bytes[2]) << 16 | UInt32(bytes[3]) << 8 | UInt32(bytes[4])
+        let payload = data.subdata(in: 5..<data.count)
+        switch type {
+        case 0x01:
+            guard incoming.count < Self.maxConcurrentRequests,
+                  let head = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
+                  let method = head["m"] as? String, let target = head["p"] as? String, target.hasPrefix("/") else {
+                return respond(id: id, status: 400, headers: ["content-type": "text/plain"], body: Data("bad request".utf8))
+            }
+            var headers: [String: String] = [:]
+            for (k, v) in (head["h"] as? [String: String]) ?? [:] { headers[k.lowercased()] = v }
+            incoming[id] = Incoming(method: method.uppercased(), target: target, headers: headers)
+        case 0x02:
+            guard var req = incoming[id] else { return }
+            guard req.body.count + payload.count <= Self.maxRequestBody else {
+                incoming[id] = nil
+                return respond(id: id, status: 413, headers: ["content-type": "text/plain"], body: Data("too large".utf8))
+            }
+            req.body.append(payload)
+            incoming[id] = req
+        case 0x03:
+            guard let req = incoming.removeValue(forKey: id) else { return }
+            run(id: id, req)
+        case 0x20:
+            enqueue(Self.frame(0x21, 0, Data()))
+        default:
+            break
+        }
+    }
+
+    private func run(id: UInt32, _ req: Incoming) {
+        let comps = URLComponents(string: "http://x" + req.target)
+        var query: [String: String] = [:]
+        for item in comps?.queryItems ?? [] { query[item.name] = item.value ?? "" }
+        let request = RemoteTunnelRequest(
+            method: req.method,
+            path: comps?.percentEncodedPath.removingPercentEncoding ?? req.target,
+            query: query,
+            headers: req.headers,
+            body: req.body,
+            phoneId: phoneId
+        )
+        let dispatch = self.dispatch
+        Task { @MainActor [weak self] in
+            let response = await dispatch(request)
+            guard let self, !self.closed else { return }
+            self.respond(id: id, status: response.status, headers: response.headers, body: response.body)
+        }
+    }
+
+    private func respond(id: UInt32, status: Int, headers: [String: String], body: Data) {
+        let head: [String: Any] = ["s": status, "h": headers]
+        guard let headData = try? JSONSerialization.data(withJSONObject: head) else { return }
+        enqueue(Self.frame(0x11, id, headData))
+        var offset = 0
+        while offset < body.count {
+            let end = min(offset + Self.chunkSize, body.count)
+            enqueue(Self.frame(0x12, id, body.subdata(in: offset..<end)))
+            offset = end
+        }
+        enqueue(Self.frame(0x13, id, Data()))
+    }
+
+    private static func frame(_ type: UInt8, _ id: UInt32, _ payload: Data) -> Data {
+        var out = Data([type, UInt8(id >> 24 & 0xff), UInt8(id >> 16 & 0xff), UInt8(id >> 8 & 0xff), UInt8(id & 0xff)])
+        out.append(payload)
+        return out
+    }
+
+    private func enqueue(_ frame: Data) {
+        outgoing.append(frame)
+        flush()
+    }
+
+    /// Sends queued frames; when TailRTC's send queue is full (-3), tries
+    /// again shortly instead of dropping.
+    private func flush() {
+        guard let rtc, !closed else { return }
+        while let next = outgoing.first {
+            let rc = next.withUnsafeBytes { buf in
+                tailrtc_send_datachannel_binary(rtc, buf.bindMemory(to: UInt8.self).baseAddress, buf.count)
+            }
+            if rc == 0 {
+                outgoing.removeFirst()
+                continue
+            }
+            if rc == -3 || rc == -2 {
+                guard !flushScheduled else { return }
+                flushScheduled = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in
+                    MainActor.assumeIsolated {
+                        self?.flushScheduled = false
+                        self?.flush()
+                    }
+                }
+                return
+            }
+            NSLog("TailRemote remote: dropping a frame (rc=%d)", rc)
+            outgoing.removeFirst()
+        }
+    }
+}

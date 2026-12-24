@@ -13,6 +13,34 @@ import {
 } from './overlay.js';
 import { createPresentationWatchdog } from './presentation-watchdog.js';
 
+// Remote access without Tailscale (native P2P): the viewer runs inside the
+// remote bootstrap page, which lends its public STUN servers so this session
+// can find a direct path too. Everywhere else: no ICE servers, as before.
+function remoteIceServers() {
+  try {
+    const servers = window.parent !== window && window.parent.__trRemoteIceServers;
+    if (Array.isArray(servers)) return servers.filter((s) => s && typeof s.urls === 'string' && s.urls.startsWith('stun:'));
+  } catch {}
+  return [];
+}
+
+function waitForIceGathering(pc, timeoutMs) {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      if (pc.iceGatheringState !== 'complete') return;
+      pc.removeEventListener('icegatheringstatechange', done);
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      pc.removeEventListener('icegatheringstatechange', done);
+      resolve();
+    }, timeoutMs);
+    pc.addEventListener('icegatheringstatechange', done);
+  });
+}
+
 const AUTO_RECONNECT_DELAYS = [250, 500, 1000, 2000, 3500, 5000];
 const AUTO_RECONNECT_STEADY_DELAY_MS = 5000;
 const AUTO_RECONNECT_MAX_MS = 120000;
@@ -311,7 +339,7 @@ export function initSession({
     }
     try {
       if (!window.RTCPeerConnection) throw new Error(t('conn.noWebRTC'));
-      const pc = new RTCPeerConnection({ iceServers: [] });
+      const pc = new RTCPeerConnection({ iceServers: remoteIceServers() });
       const channel = pc.createDataChannel('input');
       channel.binaryType = 'arraybuffer';
       const mouseChannel = pc.createDataChannel('mouse', { ordered: false, maxRetransmits: 0 });
@@ -605,6 +633,9 @@ export function initSession({
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
       const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec, preferHdr);
+      // Remote (native P2P): send the phone's public candidates too, so the
+      // Mac's checks open its own NAT toward the phone.
+      if (remoteIceServers().length) await waitForIceGathering(pc, 3000);
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       const request = {

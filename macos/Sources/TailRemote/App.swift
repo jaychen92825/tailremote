@@ -35,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         super.init()
     }
     private var server: HostHTTPServer!
+    /// Remote access without Tailscale (native P2P); off unless turned on.
+    private var remote: RemoteConnect?
     private var startupError: String?
     private var peers: [DesktopPeer] = []
     private var discoveryMessage: String = AppLanguage.t("menu.looking")
@@ -154,6 +156,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             },
             localKeyURL: uiTestMode ? nil : LocalKeyStore.defaultURL
         )
+        if !uiTestMode, let server {
+            let remote = RemoteConnect(dispatch: { request in await server.tunnelResponse(request) })
+            remote.onPairingRequest = { [weak self] name, completion in self?.askToPairRemotePhone(name, completion) }
+            self.remote = remote
+            remote.apply()
+        }
         host.onDirectConfigChanged = { [server] config, done in
             guard let server else { done(nil); return }
             Task {
@@ -264,6 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         AppRelaunch.markQuitOnPurpose()
         PlatformRemoteMic.shared.stop()
+        remote?.stop()
         #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
         let uiTestMode = UITestHarness.isEnabled(CommandLine.arguments)
         #else
@@ -466,6 +475,141 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Asks the person at the Mac whether a device that just set up passkey
     /// unlock may unlock this Mac. Deny is the default button.
+    // MARK: - Remote access (native P2P, beta)
+
+    private func makeRemoteMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(title: Self.tr("Remote Access Without Tailscale (Beta)", "免 Tailscale 远程访问（测试版）"), action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        guard let remote else { return item }
+        let status: String
+        if !RemoteSettings.enabled {
+            status = Self.tr("Off", "已关闭")
+        } else if RemoteSettings.signalURL == nil {
+            status = Self.tr("No signaling server set", "未设置信令服务器")
+        } else {
+            switch remote.signalingState {
+            case .stopped: status = Self.tr("Off", "已关闭")
+            case .connecting: status = Self.tr("Connecting…", "正在连接…")
+            case .online: status = Self.tr("Online", "在线")
+            case .waiting(let retry, let error): status = Self.tr("Offline (retrying in \(Int(retry)) s): \(error)", "离线（\(Int(retry)) 秒后重试）：\(error)")
+            }
+        }
+        sub.addItem(withTitle: status, action: nil, keyEquivalent: "")
+        for session in remote.activeSessions {
+            let name = remote.devices.device(id: session.phoneId)?.name ?? session.phoneId
+            let path = session.connected ? RemoteConnect.pathKind(session.selectedPeer) : Self.tr("connecting", "连接中")
+            sub.addItem(withTitle: "\(name) · \(path)", action: nil, keyEquivalent: "")
+        }
+        sub.addItem(.separator())
+        sub.addItem(withTitle: RemoteSettings.enabled ? Self.tr("Turn Off", "关闭") : Self.tr("Turn On", "开启"),
+                    action: #selector(toggleRemoteAccess), keyEquivalent: "").target = self
+        sub.addItem(withTitle: Self.tr("Signaling Server…", "信令服务器…"), action: #selector(setRemoteSignalServer), keyEquivalent: "").target = self
+        let online: Bool = { if case .online = remote.signalingState { return true }; return false }()
+        sub.addItem(withTitle: Self.tr("Pair a Phone…", "配对手机…"), action: online ? #selector(pairRemotePhone) : nil, keyEquivalent: "").target = self
+        if !remote.devices.devices.isEmpty {
+            sub.addItem(.separator())
+            for device in remote.devices.devices {
+                let deviceItem = NSMenuItem(title: device.name, action: nil, keyEquivalent: "")
+                let actions = NSMenu()
+                let removeOne = actions.addItem(withTitle: Self.tr("Remove", "移除"), action: #selector(removeRemotePhone(_:)), keyEquivalent: "")
+                removeOne.target = self
+                removeOne.representedObject = device.id
+                deviceItem.submenu = actions
+                sub.addItem(deviceItem)
+            }
+        }
+        item.submenu = sub
+        return item
+    }
+
+    @objc private func toggleRemoteAccess() {
+        if !RemoteSettings.enabled && RemoteSettings.signalURL == nil {
+            setRemoteSignalServer()
+            guard RemoteSettings.signalURL != nil else { return }
+        }
+        RemoteSettings.enabled.toggle()
+        remote?.apply()
+    }
+
+    @objc private func setRemoteSignalServer() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = Self.tr("Signaling server for remote access", "远程访问用的信令服务器")
+        alert.informativeText = Self.tr(
+            "The address of a TailRemote signaling service you run or trust, such as wss://signal.example.com. It only helps the phone and this Mac find each other; video and control go directly between them.",
+            "填你自己运行或信任的 TailRemote 信令服务地址，例如 wss://signal.example.com。它只负责让手机和这台 Mac 找到彼此，画面和操作直接在两者之间传。")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.stringValue = RemoteSettings.signalURL?.absoluteString ?? ""
+        field.placeholderString = "wss://signal.example.com"
+        alert.accessoryView = field
+        alert.addButton(withTitle: Self.tr("Save", "保存"))
+        alert.addButton(withTitle: Self.tr("Cancel", "取消"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty {
+            RemoteSettings.signalURL = nil
+        } else if let url = RemoteSettings.validatedSignalURL(text) {
+            RemoteSettings.signalURL = url
+        } else {
+            let bad = NSAlert()
+            bad.messageText = Self.tr("That address can't be used", "这个地址不能用")
+            bad.informativeText = Self.tr("Use wss:// (or ws:// only for localhost).", "请用 wss://（ws:// 只能用于 localhost）。")
+            bad.runModal()
+            return
+        }
+        remote?.stop()
+        remote?.apply()
+    }
+
+    @objc private func pairRemotePhone() {
+        guard let remote, let link = remote.makePairingLink(macName: host.deviceName) else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = Self.tr("Scan with the phone to pair", "用手机扫码配对")
+        alert.informativeText = Self.tr(
+            "Open the camera on the phone and scan this code, then confirm on this Mac. The code works once, for 5 minutes. Don't share it.",
+            "在手机上用相机扫这个码，然后在这台 Mac 上确认。这个码只能用一次，5 分钟内有效，不要发给别人。")
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        let image = NSImageView(frame: NSRect(x: 0, y: 0, width: 220, height: 220))
+        image.image = QRCodeImage.make(from: link)
+        image.imageScaling = .scaleProportionallyUpOrDown
+        image.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        image.heightAnchor.constraint(equalToConstant: 220).isActive = true
+        stack.addArrangedSubview(image)
+        stack.frame = NSRect(x: 0, y: 0, width: 240, height: 230)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: Self.tr("Done", "完成"))
+        alert.addButton(withTitle: Self.tr("Copy Link", "复制链接"))
+        NonModalAlert.present(alert, tag: "remote-pair", onButton: { response, _ in
+            // Copy Link keeps the window open; Done closes it.
+            guard response == .alertSecondButtonReturn else { return false }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(link, forType: .string)
+            return true
+        })
+    }
+
+    private func askToPairRemotePhone(_ name: String, _ completion: @escaping (Bool) -> Void) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = Self.tr("Allow \"\(name)\" to control this Mac remotely?", "允许「\(name)」远程控制这台 Mac 吗？")
+        alert.informativeText = Self.tr(
+            "A phone just scanned this Mac's pairing code. Once allowed, it can see the screen and control this Mac from anywhere. If you didn't just scan the code, deny it.",
+            "刚有一台手机扫了这台 Mac 的配对码。允许后，它在任何地方都能看到屏幕并控制这台 Mac。如果不是你刚扫的，请点拒绝。")
+        alert.addButton(withTitle: Self.tr("Deny", "拒绝"))
+        alert.addButton(withTitle: Self.tr("Allow", "允许"))
+        NonModalAlert.present(alert, tag: "remote-pair-allow") { response in
+            completion(response == .alertSecondButtonReturn)
+        }
+    }
+
+    @objc private func removeRemotePhone(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        remote?.removeDevice(id: id)
+    }
+
     private func askToAllowUnlockDevice(_ device: PlatformUnlock.Device) {
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -501,6 +645,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.open"), action: #selector(openMainWindow), keyEquivalent: ",").target = self
         menu.addItem(makeUnlockMenuItem())
+        if remote != nil { menu.addItem(makeRemoteMenuItem()) }
         if host.networkError != nil {
             menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
         }

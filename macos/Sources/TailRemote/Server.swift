@@ -13,6 +13,9 @@ struct HostRequest: Sendable {
     let clientIP: String?
     let hostHeader: String?
     let query: [String: String]
+    /// Paired phone id when the request came through the native P2P tunnel
+    /// (then direct is true and directToken nil).
+    let remotePeer: String?
 
     init(
         method: String,
@@ -23,7 +26,8 @@ struct HostRequest: Sendable {
         directToken: String?,
         clientIP: String?,
         hostHeader: String?,
-        query: [String: String] = [:]
+        query: [String: String] = [:],
+        remotePeer: String? = nil
     ) {
         self.method = method
         self.path = path
@@ -34,6 +38,7 @@ struct HostRequest: Sendable {
         self.clientIP = clientIP
         self.hostHeader = hostHeader
         self.query = query
+        self.remotePeer = remotePeer
     }
 }
 
@@ -478,6 +483,62 @@ actor HostHTTPServer {
         var inlined = html
         inlined.insert(contentsOf: script, at: range.lowerBound)
         return inlined.data(using: .utf8)!
+    }
+
+    /// Requests from a paired phone over the native P2P control session
+    /// (RemoteControlSession). The tunnel itself is the authentication: only
+    /// phones that passed pairing and a signed offer get one. They're served
+    /// like Direct Network requests (no Tailscale identity) from the client id
+    /// "p2p:<phone id>", so session ownership works as for other viewers.
+    func tunnelResponse(_ request: RemoteTunnelRequest) async -> HostResponse {
+        let clientIP = "p2p:" + request.phoneId
+        if request.path.hasPrefix("/api/files/") {
+            return .error("File transfer isn't available over a remote connection yet.", status: 501)
+        }
+        if request.path.hasPrefix("/api/") {
+            let maxBytes = request.path == "/api/clipboard" ? (12 * 1024 * 1024 + 4096)
+                : request.path == "/api/host-blank/picture" ? (9 * 1024 * 1024) : (512 * 1024)
+            guard request.body.count <= maxBytes else { return .error("Request body too large.", status: 413) }
+            do {
+                return try await handler(HostRequest(
+                    method: request.method,
+                    path: request.path,
+                    body: request.body,
+                    local: false,
+                    direct: true,
+                    directToken: nil,
+                    clientIP: clientIP,
+                    hostHeader: nil,
+                    query: request.query,
+                    remotePeer: request.phoneId
+                ))
+            } catch {
+                return .error(error.localizedDescription, status: 400)
+            }
+        }
+        guard request.method == "GET" || request.method == "HEAD" else {
+            return .error("Method not supported.", status: 405)
+        }
+        guard let resource = Self.staticResource(for: request.path) else {
+            return .error("Not found.", status: 404)
+        }
+        let url = webRoot.appendingPathComponent(resource.file)
+        guard let body = try? await HTTPFileIO.run({ try Data(contentsOf: url) }) else {
+            if resource.file == "icon-180.png", let png = appleTouchIconProvider?() ?? Self.cachedAppleTouchIconPNG {
+                return HostResponse(status: 200, type: "image/png", body: png)
+            }
+            return .error("Web resource not found.", status: 404)
+        }
+        if resource.file == "index.html",
+           let statusResp = try? await handler(HostRequest(
+               method: "GET", path: "/api/status", body: Data(), local: false, direct: true,
+               directToken: nil, clientIP: clientIP, hostHeader: nil, remotePeer: request.phoneId
+           )),
+           statusResp.status == 200,
+           let inlined = Self.inlineStatusHTML(body, statusJSON: statusResp.body) {
+            return HostResponse(status: 200, type: resource.mime, body: inlined, extraHeaders: ["Cache-Control": "no-store"])
+        }
+        return HostResponse(status: 200, type: resource.mime, body: body)
     }
 
     func response(to request: HTTPRequest, local: Bool, direct: Bool, origin: String, clientIP: String?, hostHeader: String?, inlineStatus: Bool = true) async -> HostResponse {

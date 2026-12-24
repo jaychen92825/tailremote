@@ -206,16 +206,64 @@ success rates (Phase 5).
 - [x] TailRTC: optional srflx candidate (`tailrtc_gather_srflx`) + unit test
       `test_srflx` (fake STUN server, answer line).
 - [x] TailRTC: `tailrtc_get_selected_peer` for path diagnostics.
+- [x] Phase 2: signaling service (`signaling/`), local + self-host, 6 tests.
+- [x] Phase 3, Mac (`macos/Sources/TailRemote/Remote/`, **not compiled yet**):
+  - `RemoteSettings` (flag `nativeP2PEnabled`, `nativeP2PSignalURL`, STUN
+    list `nativeP2PStunServers`), `RemoteSTUN` (off-main STUN lookup).
+  - `RemoteCrypto` / `RemoteIdentity` (P-256 key file, 0600).
+  - `RemoteDevices` (paired phones in `remote-devices.json`, one-time pairing
+    secret, 5 wrong proofs close it).
+  - `RemoteSignalingClient` (outbound WebSocket, key challenge, backoff,
+    app-level ping every 30 s).
+  - `RemoteControlSession` (data-only TailRTC session + HTTP tunnel framing,
+    30 s connect timeout, send-queue backpressure).
+  - `RemoteConnect` (pair-req / offer handling, signatures, nonce + clock
+    checks, max 4 sessions, revocation closes live sessions, strips Tailscale
+    candidates).
+  - `HostHTTPServer.tunnelResponse` (auth context: `direct: true`,
+    `remotePeer: <phone id>`, client id `p2p:<phone id>`); `/api/files/*`
+    answers 501 over the tunnel for now.
+  - `handleOffer`: remote viewers get LAN host IPs + STUN public candidate on
+    the media session (`MediaTransportOfferOptions.publicCandidate`);
+    TailRTCSession defers destroying the engine if closed mid-lookup.
+  - Menu: TailRemote > Remote Access Without Tailscale (Beta): status, active
+    sessions with path (LAN / Direct P2P / Tailscale), Turn On/Off, Signaling
+    Server..., Pair a Phone... (QR), paired phones with Remove; Allow/Deny
+    prompt (Deny default) when a phone proves the pairing code.
+- [x] Phase 3, web:
+  - `web-remote/` bootstrap (served by the signaling host): `_tr/app.js` UI,
+    `_tr/remote.js` (pairing, signed offer, answer check against the pinned
+    Mac key, control DataChannel, path info), `_tr/tunnel.js`,
+    `_tr/crypto.js`, `_tr/protocol.js` (signed strings), `_tr/store.js`
+    (IndexedDB, non-extractable phone key), `sw.js` (viewer frame requests
+    -> tunnel).
+  - `web/session.js`: inside the bootstrap frame only, the media session uses
+    the bootstrap's STUN servers and waits up to 3 s for ICE gathering.
+    Elsewhere unchanged (`iceServers: []`).
 - [ ] Phase 1: repeated-connection test (>= 10 runs), stats (success, setup
       time, RTT, loss, reconnect), long runs (5/15/30 min), Wi-Fi <-> 4G
       switch, video over the P2P path. Needs the user's phone.
-- [ ] Phase 2: signaling service (`signaling/`), local + self-host, tests.
-- [ ] Phase 3: Mac integration (identity, pairing, signaling client, control
-      session, API tunnel, srflx on media sessions for remote), behind flag.
-- [ ] Phase 3: bootstrap page + service worker + tunnel client.
-- [ ] Phase 4: pairing UX (QR), connection status / diagnostics view.
+- [ ] File upload/download over the tunnel (streaming).
+- [ ] ICE restart / automatic reconnect after network change (today: page
+      shows "connection ended", tap Connect again).
+- [ ] Public signaling deployment (needs the user's account; see section 5).
+- [ ] Cloudflare Workers + Durable Objects adapter over `signaling/core.mjs`.
+- [ ] Phase 4: connection status / diagnostics view in the viewer.
 - [ ] Phase 5: test matrix (NAT types, enterprise / hotel Wi-Fi, IPv6, other
       carriers, CN <-> overseas) and relay decision.
+
+### Trying it before any public deployment
+
+Signaling can run on the Mac itself and be reached over Tailscale HTTPS just
+for the exchange; the data path still excludes Tailscale:
+1. `node signaling/server.mjs` (Node 20+), and expose it with
+   `tailscale serve --bg --https=8443 http://127.0.0.1:8787`.
+2. TailRemote menu > Remote Access Without Tailscale > Signaling Server:
+   `wss://<mac>.<tailnet>.ts.net:8443`, then Turn On, then Pair a Phone.
+3. Scan the QR on the phone (Tailscale on, Wi-Fi off), Allow on the Mac, tap
+   Connect. The badge shows the path (should read Direct P2P). Then turn
+   Tailscale off on the phone: the session should keep running. Reconnecting
+   needs signaling again until a public host exists.
 
 ## 7. Test records
 
@@ -224,6 +272,11 @@ success rates (Phase 5).
 | 2026-12-24 | `test_srflx`, `test_sdp`, `test_stun`, `test_sctp` (Linux, OpenSSL backend) | pass |
 | 2026-12-24 | PoC CLI + aiortc client, local network: DataChannel both ways, selected peer reported | pass |
 | 2026-12-24 | Real 4G, PoC c1dca5b (user) | pass, see section 1 |
+| 2026-12-24 | `signaling` tests (6): auth, relay, isolation, takeover refused, replace, limits | pass |
+| 2026-12-24 | `tests/remote-p2p.test.mjs` (5): tunnel framing, pairing secret, signed offer/answer, tampered answer refused | pass |
+| 2026-12-24 | `node --test tests/*.test.mjs` (all 95) | pass |
+| - | Swift build of the Remote/ code | **not run** (no Swift in sandbox) |
+| - | Real-device run of the integrated feature | **not run yet** |
 
 `test_session` / `test_session_dualstack` abort in the Linux sandbox at socket
 creation on the base commit too (environment, not this change).
@@ -233,4 +286,10 @@ creation on the base commit too (environment, not this change).
 - Collect the Mac-side log for the baseline run.
 - Swift code in this branch is not compiled in the sandbox (no Swift
   toolchain); it must be built on the Mac with the usual command.
-- Bundle size: record before/after for each phase (TailRTC change: +~2 KB code).
+- Bundle size: record before/after on the Mac build. Expected: TailRTC +~2 KB,
+  Swift Remote/ ~1,000 lines; `web-remote/` and `signaling/` are not in the
+  app bundle (`build.sh` copies `web/` only).
+- The bootstrap page is trusted code on the signaling origin (D3). Add SRI /
+  a pinned hash check, or move to a native client.
+- Passkey unlock isn't offered over the remote path yet (its relying party is
+  the Tailscale name).

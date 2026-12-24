@@ -1,0 +1,10 @@
+{
+  "name": "TailRemote",
+  "short_name": "TailRemote",
+  "start_url": "/_tr/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#111111",
+  "theme_color": "#111111",
+  "icons": []
+}

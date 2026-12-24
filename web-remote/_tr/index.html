@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#111">
+<title>TailRemote</title>
+<link rel="manifest" href="/_tr/manifest.webmanifest">
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #eee; font: 16px/1.45 -apple-system, system-ui, sans-serif; }
+  #home { max-width: 520px; margin: 0 auto; padding: max(24px, env(safe-area-inset-top)) 20px 24px; }
+  h1 { font-size: 22px; margin: 8px 0 18px; }
+  .mac { display: flex; align-items: center; gap: 10px; padding: 14px; border-radius: 14px; background: #1d1d20; margin-bottom: 10px; }
+  .mac .name { flex: 1; font-weight: 600; }
+  button { font: inherit; padding: 10px 16px; border-radius: 10px; border: 0; background: #2f6fed; color: #fff; }
+  button.plain { background: #2a2a2e; color: #ccc; }
+  #status { color: #aaa; min-height: 1.4em; margin: 12px 0; white-space: pre-wrap; }
+  #status.bad { color: #ff7b72; }
+  #viewer { position: fixed; inset: 0; border: 0; width: 100%; height: 100%; display: none; background: #000; }
+  #badge { position: fixed; top: max(6px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); font-size: 11px; padding: 2px 8px; border-radius: 9px; background: rgba(0,0,0,.55); color: #9fe0a8; display: none; z-index: 2; pointer-events: none; }
+  .hint { color: #888; font-size: 14px; }
+</style>
+</head>
+<body>
+<div id="home">
+  <h1>TailRemote</h1>
+  <div id="macs"></div>
+  <div id="status"></div>
+  <p class="hint" id="hint"></p>
+</div>
+<div id="badge"></div>
+<iframe id="viewer" title="TailRemote" allow="fullscreen; microphone; clipboard-read; clipboard-write; screen-wake-lock; autoplay"></iframe>
+<script type="module" src="/_tr/app.js"></script>
+</body>
+</html>

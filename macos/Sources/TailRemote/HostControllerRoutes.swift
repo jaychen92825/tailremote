@@ -198,7 +198,7 @@ extension HostController {
 
     @inline(never)
     func handleOffer(_ req: HostRequest) async throws -> Any {
-        if req.direct {
+        if req.direct && req.remotePeer == nil {
             guard directConfig.enabled, req.directToken == directConfig.token else {
                 throw PlatformError("Direct access has expired.", status: 401)
             }
@@ -210,7 +210,13 @@ extension HostController {
             let parsed = try parseOffer(req)
             let hostIPs: [String]
             let viewer: TSAccess.Node?
-            if req.direct {
+            if req.remotePeer != nil {
+                // Native P2P viewer: LAN candidates plus a STUN public one (added
+                // by the media session); never Tailscale addresses.
+                let lan = RemoteConnect.lanAddresses()
+                hostIPs = lan.isEmpty ? ["0.0.0.0"] : lan
+                viewer = nil
+            } else if req.direct {
                 guard let hostIP = DirectNetwork.resolveHostIP(hostHeader: req.hostHeader, clientIP: req.clientIP) else {
                     throw PlatformError("No active IPv4 interface available for Direct Network.", status: 500)
                 }
@@ -229,11 +235,12 @@ extension HostController {
                 viewer = link.viewer
             }
             let result = try await media.answer(
-                sdp: parsed.sdp, displayID: parsed.display, fps: parsed.fps,
+                sdp: req.remotePeer != nil ? RemoteConnect.stripTailscaleCandidates(parsed.sdp) : parsed.sdp,
+                displayID: parsed.display, fps: parsed.fps,
                 maxBitrateMbps: parsed.maxBitrateMbps, showCursor: parsed.showCursor,
                 codec: parsed.codec, preferredCodec: parsed.preferredCodec, hevcLevel: parsed.hevcLevel,
                 maxCaptureSize: parsed.maxCaptureSize, audio: parsed.audio,
-                hostIPs: hostIPs, viewer: viewer, direct: req.direct,
+                hostIPs: hostIPs, viewer: viewer, direct: req.direct, publicCandidate: req.remotePeer != nil,
                 ownerClientIP: Self.normalizeClientIP(req.clientIP),
                 switchDirection: parsed.switchDirection, clientID: parsed.clientID, trace: parsed.trace
             )

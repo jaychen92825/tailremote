@@ -27,7 +27,7 @@ export function startServer({ port = 8787, host = '127.0.0.1', staticDir = resol
     if (url.pathname === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
     let rel = decodeURIComponent(url.pathname);
-    if (rel === '/' ) rel = '/index.html';
+    if (rel.endsWith('/')) rel += 'index.html';
     const file = normalize(join(root, rel));
     if (!file.startsWith(root + sep)) { res.writeHead(404); return res.end(); }
     try {
