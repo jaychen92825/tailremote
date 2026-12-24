@@ -155,6 +155,7 @@ final class PlatformHostBlank {
     }
 
     private func apply() {
+        assert(Thread.isMainThread, "Cover windows are AppKit windows: main thread only")
         guard active else { return }
         let displays = Self.physicalDisplays(excluding: excluded())
         let online = Set(displays)
@@ -176,7 +177,11 @@ final class PlatformHostBlank {
                 if !Self.gammaIsBlack(id) { Self.setBlackGamma(id) }
                 gammaDisplays.insert(id)
             } else if let window = cover(id) {
-                added.append(window)
+                // Only a display that is being streamed has to wait until the
+                // streams skip the cover; any other screen (an external
+                // monitor nobody watches) goes dark at once, so a slow or
+                // stuck stream update can't leave it lit.
+                if viewed.contains(id) { added.append(window) } else { window.alphaValue = 1 }
             }
             if CGDisplayIsBuiltin(id) != 0, let current = DisplayBrightness.get(id), current > level + 0.01 {
                 DisplayBrightness.set(id, level)
@@ -194,7 +199,10 @@ final class PlatformHostBlank {
             // Let the window server list the new windows first.
             try? await Task.sleep(for: .milliseconds(100))
             guard let self, self.active, !Task.isCancelled else { return }
-            let ok = await self.hideFromCapture?() ?? true
+            // A stream that doesn't answer (one stuck after a display change)
+            // must not hold the covers back forever: after 3 seconds count it
+            // as failed, so streamed displays switch to black gamma instead.
+            let ok = await Self.withinTimeout(seconds: 3, self.hideFromCapture)
             guard self.active, !Task.isCancelled else { return }
             if !ok && self.captureExclusionWorks {
                 self.captureExclusionWorks = false
@@ -202,6 +210,23 @@ final class PlatformHostBlank {
             }
             for window in windows where self.covers.values.contains(window) {
                 window.alphaValue = 1
+            }
+        }
+    }
+
+    /// Runs the capture update, or gives up (false) after `seconds`.
+    private static func withinTimeout(seconds: Double, _ work: (() async -> Bool)?) async -> Bool {
+        guard let work else { return true }
+        @MainActor final class Once { var done = false }
+        let once = Once()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            Task { @MainActor in
+                let result = await work()
+                if !once.done { once.done = true; continuation.resume(returning: result) }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(seconds))
+                if !once.done { once.done = true; continuation.resume(returning: false) }
             }
         }
     }
