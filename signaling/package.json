@@ -1,0 +1,12 @@
+{
+  "name": "tailremote-signaling",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "description": "TailRemote signaling relay (no dependencies). See docs/NATIVE_P2P_IMPLEMENTATION.md.",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": { "node": ">=22" }
+}
