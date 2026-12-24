@@ -63,7 +63,17 @@ function randomNonce() {
   return b64urlEncode(b);
 }
 
+/** Short, non-secret label for logs: first 6 characters of an id. */
+export function shortId(id) {
+  return typeof id === 'string' && id ? id.slice(0, 6) : undefined;
+}
+
 export class SignalingHub {
+  /**
+   * log(event, fields): structured, never message bodies, keys, signatures or
+   * nonces. Connection ids ("c1", "c2"...) are sent to clients in the
+   * challenge so phone, server and Mac logs can be matched up.
+   */
   constructor({ now = () => Date.now(), log = () => {} } = {}) {
     this.now = now;
     this.log = log;
@@ -73,7 +83,7 @@ export class SignalingHub {
   }
 
   /** Call when a socket opens. Returns the per-connection state object. */
-  open(conn) {
+  open(conn, info = {}) {
     const state = {
       conn,
       id: 'c' + (this.nextId++).toString(36),
@@ -86,20 +96,24 @@ export class SignalingHub {
       frames: [],
       lastSeen: this.now(),
       openedAt: this.now(),
+      transport: info.transport || 'ws',
     };
     conn.__tr = state;
+    this.log('conn-open', { conn: state.id, transport: state.transport, ...info.log });
     return state;
   }
 
-  close(conn) {
+  close(conn, code, reason) {
     const s = conn.__tr;
     if (!s || s.stage === 'closed') return;
+    const stage = s.stage;
     s.stage = 'closed';
     this._untrack(conn);
+    this.log('conn-close', { conn: s.id, role: s.role, stage, code, reason, ms: this.now() - s.openedAt });
     if (s.role === 'mac' && s.deviceId && this.macs.get(s.deviceId) === conn) {
       this.macs.delete(s.deviceId);
       for (const phone of s.phones.values()) this._kick(phone, 4004, 'mac-offline');
-      this.log('mac offline', s.deviceId);
+      this.log('mac-offline', { conn: s.id, mac: shortId(s.deviceId) });
     } else if (s.role === 'phone' && s.macId) {
       const mac = this.macs.get(s.macId);
       if (mac && mac.__tr.phones.get(s.deviceId + ':' + s.id) === conn) {
@@ -140,25 +154,31 @@ export class SignalingHub {
     try { m = JSON.parse(text); } catch { return this._kick(conn, 4000, 'bad-json'); }
     if (!m || typeof m.t !== 'string') return this._kick(conn, 4000, 'bad-msg');
 
-    if (m.t === 'ping') return this._send(conn, { t: 'pong' });
+    if (m.t === 'ping') return this._send(conn, { t: 'pong', ts: m.ts });
 
     switch (s.stage) {
       case 'hello':
-        if (m.t !== 'hello' || (m.role !== 'mac' && m.role !== 'phone') || m.v !== PROTOCOL_VERSION) {
+        if (m.t !== 'hello' || !['mac', 'phone', 'diag'].includes(m.role) || m.v !== PROTOCOL_VERSION) {
+          this.log('protocol-error', { conn: s.id, stage: 'hello', got: typeof m.t === 'string' ? m.t.slice(0, 16) : '?' });
           return this._kick(conn, 4000, 'bad-hello');
         }
         s.role = m.role;
         s.nonce = randomNonce();
         s.stage = 'auth';
         this._track(conn);
-        return this._send(conn, { t: 'challenge', nonce: s.nonce, v: PROTOCOL_VERSION });
+        this.log('hello', { conn: s.id, role: s.role });
+        return this._send(conn, { t: 'challenge', nonce: s.nonce, v: PROTOCOL_VERSION, conn: s.id });
       case 'auth':
         s.stage = 'verifying';
-        return s.role === 'mac' ? this._authMac(conn, m) : this._authPhone(conn, m);
+        if (s.role === 'mac') return this._authMac(conn, m);
+        if (s.role === 'phone') return this._authPhone(conn, m);
+        return this._authDiag(conn, m);
       case 'verifying':
         return; // ignore until the signature check finishes
       case 'ready':
         if (m.t === 'msg') return this._relay(conn, m);
+        if (m.t === 'diag-mac' && s.role === 'diag') return this._diagMac(conn, m);
+        this.log('protocol-error', { conn: s.id, stage: 'ready', got: m.t.slice(0, 16) });
         return this._kick(conn, 4000, 'bad-msg');
       default:
         return undefined;
@@ -178,6 +198,7 @@ export class SignalingHub {
     const s = conn.__tr;
     if (m.t !== 'auth') return this._kick(conn, 4000, 'bad-auth');
     const pub = await verifySignature(m.pub, m.sig, 'tr-sig-v1|mac-auth|' + s.nonce);
+    this.log('auth', { conn: s.id, role: 'mac', ok: Boolean(pub) });
     if (!pub) return this._kick(conn, 4001, 'bad-signature');
     if (s.stage === 'closed') return undefined;
     const id = await deviceId(pub);
@@ -188,25 +209,35 @@ export class SignalingHub {
     s.stage = 'ready';
     this._untrack(conn);
     this.macs.set(id, conn);
-    this.log('mac online', id);
+    this.log('mac-online', { conn: s.id, mac: shortId(id) });
     return this._send(conn, { t: 'ready', macId: id });
   }
 
   async _authPhone(conn, m) {
     const s = conn.__tr;
     if (m.t !== 'connect' || typeof m.macId !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(m.macId)) {
+      this.log('protocol-error', { conn: s.id, stage: 'connect' });
       return this._kick(conn, 4000, 'bad-connect');
     }
     const t = this.now();
     const recent = (this.phoneConnects.get(m.macId) || []).filter((ts) => t - ts < 60_000);
     recent.push(t);
     this.phoneConnects.set(m.macId, recent);
-    if (recent.length > LIMITS.phoneConnectsPerMinute) return this._kick(conn, 4029, 'rate');
+    if (recent.length > LIMITS.phoneConnectsPerMinute) {
+      this.log('rate-limited', { conn: s.id, mac: shortId(m.macId) });
+      this._send(conn, { t: 'error', code: 'rate' });
+      return this._kick(conn, 4029, 'rate');
+    }
     const pub = await verifySignature(m.pub, m.sig, 'tr-sig-v1|phone-auth|' + s.nonce + '|' + m.macId);
-    if (!pub) return this._kick(conn, 4001, 'bad-signature');
+    this.log('auth', { conn: s.id, role: 'phone', ok: Boolean(pub), mac: shortId(m.macId) });
+    if (!pub) {
+      this._send(conn, { t: 'error', code: 'bad-signature' });
+      return this._kick(conn, 4001, 'bad-signature');
+    }
     if (s.stage === 'closed') return undefined;
     const mac = this.macs.get(m.macId);
     if (!mac) {
+      this.log('phone-mac-offline', { conn: s.id, mac: shortId(m.macId) });
       this._send(conn, { t: 'error', code: 'offline' });
       return this._kick(conn, 4004, 'mac-offline');
     }
@@ -221,20 +252,57 @@ export class SignalingHub {
     this._untrack(conn);
     const peer = s.deviceId + ':' + s.id;
     mac.__tr.phones.set(peer, conn);
-    this._send(mac, { t: 'peer-joined', peer, phoneId: s.deviceId, pub: s.pub });
-    return this._send(conn, { t: 'ready', peer: m.macId });
+    this.log('phone-ready', { conn: s.id, phone: shortId(s.deviceId), mac: shortId(m.macId), macConn: mac.__tr.id });
+    this._send(mac, { t: 'peer-joined', peer, phoneId: s.deviceId, pub: s.pub, conn: s.id });
+    return this._send(conn, { t: 'ready', peer: m.macId, conn: s.id });
+  }
+
+  /** Diagnostics: proves WebSocket, WebCrypto and signature checks work, with no access to any Mac. */
+  async _authDiag(conn, m) {
+    const s = conn.__tr;
+    if (m.t !== 'auth') return this._kick(conn, 4000, 'bad-auth');
+    const pub = await verifySignature(m.pub, m.sig, 'tr-sig-v1|diag|' + s.nonce);
+    this.log('auth', { conn: s.id, role: 'diag', ok: Boolean(pub) });
+    if (!pub) {
+      this._send(conn, { t: 'error', code: 'bad-signature' });
+      return this._kick(conn, 4001, 'bad-signature');
+    }
+    if (s.stage === 'closed') return undefined;
+    s.stage = 'ready';
+    this._untrack(conn);
+    this._track(conn); // swept like other sockets
+    return this._send(conn, { t: 'ready', conn: s.id, serverTime: this.now() });
+  }
+
+  /** Diagnostics: is this Mac connected right now? (Yes/no only.) */
+  _diagMac(conn, m) {
+    const online = typeof m.macId === 'string' && this.macs.has(m.macId);
+    return this._send(conn, { t: 'diag-mac', online });
   }
 
   _relay(conn, m) {
     const s = conn.__tr;
     if (m.body === undefined) return this._kick(conn, 4000, 'bad-msg');
+    const kind = m.body && typeof m.body.k === 'string' ? m.body.k.slice(0, 16) : undefined;
+    const ack = typeof m.id === 'string' && m.id.length <= 32 ? m.id : undefined;
     if (s.role === 'phone') {
       const mac = this.macs.get(s.macId);
-      if (!mac) return this._kick(conn, 4004, 'mac-offline');
-      return this._send(mac, { t: 'msg', from: s.deviceId + ':' + s.id, body: m.body });
+      if (!mac) {
+        if (ack) this._send(conn, { t: 'relayed', id: ack, ok: false, code: 'mac-offline' });
+        return this._kick(conn, 4004, 'mac-offline');
+      }
+      this.log('relay', { conn: s.id, dir: 'phone->mac', kind, macConn: mac.__tr.id });
+      this._send(mac, { t: 'msg', from: s.deviceId + ':' + s.id, body: m.body });
+      if (ack) this._send(conn, { t: 'relayed', id: ack, ok: true });
+      return undefined;
     }
+    if (s.role !== 'mac') return this._kick(conn, 4000, 'bad-msg');
     const phone = typeof m.to === 'string' ? s.phones.get(m.to) : null;
-    if (!phone) return this._send(conn, { t: 'error', code: 'no-peer', to: m.to });
+    if (!phone) {
+      this.log('relay-no-peer', { conn: s.id, kind });
+      return this._send(conn, { t: 'error', code: 'no-peer', to: m.to });
+    }
+    this.log('relay', { conn: s.id, dir: 'mac->phone', kind, phoneConn: phone.__tr.id });
     return this._send(phone, { t: 'msg', from: s.deviceId, body: m.body });
   }
 
@@ -245,6 +313,6 @@ export class SignalingHub {
   _kick(conn, code, reason) {
     this._untrack(conn);
     try { conn.close(code, reason); } catch {}
-    this.close(conn);
+    this.close(conn, code, reason);
   }
 }

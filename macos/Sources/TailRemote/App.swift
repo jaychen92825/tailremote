@@ -158,7 +158,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         if !uiTestMode, let server {
             let remote = RemoteConnect(dispatch: { request in await server.tunnelResponse(request) })
-            remote.onPairingRequest = { [weak self] name, completion in self?.askToPairRemotePhone(name, completion) }
+            remote.onPairingRequest = { [weak self] name, requestID, completion in
+                guard let self else { return completion(false) }
+                self.askToPairRemotePhone(name, requestID: requestID, completion)
+            }
             self.remote = remote
             remote.apply()
         }
@@ -590,8 +593,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         })
     }
 
-    private func askToPairRemotePhone(_ name: String, _ completion: @escaping (Bool) -> Void) {
+    private func askToPairRemotePhone(_ name: String, requestID: String, _ completion: @escaping (Bool) -> Void) {
         NSApp.activate(ignoringOtherApps: true)
+        // The QR window has done its job; close it so the question is in front.
+        NonModalAlert.close(tag: "remote-pair")
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = Self.tr("Allow \"\(name)\" to control this Mac remotely?", "允许「\(name)」远程控制这台 Mac 吗？")
@@ -600,9 +605,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             "刚有一台手机扫了这台 Mac 的配对码。允许后，它在任何地方都能看到屏幕并控制这台 Mac。如果不是你刚扫的，请点拒绝。")
         alert.addButton(withTitle: Self.tr("Deny", "拒绝"))
         alert.addButton(withTitle: Self.tr("Allow", "允许"))
-        NonModalAlert.present(alert, tag: "remote-pair-allow") { response in
+        // One alert per request (a tag shared between requests would leave a
+        // second request without an answer).
+        let tag = "remote-pair-allow-" + requestID
+        NonModalAlert.present(alert, tag: tag) { response in
             completion(response == .alertSecondButtonReturn)
         }
+        let shown = NonModalAlert.isShowing(tag: tag)
+        remoteLog.info("pairing prompt for \(name, privacy: .private) shown: \(shown, privacy: .public)")
     }
 
     @objc private func removeRemotePhone(_ sender: NSMenuItem) {

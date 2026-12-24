@@ -107,6 +107,7 @@ async function startFakeMac(port, key, secret, allow = true) {
         const okSig = await verify(peer.pub, b.sig, message);
         const okProof = b.proof === await hmac(secret, message);
         if (!okSig || !okProof || !allow) { s.send({ t: 'msg', to: m.from, body: { k: 'pair-denied', nonce: b.nonce } }); continue; }
+        s.send({ t: 'msg', to: m.from, body: { k: 'pair-ack', nonce: b.nonce } });
         paired.set(peer.phoneId, peer.pub);
         s.send({ t: 'msg', to: m.from, body: { k: 'pair-ok', nonce: b.nonce, sig: await sign(key.privateKey, msg.pairOk(key.id, peer.phoneId, b.nonce)) } });
       } else if (b.k === 'offer') {
@@ -145,6 +146,7 @@ test('pairing with the QR secret, then a signed offer gets an answer signed by t
     let ts = Date.now();
     const message = msg.pair(mac.id, phone.pub, n, ts);
     s.send({ t: 'msg', body: { k: 'pair-req', nonce: n, ts, name: 'test', proof: await hmac(secret, message), sig: await sign(phone.privateKey, message) } });
+    assert.equal((await s.next()).body.k, 'pair-ack');
     const pairReply = (await s.next()).body;
     assert.equal(pairReply.k, 'pair-ok');
     assert.ok(await verify(mac.pub, pairReply.sig, msg.pairOk(mac.id, phone.id, n)));

@@ -103,7 +103,7 @@ final class RemoteControlSession {
         guard let rtc, !closed else { throw MediaError("Session closed.") }
         let publicAddress = await RemoteSTUN.gatherPublicCandidate(rtc)
         guard !closed, let rtc = self.rtc else { throw MediaError("Session closed.") }
-        NSLog("TailRemote remote: public address %@", publicAddress ?? "none (LAN candidates only)")
+        remoteLog.info("control session \(shortID(self.phoneId), privacy: .public): public address \(publicAddress ?? "none (LAN only)", privacy: .public)")
         var hostIPs = RemoteConnect.lanAddresses()
         if hostIPs.isEmpty { hostIPs = ["0.0.0.0"] }
         let (rc, sdp) = TailRTCSession.callOfferAPI(offerSDP: RemoteConnect.stripTailscaleCandidates(offer), hostIPs: hostIPs) { offerPtr, ips, count, buf, cap in
@@ -113,7 +113,7 @@ final class RemoteControlSession {
         let timeout = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, !self.connected else { return }
-                NSLog("TailRemote remote: no connection from %@ within 30 s", self.phoneId)
+                remoteLog.error("control session \(shortID(self.phoneId), privacy: .public): no connection within 30 s")
                 self.close()
             }
         }
@@ -145,7 +145,7 @@ final class RemoteControlSession {
             tailrtc_get_selected_peer(rtc, &buf, capacity)
             selectedPeer = String(cString: buf)
         }
-        NSLog("TailRemote remote: %@ connected via %@ (%@)", phoneId, selectedPeer, RemoteConnect.pathKind(selectedPeer))
+        remoteLog.info("control session \(shortID(self.phoneId), privacy: .public): connected via \(RemoteConnect.pathKind(self.selectedPeer), privacy: .public) \(self.selectedPeer, privacy: .private)")
     }
 
     // MARK: - Tunnel
@@ -251,7 +251,7 @@ final class RemoteControlSession {
                 }
                 return
             }
-            NSLog("TailRemote remote: dropping a frame (rc=%d)", rc)
+            remoteLog.error("control session: dropping a frame (rc=\(rc, privacy: .public))")
             outgoing.removeFirst()
         }
     }

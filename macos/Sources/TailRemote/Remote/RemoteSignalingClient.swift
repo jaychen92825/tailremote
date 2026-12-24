@@ -56,7 +56,10 @@ final class RemoteSignalingClient {
     /// Relays a message to one phone. Returns false while offline.
     @discardableResult
     func send(to peer: String, body: [String: Any]) -> Bool {
-        guard case .online = state else { return false }
+        guard case .online = state else {
+            remoteLog.error("can't send \((body["k"] as? String) ?? "?", privacy: .public): signaling is not online")
+            return false
+        }
         return sendJSON(["t": "msg", "to": peer, "body": body])
     }
 
@@ -97,6 +100,7 @@ final class RemoteSignalingClient {
               let t = m["t"] as? String else { return }
         switch t {
         case "challenge":
+            remoteLog.info("signaling challenge (server conn \((m["conn"] as? String) ?? "?", privacy: .public))")
             guard let nonce = m["nonce"] as? String,
                   let sig = try? identity.sign("tr-sig-v1|mac-auth|" + nonce) else { return fail("signing failed") }
             sendJSON(["t": "auth", "pub": identity.publicKeyB64, "sig": sig])
@@ -113,7 +117,9 @@ final class RemoteSignalingClient {
             if let peer = m["peer"] as? String { onPeerLeft?(peer) }
         case "msg":
             if let peer = m["from"] as? String, let body = m["body"] as? [String: Any] { onMessage?(peer, body) }
-        case "error", "pong":
+        case "error":
+            remoteLog.error("signaling error \((m["code"] as? String) ?? "?", privacy: .public)")
+        case "pong":
             break
         default:
             break
@@ -147,6 +153,7 @@ final class RemoteSignalingClient {
     }
 
     private func fail(_ message: String) {
+        remoteLog.error("signaling connection lost: \(message, privacy: .public)")
         let gen = generation + 1
         generation = gen
         pingTimer?.invalidate()

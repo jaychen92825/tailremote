@@ -2,6 +2,7 @@
 // viewer frame. Security model: docs/NATIVE_P2P_IMPLEMENTATION.md (D4).
 import { b64urlDecode, createPhoneKey, hmac, nonce, sha256B64, sign, verify } from './crypto.js';
 import { msg } from './protocol.js';
+import { openSignal } from './signal.js';
 import { store } from './store.js';
 import { TunnelClient, T, frame } from './tunnel.js';
 
@@ -12,56 +13,81 @@ const $ = (id) => document.getElementById(id);
 const zh = /^zh/i.test(navigator.language || '');
 const tr = (en, cn) => (zh ? cn : en);
 
-async function phoneKey() {
-  let key = await store.getKey();
-  if (!key) {
-    key = await createPhoneKey();
-    await store.setKey(key);
-  }
-  return key;
+const PAIR_ERRORS = {
+  'pairing-expired': ['This pairing code has expired or was already used. Make a new one on the Mac.', '配对码已过期或已用过，请在 Mac 上重新生成。'],
+  'pairing-closed': ['The Mac closed this pairing code after wrong attempts. Make a new one on the Mac.', 'Mac 因为多次错误已关闭这个配对码，请重新生成。'],
+  'bad-signature': ['The Mac could not verify this phone\'s signature.', 'Mac 无法验证这台手机的签名。'],
+  stale: ['The request was too old when it reached the Mac. Check that the phone\'s clock is set automatically, then try again.', '请求到达 Mac 时已过期。请确认手机时间是自动设置的，然后重试。'],
+  'bad-request': ['The Mac could not read the pairing request.', 'Mac 读不懂这个配对请求。'],
+  'unknown-peer': ['The Mac did not see this phone join. Try again.', 'Mac 没看到这台手机加入，请重试。'],
+};
+
+function pairError(code) {
+  const e = PAIR_ERRORS[code];
+  return e ? tr(e[0], e[1]) : tr('Pairing failed', '配对失败') + (code ? ` (${code})` : '');
 }
 
-/** Opens the signaling socket and joins the given Mac. */
-function signal(macId, key) {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/v1/ws');
-    const waiters = [];
-    const inbox = [];
-    let ready = false;
-    const fail = (msg) => { if (!ready) reject(new Error(msg)); ws.close(); };
-    const timer = setTimeout(() => fail(tr('The signaling server did not answer', '信令服务器没有响应')), 10_000);
-    const api = {
-      send: (body) => ws.send(JSON.stringify({ t: 'msg', body })),
-      next(match, ms = 20_000) {
-        const i = inbox.findIndex(match);
-        if (i >= 0) return Promise.resolve(inbox.splice(i, 1)[0]);
-        return new Promise((ok, bad) => {
-          const w = { match, ok, timer: setTimeout(() => { waiters.splice(waiters.indexOf(w), 1); bad(new Error(tr('The Mac did not answer', 'Mac 没有回应'))); }, ms) };
-          waiters.push(w);
-        });
-      },
-      close: () => ws.close(),
-    };
-    const ping = setInterval(() => { if (ws.readyState === 1) ws.send('{"t":"ping"}'); }, 25_000);
-    ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', role: 'phone', v: 1 }));
-    ws.onclose = () => { clearInterval(ping); clearTimeout(timer); fail(tr('Lost the signaling server', '和信令服务器断开了')); };
-    ws.onerror = () => {};
-    ws.onmessage = async (e) => {
-      const m = JSON.parse(e.data);
-      if (m.t === 'challenge') {
-        ws.send(JSON.stringify({ t: 'connect', macId, pub: key.pub, sig: await sign(key.privateKey, msg.phoneAuth(m.nonce, macId)) }));
-      } else if (m.t === 'ready') {
-        ready = true;
-        clearTimeout(timer);
-        resolve(api);
-      } else if (m.t === 'error') {
-        if (!ready) reject(new Error(m.code === 'offline' ? tr('The Mac is offline', 'Mac 不在线') : m.code));
-      } else if (m.t === 'msg' && m.body) {
-        const i = waiters.findIndex((w) => w.match(m.body));
-        if (i >= 0) { const w = waiters.splice(i, 1)[0]; clearTimeout(w.timer); w.ok(m.body); } else inbox.push(m.body);
-      }
-    };
-  });
+/** Checks the browser features the phone page needs; each is a diagnostics step. */
+export async function preflight(log) {
+  if (!window.isSecureContext) {
+    log('secure-context', 'failed', { error: 'page is not HTTPS' });
+    throw new Error(tr('Open this page over HTTPS.', '请用 HTTPS 打开这个页面。'));
+  }
+  log('secure-context', 'ok');
+  if (!globalThis.crypto?.subtle) {
+    log('webcrypto', 'failed', { error: 'crypto.subtle missing' });
+    throw new Error(tr('This browser has no WebCrypto here.', '这个浏览器在这里没有 WebCrypto。'));
+  }
+  log('webcrypto', 'ok');
+  if (!globalThis.indexedDB) {
+    log('indexeddb', 'failed', { error: 'indexedDB missing' });
+    throw new Error(tr('This browser has no storage (IndexedDB) here, so it can\'t keep a device key.', '这个浏览器在这里没有 IndexedDB，无法保存设备密钥。'));
+  }
+  try {
+    await store.listMacs();
+    log('indexeddb', 'ok');
+  } catch (e) {
+    log('indexeddb', 'failed', { error: e.name + ': ' + e.message });
+    throw new Error(tr('This browser blocked storage (IndexedDB). Private mode can do that.', '浏览器阻止了存储（IndexedDB），无痕模式可能会这样。'));
+  }
+}
+
+async function phoneKey(log = () => {}) {
+  try {
+    let key = await store.getKey();
+    let created = false;
+    if (!key) {
+      key = await createPhoneKey();
+      await store.setKey(key);
+      created = true;
+    }
+    log('device-key', 'ok', { value: created ? 'created' : 'loaded' });
+    return key;
+  } catch (e) {
+    log('device-key', 'failed', { error: e.name + ': ' + e.message });
+    throw new Error(tr('Could not create or read this phone\'s key: ', '无法生成或读取这台手机的密钥：') + e.message);
+  }
+}
+
+function signalFailureText(e) {
+  if (e.message === 'mac-offline' || e.serverCode === 'offline') return tr('The Mac is not connected to the signaling server. Check that remote access is on and Online on the Mac.', 'Mac 没连上信令服务器。请确认 Mac 上远程访问已开启并显示在线。');
+  const stage = {
+    'ws-open': tr('Could not open a WebSocket to the signaling server', '无法和信令服务器建立 WebSocket'),
+    'poll-open': tr('Could not reach the signaling server over HTTPS', '无法通过 HTTPS 连到信令服务器'),
+    challenge: tr('The signaling server did not send its challenge', '信令服务器没有发来 Challenge'),
+    sign: tr('This browser could not sign with the device key', '浏览器无法用设备密钥签名'),
+    ready: tr('The signaling server did not accept this phone', '信令服务器没有接受这台手机'),
+  }[e.stage];
+  return (stage || tr('Signaling failed', '信令失败')) + (e.message ? ` (${e.message})` : '');
+}
+
+/** Opens and authenticates signaling, with each step in the log. */
+async function joinMac(macId, key, log) {
+  try {
+    return await openSignal({ role: 'phone', macId, key, sign, log });
+  } catch (e) {
+    throw new Error(signalFailureText(e));
+  }
 }
 
 // ---- Pairing ----
@@ -76,21 +102,70 @@ export function readPairingLink() {
   } catch { return null; }
 }
 
-export async function pair(link, deviceName) {
-  if (link.e && Date.now() / 1000 > link.e) throw new Error(tr('This pairing code has expired. Make a new one on the Mac.', '配对码已过期，请在 Mac 上重新生成。'));
-  const key = await phoneKey();
-  const sig = await signal(link.m, key);
+/**
+ * Pairs with the Mac in the link. onPhase(text) gets the real stage:
+ * signaling, authenticating, sending, waiting for Allow.
+ */
+export async function pair(link, deviceName, { log = () => {}, onPhase = () => {} } = {}) {
+  if (link.e && Date.now() / 1000 > link.e) {
+    log('pair-build', 'failed', { error: 'pairing code expired before use' });
+    throw new Error(tr('This pairing code has expired. Make a new one on the Mac.', '配对码已过期，请在 Mac 上重新生成。'));
+  }
+  await preflight(log);
+  const key = await phoneKey(log);
+  onPhase(tr('Connecting to the signaling server…', '正在连接信令服务器…'));
+  const sig = await joinMac(link.m, key, (step, status, detail) => {
+    if (step === 'challenge' && status === 'ok') onPhase(tr('Authenticating this device…', '正在验证这台设备…'));
+    log(step, status, detail);
+  });
   try {
     const n = nonce();
     const ts = Date.now();
     const message = msg.pair(link.m, key.pub, n, ts);
-    sig.send({ k: 'pair-req', nonce: n, ts, name: deviceName, proof: await hmac(b64urlDecode(link.c), message), sig: await sign(key.privateKey, message) });
-    const reply = await sig.next((b) => b.nonce === n, 120_000);
-    if (reply.k === 'pair-denied') throw new Error(tr('The Mac denied pairing', 'Mac 拒绝了配对'));
-    if (reply.k !== 'pair-ok') throw new Error(reply.code === 'pairing-expired' ? tr('This pairing code is no longer valid', '配对码已失效') : tr('Pairing failed', '配对失败'));
-    if (!await verify(link.k, reply.sig, msg.pairOk(link.m, key.id, n))) throw new Error(tr('The answer was not signed by this Mac', '回复不是这台 Mac 签的'));
+    const body = { k: 'pair-req', nonce: n, ts, name: deviceName, proof: await hmac(b64urlDecode(link.c), message), sig: await sign(key.privateKey, message) };
+    log('pair-build', 'ok');
+    onPhase(tr('Sending the pairing request…', '正在发送配对请求…'));
+    try {
+      await sig.request(body);
+      log('pair-send', 'ok', { conn: sig.conn });
+    } catch (e) {
+      log('pair-send', 'failed', { error: e.message });
+      throw new Error(e.message === 'mac-offline' ? signalFailureText(e) : tr('The pairing request did not reach the Mac: ', '配对请求没送到 Mac：') + e.message);
+    }
+    let reply;
+    try {
+      reply = await sig.body((b) => b.nonce === n, 15_000, 'pair-ack');
+    } catch (e) {
+      log('pair-ack', 'failed', { error: e.message });
+      throw new Error(tr('The Mac got the request but did not answer. Check that TailRemote on the Mac is up to date and running.', 'Mac 收到了请求但没有回应。请确认 Mac 上的 TailRemote 是最新版并在运行。'));
+    }
+    if (reply.k === 'pair-ack') {
+      log('pair-ack', 'ok');
+      log('pair-wait', 'pending');
+      onPhase(tr('Waiting for confirmation on your Mac… Press Allow there.', '正在等你在 Mac 上确认…请在 Mac 上点允许。'));
+      try {
+        reply = await sig.body((b) => b.nonce === n && b.k !== 'pair-ack', 180_000, 'pair-wait');
+      } catch (e) {
+        log('pair-wait', 'failed', { error: e.message });
+        throw new Error(tr('No answer from the Mac in time. Try again and press Allow on the Mac.', 'Mac 太久没回应。请重试，并在 Mac 上点允许。'));
+      }
+    }
+    log('pair-result', reply.k === 'pair-ok' ? 'ok' : 'failed', { kind: reply.k, serverCode: reply.code });
+    if (reply.k === 'pair-denied') throw new Error(tr('Pairing was denied on the Mac.', 'Mac 上拒绝了配对。'));
+    if (reply.k !== 'pair-ok') throw new Error(pairError(reply.code));
+    if (!await verify(link.k, reply.sig, msg.pairOk(link.m, key.id, n))) {
+      log('pair-verify', 'failed', { error: 'signature does not match the key in the QR code' });
+      throw new Error(tr('The answer was not signed by this Mac. Not pairing.', '回复不是这台 Mac 签的，已停止配对。'));
+    }
+    log('pair-verify', 'ok');
     const mac = { macId: link.m, pub: link.k, name: link.n || 'Mac', paired: Date.now() };
-    await store.putMac(mac);
+    try {
+      await store.putMac(mac);
+    } catch (e) {
+      log('pair-save', 'failed', { error: e.name + ': ' + e.message });
+      throw new Error(tr('Paired, but this phone could not save it: ', '已配对，但手机无法保存：') + e.message);
+    }
+    log('pair-save', 'ok');
     return mac;
   } finally {
     sig.close();
@@ -116,11 +191,12 @@ function waitGathering(pc, ms) {
  * diagnostics once the DataChannel is open. The signaling socket is closed
  * right after, so a signaling outage doesn't touch the live connection.
  */
-export async function connect(mac, onStatus = () => {}) {
+export async function connect(mac, onStatus = () => {}, log = () => {}) {
   const t0 = performance.now();
-  const key = await phoneKey();
-  onStatus(tr('Finding your Mac…', '正在找你的 Mac…'));
-  const sig = await signal(mac.macId, key);
+  await preflight(log);
+  const key = await phoneKey(log);
+  onStatus(tr('Connecting to the signaling server…', '正在连接信令服务器…'));
+  const sig = await joinMac(mac.macId, key, log);
   const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
   try {
     pc.addTransceiver('video', { direction: 'recvonly' });
@@ -135,8 +211,10 @@ export async function connect(mac, onStatus = () => {}) {
     const n = nonce();
     const ts = Date.now();
     onStatus(tr('Connecting directly…', '正在直连…'));
-    sig.send({ k: 'offer', nonce: n, ts, sdp: offer, sig: await sign(key.privateKey, msg.offer(mac.macId, key.id, n, ts, await sha256B64(offer))) });
-    const reply = await sig.next((b) => b.nonce === n, 20_000);
+    await sig.request({ k: 'offer', nonce: n, ts, sdp: offer, sig: await sign(key.privateKey, msg.offer(mac.macId, key.id, n, ts, await sha256B64(offer))) });
+    log('offer-send', 'ok');
+    const reply = await sig.body((b) => b.nonce === n, 20_000, 'answer');
+    log('answer', reply.k === 'answer' ? 'ok' : 'failed', { kind: reply.k, serverCode: reply.code });
     if (reply.k !== 'answer') {
       const reasons = { 'not-paired': tr('This phone is not paired with the Mac any more. Pair it again.', '这台手机已不在 Mac 的配对列表里，请重新配对。'), busy: tr('The Mac has too many remote connections', 'Mac 的远程连接太多了') };
       throw new Error(reasons[reply.code] || tr('The Mac refused the connection', 'Mac 拒绝了连接'));
@@ -147,12 +225,14 @@ export async function connect(mac, onStatus = () => {}) {
       throw new Error(tr('The answer was not signed by your Mac. Not connecting.', '回复不是你的 Mac 签的，已停止连接。'));
     }
     await pc.setRemoteDescription({ type: 'answer', sdp: reply.sdp });
+    onStatus(tr('Finding a direct path…', '正在寻找直连路径…'));
     await new Promise((ok, bad) => {
       if (dc.readyState === 'open') return ok();
       const timer = setTimeout(() => bad(new Error(tr('No direct path to the Mac was found on this network', '这个网络下找不到到 Mac 的直连路径'))), 15_000);
       dc.onopen = () => { clearTimeout(timer); ok(); };
       pc.addEventListener('iceconnectionstatechange', () => { if (pc.iceConnectionState === 'failed') { clearTimeout(timer); bad(new Error(tr('No direct path to the Mac was found on this network', '这个网络下找不到到 Mac 的直连路径'))); } });
     });
+    log('dc-open', 'ok');
     sig.close();
     const send = async (bytes) => {
       while (dc.bufferedAmount > 4 * 1024 * 1024) await new Promise((r) => setTimeout(r, 10));
@@ -166,6 +246,7 @@ export async function connect(mac, onStatus = () => {}) {
     pc.addEventListener('connectionstatechange', () => { if (pc.connectionState === 'closed' || pc.connectionState === 'failed') clearInterval(keepalive); });
     return { pc, dc, tunnel, setupMs: Math.round(performance.now() - t0) };
   } catch (error) {
+    log('dc-open', 'failed', { error: error.message, wsState: sig.state() });
     sig.close();
     pc.close();
     throw error;
@@ -216,4 +297,4 @@ export async function startBridge(tunnel) {
   };
 }
 
-export { store, phoneKey, tr, $ };
+export { store, phoneKey, tr, $, pairError };

@@ -85,8 +85,8 @@ if [[ "$touch_experiment" == "1" ]]; then
     /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.jaychen92825.tailremote.touch' "$plist"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleName TailRemote Touch' "$plist"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName TailRemote Touch' "$plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TOUCH_EXPERIMENT_VERSION:-2.4.0}" "$plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TOUCH_EXPERIMENT_VERSION:-2.4.0}" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TOUCH_EXPERIMENT_VERSION:-2.4.24}" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TOUCH_EXPERIMENT_VERSION:-2.4.24}" "$plist"
     rm -f "$app/Contents/Library/LaunchDaemons/com.reddawn.tailremote.daemon.plist"
 else
     cp Packaging/com.reddawn.tailremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"
@@ -120,28 +120,15 @@ xcrun clang++ -bundle -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 \
     "$driver_build"/*.o -o "$driver/Contents/MacOS/TailRemoteMic"
 rm -rf "$driver_build"
 
-if [[ -n "${SIGN_IDENTITY:-}" ]]; then
-    identity=$SIGN_IDENTITY
+# shellcheck source=sign-identity.sh
+source ./sign-identity.sh  # build.sh has cd'd into macos/
+if [[ "$touch_experiment" == "1" ]]; then
+    installed_apps=("$HOME/Applications/TailRemote Touch.app" "/Applications/TailRemote Touch.app")
 else
-    identities=$(security find-identity -v -p codesigning)
-    identity=""
-    for installed in "$HOME/Applications/TailRemote.app" "/Applications/TailRemote.app"; do
-        if [[ -d "$installed" ]]; then
-            installed_auth=$(codesign -dvv "$installed" 2>&1 | awk -F= '/^Authority=/{print $2; exit}')
-            if [[ -n "$installed_auth" ]] && grep -Fq "\"$installed_auth\"" <<< "$identities"; then
-                identity=$installed_auth
-                break
-            fi
-        fi
-    done
-    if [[ -z "$identity" ]]; then
-        identity=$(awk -F'"' '/"Developer ID Application:/ {print $2; exit}' <<< "$identities")
-    fi
-    if [[ -z "$identity" ]]; then
-        identity=$(awk -F'"' '/"Apple Development:/ {print $2; exit}' <<< "$identities")
-    fi
-    identity=${identity:--}
+    installed_apps=("$HOME/Applications/TailRemote.app" "/Applications/TailRemote.app")
 fi
+identity=$(choose_sign_identity "$touch_experiment" "${installed_apps[@]}") || exit 1
+echo "Signing with: $identity" >&2
 sign_flags=(--force --sign "$identity")
 if [[ "${HARDENED_RUNTIME:-0}" == "1" ]]; then
     sign_flags+=(--options runtime --timestamp)
@@ -154,7 +141,11 @@ fi
 # (ad hoc included); no hardened runtime for it.
 codesign --force --sign "$identity" --timestamp=none "$driver"
 codesign "${sign_flags[@]}" "$app"
-codesign --verify --deep --strict "$app"
+installed_app=""
+for candidate in "${installed_apps[@]}"; do
+    if [[ -d "$candidate" ]]; then installed_app=$candidate; break; fi
+done
+verify_app_identity "$app" "$installed_app" || exit 1
 # Finder tracks the bundle's modification time when refreshing its icon.
 touch "$app"
 printf '%s\n' "$app"

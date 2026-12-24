@@ -275,13 +275,81 @@ for the exchange; the data path still excludes Tailscale:
 | 2026-12-24 | `signaling` tests (6): auth, relay, isolation, takeover refused, replace, limits | pass |
 | 2026-12-24 | `tests/remote-p2p.test.mjs` (5): tunnel framing, pairing secret, signed offer/answer, tampered answer refused | pass |
 | 2026-12-24 | `node --test tests/*.test.mjs` (all 95) | pass |
+| 2026-12-24 | Real phone pairing, 2.4.23 (user) | **fail**: phone never got `ready`; see section 8 |
+| 2026-12-24 | `signaling` tests (14): + upgrade head frame, split/coalesced/fragmented frames, close codes, polling fallback, relay ack, restart, log redaction | pass |
+| 2026-12-24 | Old server with a frame in the upgrade's head | hello lost (reproduces "did not answer") |
+| 2026-12-24 | `tests/sign-identity.test.mjs` (6) | pass |
+| 2026-12-24 | `node --test tests/*.test.mjs` (101) | pass |
+| - | Real Chromium against the bootstrap | **not run** (no browser in sandbox) |
 | - | Swift build of the Remote/ code | **not run** (no Swift in sandbox) |
 | - | Real-device run of the integrated feature | **not run yet** |
 
 `test_session` / `test_session_dualstack` abort in the Linux sandbox at socket
 creation on the base commit too (environment, not this change).
 
-## 8. Open items
+## 8. Pairing failure on a real phone (2.4.23, 2026-12-24) and diagnostics
+
+Report (user): Mac Online, QR opens on the phone (Android Chrome, 4G,
+Tailscale on), page says "confirm on the Mac", no Allow/Deny on the Mac,
+phone ends with "The signaling server did not answer". That text came from
+the phone's single 10 s timer around the whole signaling login, so the phone
+never got `ready`: the request never reached the Mac. A Node client on the
+Mac logged in fine, and so did the Mac's URLSession client.
+
+Confirmed defect (reproduced, fixed, test `signaling/test/transport.test.mjs`
+"a frame sent together with the upgrade request is not lost"): the server
+ignored the `head` bytes Node passes with an HTTP upgrade. A WebSocket frame
+that arrives in the same TCP read as the upgrade request was dropped, so the
+`hello` never got a `challenge`. That gives exactly this symptom.
+
+Not verified: whether the phone path delivers `hello` that way. Plausible
+chain: Chrome may speak HTTP/2 to Tailscale Serve and use WebSockets over
+HTTP/2 (extended CONNECT, RFC 8441) if the server offers it; a proxy that
+acknowledges the stream before the backend's 101 lets Chrome send `hello`
+immediately, and the proxy then writes request and frame to Node together.
+Go's HTTP/2 server leaves extended CONNECT off by default since Go 1.24
+because of browser behaviour like this; whether the user's Tailscale build
+offers it is unknown. The server now logs `http` version and `head` bytes on
+every upgrade, so the next run shows it.
+
+Other fixes from the review:
+- Phone: one timeout per stage (WebSocket open 6 s, challenge 8 s, sign 5 s,
+  ready 8 s), errors name the stage and the close code/reason; `onerror` and
+  async message errors are no longer swallowed; waiters are rejected on
+  close (no forever-pending promises).
+- If the WebSocket doesn't open, the phone falls back to the same protocol
+  over HTTPS long polling (`/v1/poll/open|send|recv|close`), which works
+  wherever plain HTTPS fetches work (the phone loaded `/healthz`).
+- Protocol: `msg` may carry an `id`; the server answers `relayed` once it
+  handed the message to the Mac's connection. The Mac answers a valid
+  pairing request with `pair-ack` before showing Allow/Deny, so the phone
+  says "confirm on your Mac" only then. Errors now have codes:
+  `bad-signature`, `stale`, `pairing-expired`, `pairing-closed`,
+  `bad-request`, `unknown-peer`.
+- Mac: the Allow/Deny alert used one tag for all requests, so a second
+  request (rescan) got no alert and no answer; tags are per request now. The
+  QR window closes when the Allow/Deny alert opens.
+- Logs: server JSON lines (conn ids, roles, stages, results, close codes; no
+  bodies, keys, signatures, nonces), Mac `NativeP2P` log category.
+
+Diagnostics:
+- Phone pairing page: "Connection diagnostics" (collapsed; opens on
+  failure), every step with time, ms, status, errors, close codes, the
+  server connection id, and Copy diagnostics.
+- `/_tr/diagnostics/`: HTTPS, WebCrypto, IndexedDB, signaling over
+  WebSocket and over HTTPS polling with a throwaway key (role `diag`, no
+  access to any Mac), ping RTT, paired Macs online yes/no.
+- Server: stdout JSON lines; `TR_SIGNAL_DEBUG=1` adds per-message events.
+- Mac: `log stream --info --predicate 'subsystem == "io.github.jaychen92825.tailremote.touch" AND category == "NativeP2P"'`.
+
+Signing (permissions regression after an ad-hoc 2.4.23 build):
+`macos/sign-identity.sh`, used by `build.sh`. Touch builds use the installed
+app's identity or "TailRemote Touch Local Signing"; a missing identity is an
+error; `SIGN_IDENTITY=-` needs `ALLOW_ADHOC=1`; after signing the designated
+requirement must match the installed app's (`ALLOW_IDENTITY_CHANGE=1` to
+override). Tests: `tests/sign-identity.test.mjs` (stubbed codesign).
+
+## 9. Open items
 
 - Collect the Mac-side log for the baseline run.
 - Swift code in this branch is not compiled in the sandbox (no Swift

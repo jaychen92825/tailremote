@@ -20,6 +20,13 @@
   #viewer { position: fixed; inset: 0; border: 0; width: 100%; height: 100%; display: none; background: #000; }
   #badge { position: fixed; top: max(6px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); font-size: 11px; padding: 2px 8px; border-radius: 9px; background: rgba(0,0,0,.55); color: #9fe0a8; display: none; z-index: 2; pointer-events: none; }
   .hint { color: #888; font-size: 14px; }
+  #retry { display: none; margin: 4px 0 12px; }
+  details#diag { margin-top: 18px; background: #18181b; border-radius: 12px; padding: 10px 12px; font-size: 13px; }
+  details#diag summary { cursor: pointer; color: #bbb; }
+  .diag-list { margin: 8px 0; font: 12px/1.5 ui-monospace, Menlo, monospace; max-height: 50vh; overflow: auto; }
+  .diag-row.failed { color: #ff7b72; } .diag-row.ok { color: #9fe0a8; } .diag-row.pending { color: #e3c16f; }
+  .diag-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .diag-actions a { color: #8ab4ff; align-self: center; font-size: 13px; }
 </style>
 </head>
 <body>
@@ -27,7 +34,16 @@
   <h1>TailRemote</h1>
   <div id="macs"></div>
   <div id="status"></div>
+  <button id="retry" class="plain"></button>
   <p class="hint" id="hint"></p>
+  <details id="diag">
+    <summary id="diagTitle">Connection diagnostics</summary>
+    <div class="diag-list"></div>
+    <div class="diag-actions">
+      <button id="copyDiag" class="plain">Copy diagnostics</button>
+      <a href="/_tr/diagnostics/" id="diagLink">Run a full check</a>
+    </div>
+  </details>
 </div>
 <div id="badge"></div>
 <iframe id="viewer" title="TailRemote" allow="fullscreen; microphone; clipboard-read; clipboard-write; screen-wake-lock; autoplay"></iframe>

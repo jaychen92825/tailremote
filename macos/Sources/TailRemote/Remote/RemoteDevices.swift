@@ -51,16 +51,28 @@ final class RemoteDevices {
 
     func cancelPairing() { offer = nil }
 
+    enum ProofResult: String {
+        case ok
+        case noOffer = "pairing-expired"      // no code open (never made, used, cancelled or closed)
+        case expired = "pairing-expired-time" // the 5 minutes ran out
+        case wrong = "pairing-wrong"
+        case closed = "pairing-closed"        // too many wrong proofs
+    }
+
     /// Checks the phone's proof of the pairing secret. Too many wrong proofs
     /// close the offer, so the secret can't be guessed online.
-    func checkPairingProof(_ proof: Data, message: String) -> Bool {
-        guard var current = offer else { return false }
-        guard Date() < current.expires else { offer = nil; return false }
+    func checkPairingProof(_ proof: Data, message: String) -> ProofResult {
+        guard var current = offer else { return .noOffer }
+        guard Date() < current.expires else { offer = nil; return .expired }
         let expected = RemoteCrypto.hmacSHA256(key: current.secret, message: message)
-        if RemoteCrypto.constantTimeEqual(expected, proof) { return true }
+        if RemoteCrypto.constantTimeEqual(expected, proof) { return .ok }
         current.failures += 1
-        offer = current.failures >= Self.maxPairingFailures ? nil : current
-        return false
+        if current.failures >= Self.maxPairingFailures {
+            offer = nil
+            return .closed
+        }
+        offer = current
+        return .wrong
     }
 
     func add(id: String, publicKey: String, name: String) {

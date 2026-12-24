@@ -130,6 +130,16 @@ final class NonModalAlert: NSObject {
         DispatchQueue.main.async { _ = retainedAlert }
     }
 
+    /// Whether an alert with this tag is on screen.
+    static func isShowing(tag: String) -> Bool {
+        active.first(where: { $0.tag == tag })?.alert.window.isVisible == true
+    }
+
+    /// Closes an alert by tag as if it was closed with its window button.
+    static func close(tag: String) {
+        active.first(where: { $0.tag == tag })?.finish(.cancel)
+    }
+
     #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
     static func activeAlert(tag: String) -> NSAlert? {
         active.first(where: { $0.tag == tag })?.alert

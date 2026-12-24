@@ -66,7 +66,10 @@ test('mac registers, phone reaches it, messages relay both ways', async () => {
     const phoneKey = await makeKey();
     const mac = await macOnline(srv.port, macKey);
     const phone = await phoneConnect(srv.port, phoneKey, macKey.id);
-    assert.deepEqual(await phone.next(), { t: 'ready', peer: macKey.id });
+    const ready = await phone.next();
+    assert.equal(ready.t, 'ready');
+    assert.equal(ready.peer, macKey.id);
+    assert.match(ready.conn, /^c[0-9a-z]+$/);
     const joined = await mac.next();
     assert.equal(joined.t, 'peer-joined');
     assert.equal(joined.phoneId, phoneKey.id);
