@@ -20,6 +20,9 @@ import Security
 // - The same works for macOS's own password dialogs (SecurityAgent: installing
 //   software, System Settings, Keychain access) while the Mac is unlocked; see
 //   PlatformAuthPrompt for which dialogs qualify and how typing is guarded.
+// Allow list: a device that sets up a passkey is kept as waiting until
+// someone at the Mac allows it (a prompt on the Mac, or the menu); until then
+// it can't unlock. Devices from before the allow list count as allowed.
 // Forget the password or remove the devices from the same menu; a viewer can
 // also remove its own device.
 @MainActor
@@ -31,7 +34,16 @@ final class PlatformUnlock {
         var signCount: UInt32
         var name: String
         var created: Date
+        /// nil: added before the allow list existed, counts as allowed.
+        var approved: Bool?
+
+        var isApproved: Bool { approved ?? true }
     }
+
+    /// Asks the person at the Mac to allow a device that just set up a
+    /// passkey (set by the app; shown again for waiting devices after the
+    /// Mac is unlocked).
+    var onApprovalNeeded: ((Device) -> Void)?
 
     private struct Pending {
         var challenge: Data
@@ -67,9 +79,18 @@ final class PlatformUnlock {
         unlockObserver = DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.warmUp() }
+            MainActor.assumeIsolated {
+                self?.warmUp()
+                self?.askForWaitingDevices()
+            }
         }
         warmUp()
+    }
+
+    /// Prompts again for every device still waiting to be allowed.
+    func askForWaitingDevices() {
+        guard !Self.screenLocked else { return }
+        for device in devices where !device.isApproved { onApprovalNeeded?(device) }
     }
 
     /// Whether the password was saved (a flag, so it doesn't depend on the
@@ -123,7 +144,7 @@ final class PlatformUnlock {
             "ready": cachedPassword != nil,
             "locked": Self.screenLocked,
             "prompt": !Self.screenLocked && (PlatformAuthPrompt.find() != nil || PlatformAuthPrompt.findTouchID() != nil),
-            "devices": devices.filter { $0.rpID == rpID }.map { ["id": $0.id, "name": $0.name] },
+            "devices": devices.filter { $0.rpID == rpID }.map { ["id": $0.id, "name": $0.name, "pending": !$0.isApproved] },
         ]
     }
 
@@ -172,18 +193,27 @@ final class PlatformUnlock {
         }
         let name = String(((body["name"] as? String) ?? "Phone").prefix(60))
         devices.removeAll { $0.id == id }
-        devices.append(Device(id: id, publicKey: keyDER.base64EncodedString(), rpID: rpID, signCount: 0,
-                              name: name, created: Date()))
+        let device = Device(id: id, publicKey: keyDER.base64EncodedString(), rpID: rpID, signCount: 0,
+                            name: name, created: Date(), approved: false)
+        devices.append(device)
         save()
-        return ["id": id, "name": name]
+        // Not usable until someone at the Mac allows it.
+        if !Self.screenLocked { onApprovalNeeded?(device) }
+        return ["id": id, "name": name, "pending": true]
     }
 
     // MARK: Unlock
 
     func unlockOptions(rpID: String) throws -> [String: Any] {
         guard passwordSaved else { throw PlatformError("Passkey unlock is off on this Mac.", status: 409) }
-        let mine = devices.filter { $0.rpID == rpID }
-        guard !mine.isEmpty else { throw PlatformError("This device isn't set up for passkey unlock.", status: 404) }
+        let all = devices.filter { $0.rpID == rpID }
+        let mine = all.filter(\.isApproved)
+        guard !mine.isEmpty else {
+            if !all.isEmpty {
+                throw PlatformError("This device is waiting to be allowed on the Mac.", status: 403)
+            }
+            throw PlatformError("This device isn't set up for passkey unlock.", status: 404)
+        }
         return ["challenge": newChallenge(rpID: rpID, kind: "get"), "rpId": rpID, "allowCredentials": mine.map { $0.id }]
     }
 
@@ -226,7 +256,7 @@ final class PlatformUnlock {
 
     private func verifyAssertion(_ body: [String: Any], rpID: String, origin: String) throws {
         guard let id = body["id"] as? String,
-              let index = devices.firstIndex(where: { $0.id == id && $0.rpID == rpID }),
+              let index = devices.firstIndex(where: { $0.id == id && $0.rpID == rpID && $0.isApproved }),
               let clientData = (body["clientDataJSON"] as? String).flatMap(Self.unb64url),
               let authData = (body["authenticatorData"] as? String).flatMap(Self.unb64url),
               let signature = (body["signature"] as? String).flatMap(Self.unb64url),
@@ -292,6 +322,13 @@ final class PlatformUnlock {
     }
 
     // MARK: Devices
+
+    /// Allows a waiting device (from the prompt or the menu).
+    func approveDevice(id: String) {
+        guard let index = devices.firstIndex(where: { $0.id == id }) else { return }
+        devices[index].approved = true
+        save()
+    }
 
     func removeDevice(id: String) {
         devices.removeAll { $0.id == id }

@@ -91,6 +91,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !uiTestMode && !CommandLine.arguments.contains("--headless") { AppRelaunch.start() }
         // A crash while the remote microphone was the default input: put the old one back.
         PlatformRemoteMic.restoreDefaultInput()
+        // A new passkey unlock device waits until someone at the Mac allows it.
+        host.unlock.onApprovalNeeded = { [weak self] device in self?.askToAllowUnlockDevice(device) }
+        host.unlock.askForWaitingDevices()
         // Control-Option-Command-Escape on the Mac's own keyboard gives the
         // screen back (cover off, main display back) if a viewer left without
         // the Mac noticing.
@@ -390,6 +393,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sub.addItem(withTitle: Self.tr("Forget Saved Password", "忘记保存的密码"),
                         action: #selector(forgetUnlockPassword), keyEquivalent: "").target = self
         }
+        // Each device: allow it (while it waits) or remove it.
+        if !host.unlock.devices.isEmpty {
+            sub.addItem(.separator())
+            for device in host.unlock.devices {
+                let title = device.isApproved ? device.name : device.name + Self.tr(" (waiting)", "（等待允许）")
+                let deviceItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                let actions = NSMenu()
+                if !device.isApproved {
+                    let allow = actions.addItem(withTitle: Self.tr("Allow", "允许"), action: #selector(allowUnlockDevice(_:)), keyEquivalent: "")
+                    allow.target = self
+                    allow.representedObject = device.id
+                }
+                let removeOne = actions.addItem(withTitle: Self.tr("Remove", "移除"), action: #selector(removeUnlockDevice(_:)), keyEquivalent: "")
+                removeOne.target = self
+                removeOne.representedObject = device.id
+                deviceItem.submenu = actions
+                sub.addItem(deviceItem)
+            }
+            sub.addItem(.separator())
+        }
         let count = host.unlock.devices.count
         let remove = sub.addItem(withTitle: Self.tr("Remove All Unlock Devices (\(count))", "移除所有解锁设备（\(count)）"),
                                  action: count > 0 ? #selector(removeUnlockDevices) : nil, keyEquivalent: "")
@@ -429,6 +452,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func removeUnlockDevices() {
         host.unlock.removeAllDevices()
+    }
+
+    @objc private func allowUnlockDevice(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        host.unlock.approveDevice(id: id)
+    }
+
+    @objc private func removeUnlockDevice(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        host.unlock.removeDevice(id: id)
+    }
+
+    /// Asks the person at the Mac whether a device that just set up passkey
+    /// unlock may unlock this Mac. Deny is the default button.
+    private func askToAllowUnlockDevice(_ device: PlatformUnlock.Device) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = Self.tr("Allow \"\(device.name)\" to unlock this Mac?", "允许「\(device.name)」解锁这台 Mac 吗？")
+        alert.informativeText = Self.tr(
+            "This device just set up passkey unlock. Once allowed, it can unlock this Mac with its Face ID, fingerprint or device passcode. If you don't recognize it, deny it.",
+            "这台设备刚设置了通行密钥解锁。允许后，它用自己的面容、指纹或设备密码验证，就能解锁这台 Mac。不认识的话请点拒绝。")
+        alert.addButton(withTitle: Self.tr("Deny", "拒绝"))
+        alert.addButton(withTitle: Self.tr("Allow", "允许"))
+        let id = device.id
+        NonModalAlert.present(alert, tag: "unlock-allow-" + id) { [weak self] response in
+            guard let self else { return }
+            // Still waiting? (It may have been handled from the menu meanwhile.)
+            guard self.host.unlock.devices.contains(where: { $0.id == id && !$0.isApproved }) else { return }
+            switch response {
+            case .alertSecondButtonReturn: self.host.unlock.approveDevice(id: id)
+            case .alertFirstButtonReturn: self.host.unlock.removeDevice(id: id)
+            default: break  // closed: keep waiting, ask again after the next unlock
+            }
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

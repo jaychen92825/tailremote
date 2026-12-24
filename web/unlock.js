@@ -269,7 +269,8 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
       const credential = await pending;
       await finishSetup(credential, password);
       mine = storedId();
-      showToast(status?.locked ? t('unlock.setupDoneLocked') : t('unlock.setupDone'), 5000);
+      // A new device can't unlock until someone at the Mac allows it.
+      showToast(status?.locked ? t('unlock.setupPendingLocked') : t('unlock.setupPending'), 8000);
     };
     // The Mac needs its password when it isn't saved yet or the Mac is locked.
     if (!status?.enabled || status?.locked) {
@@ -284,6 +285,9 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
     overlay.onclick = () => guarded(async () => {
       const known = (status?.devices || []).length > 0;
       if (!status?.enabled || (!mine && !known)) return setUp();
+      if (mine && (status?.devices || []).some((d) => d.id === mine && d.pending)) {
+        return showToast(t('unlock.waitingForMac'), 6000);
+      }
       const ready = take(get);
       get = null;
       if (!ready) return showToast(t('unlock.tapAgain'), 4000);
