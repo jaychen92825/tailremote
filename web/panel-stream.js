@@ -71,6 +71,7 @@ export function renderStreamPanel({
   refreshHud,
   subscribeRtcStats,
   getLatestRtcStats,
+  getPerfSummary,
   closePanel,
   showToast,
 }) {
@@ -97,16 +98,34 @@ export function renderStreamPanel({
     [
       ['off', t('panel.off')],
       ['on', t('panel.on')],
+      ['detail', t('panel.hudDetail')],
     ],
-    prefs.hud ? 'on' : 'off',
+    prefs.hud ? (prefs.hudDetail ? 'detail' : 'on') : 'off',
     (v) => {
       const currentPrefs = getPrefs();
       if (!currentPrefs) return;
-      currentPrefs.hud = v === 'on';
+      currentPrefs.hud = v !== 'off';
+      currentPrefs.hudDetail = v === 'detail';
       save();
       refreshHud();
+      perfBtn.hidden = v !== 'detail';
     },
   );
+  // Detailed HUD: copy the last minute's numbers, to compare a Tailscale
+  // connection with a remote (native P2P) one.
+  const perfBtn = el('button', t('panel.copyPerf'), 'panelActionBtn');
+  perfBtn.type = 'button';
+  perfBtn.hidden = !(prefs.hud && prefs.hudDetail);
+  perfBtn.onclick = async () => {
+    const text = getPerfSummary?.() || '';
+    try {
+      await copyTextToClipboard(text);
+      showToast?.(t('panel.copiedPerf'));
+    } catch {
+      showToast?.(t('panel.copyFailed'));
+    }
+  };
+  content.append(perfBtn);
   if (getHost()?.platform === 'windows') {
     const cadBtn = el('button', t('panel.sendCad'), 'panelActionBtn');
     cadBtn.type = 'button';

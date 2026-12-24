@@ -52,6 +52,7 @@ const DEFAULTS = {
   touch: 'mouse',
   view: 'fit',
   hud: false,
+  hudDetail: false,
   hdr: false,
 };
 
@@ -697,6 +698,7 @@ function startViewer() {
     refreshHud: overlay.refreshHud,
     subscribeRtcStats: overlay.subscribeRtcStats,
     getLatestRtcStats: overlay.getLatestRtcStats,
+    getPerfSummary: () => overlay.getPerfSummary(),
     scheduleHide,
     clearHideTimer: () => clearTimeout(hideTimer),
     onHostUpdate: overlay.receiveHostUpdate,

@@ -345,6 +345,8 @@ export function initSession({
       const mouseChannel = pc.createDataChannel('mouse', { ordered: false, maxRetransmits: 0 });
       const session = {
         pc,
+        // Read by the detailed stats HUD (send queue backlog).
+        channels: [channel, mouseChannel],
         sendInput: inputSender(channel, mouseChannel),
         sendRaw: (text) => {
           if (channel.readyState !== 'open') return false;

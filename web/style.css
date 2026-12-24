@@ -659,6 +659,16 @@ body.view-mode {
   -webkit-user-select: none;
   transition: opacity 0.18s ease;
 }
+#statsHud.detail {
+  align-items: flex-start;
+  border-radius: 12px;
+  white-space: pre;
+  line-height: 1.45;
+  font-size: 11px;
+}
+#statsHud.detail .hudDot {
+  margin-top: 4px;
+}
 #statsHud.cursor-near {
   opacity: 0;
 }

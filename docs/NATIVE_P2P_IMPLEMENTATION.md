@@ -285,6 +285,8 @@ for the exchange; the data path still excludes Tailscale:
 | 2026-12-24 | `tests/remote-keys.test.mjs` (8), signaling (15) | pass |
 | 2026-12-24 | Real phone, 2.4.25 (user) | pairing ok, `Direct P2P 62 ms`; viewer frame refused (X-Frame-Options, above) |
 | 2026-12-24 | `tests/remote-sw.test.mjs` (4) | pass |
+| 2026-12-24 | Real phone, Tailscale off (user) | remote control works; latency feels higher, not measured yet |
+| 2026-12-24 | `tests/perf-stats.test.mjs` (4) | pass |
 | - | Real Chromium against the bootstrap | **not run** (no browser in sandbox); `/_tr/diagnostics/` runs the key lifecycle on the phone |
 | - | Swift build of the Remote/ code | **not run** (no Swift in sandbox) |
 | - | Real-device run of the integrated feature | **not run yet** |
@@ -428,6 +430,35 @@ address):
   an error page, a page without the viewer or a 25 s timeout is a failure
   with the reason in the diagnostics, a Try again button, and the P2P
   connection closed cleanly. Errors inside the viewer page are logged.
+
+### Latency with Tailscale off (2.4.25 + frame fix, phone test, 2026-12-24)
+
+Remote control works with the phone's Tailscale off, but it feels slower.
+What the code says about where delay can come from:
+- Video, touch, keyboard and mouse do not go through the control
+  DataChannel tunnel. The viewer opens its own WebRTC connection to the Mac
+  (offer and answer go through the tunnel, once), with the same channels as
+  over Tailscale: `input` ordered, `mouse` unordered with no retransmits.
+  Only `/api` calls (status, stats every 2 to 5 s, clipboard, app list) use
+  the tunnel, so tunnel queuing can't hold back frames or input.
+- The viewer's own path is public srflx to srflx with Tailscale addresses
+  stripped, so its RTT is the mobile network's, which can be higher and less
+  steady than a Tailscale direct path.
+- The phone's jitter buffer target follows RTT (`createJitterBufferController`
+  in codec.js): 30 ms from 20 ms RTT, 50 ms from 80 ms. A public path above
+  80 ms adds about 20 ms of buffering on its own.
+- Bitrate starts at 4 Mbps and is driven by TailRTC's congestion control,
+  the same as over Tailscale.
+
+Measurement first (2.4.26): the Stream panel's Stats HUD has a third
+setting, Detailed. It shows each second the path (Tailscale, LAN, Direct
+P2P, Relay, with candidate types), RTT, loss, fps, Mbps, dropped frames, the
+Mac's encode time, jitter buffer and decode time per frame, the input
+channels' send backlog, and a rough video delay after capture (encode +
+RTT/2 + receive-to-decoded). Path changes are recorded. "Copy performance"
+copies min / avg / max for the last minute, to compare the Tailscale page
+with the remote one. Mac-side sender numbers beyond encode time (Mac RTT,
+NACKs, target bitrate) need trace mode and are not shown.
 
 ## 9. Open items
 

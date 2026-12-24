@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { copyTextToClipboard } from './clipboard-data.js';
 import { getLanguage, localizeError, t } from './i18n.js';
 import { formatNetworkPath } from './panels.js';
+import { createPerfTracker, formatPerfLines } from './perf-stats.js';
 
 export const $ = (id) => document.getElementById(id);
 
@@ -195,6 +196,10 @@ export function initOverlay({
   let hudPath = '';
   let hudPathSession = null;
   let hudPathFetchedAt = 0;
+  // Detailed HUD (performance): tracker of the last minute, Mac encode time.
+  const perf = createPerfTracker();
+  let perfSession = null;
+  let hudEncodeMs = null;
   const statsListeners = new Set();
   let latestStats = null;
   const weakNet = createWeakNetworkDetector();
@@ -343,6 +348,7 @@ export function initOverlay({
     const hud = $('statsHud');
     const showHud = Boolean(getPrefs()?.hud);
     hud.hidden = !showHud;
+    hud.classList.toggle('detail', showHud && Boolean(getPrefs()?.hudDetail));
     if (showHud) {
       $('statsHudText').textContent = t('hud.connecting');
       $('statsHudDot').className = 'hudDot';
@@ -386,13 +392,14 @@ export function initOverlay({
       }
       if (curSession.id) {
         const nowMs = Date.now();
-        if (hudPathSession !== curSession || nowMs - hudPathFetchedAt >= 5000) {
+        if (hudPathSession !== curSession || nowMs - hudPathFetchedAt >= (getPrefs()?.hudDetail ? 2000 : 5000)) {
           hudPathSession = curSession;
           hudPathFetchedAt = nowMs;
           api('/api/sessions/' + encodeURIComponent(curSession.id) + '/stats')
             .then((rec) => {
               if (getCurrent() !== curSession) return;
               hudPath = rec.networkPath || '';
+              hudEncodeMs = Number.isFinite(Number(rec.avgEncodeMs)) ? Number(rec.avgEncodeMs) : null;
               setRevealRelayState(hudPath);
             })
             .catch(() => {});
@@ -404,6 +411,19 @@ export function initOverlay({
         latestStats = { session: curSession, report, at: performance.now() };
         recordRtcStats?.(report, curSession.pc);
         notifyStats(curSession, report, null);
+        let perfNow = null;
+        if (getPrefs()?.hud && getPrefs()?.hudDetail) {
+          if (perfSession !== curSession) {
+            perf.reset();
+            perfSession = curSession;
+            hudEncodeMs = null;
+          }
+          const queued = (curSession.channels || []).reduce((n, c) => n + (c?.readyState === 'open' ? c.bufferedAmount || 0 : 0), 0);
+          const before = perf.pathChanges.length;
+          perfNow = perf.sample(report, { inputQueueBytes: queued, encodeMs: hudEncodeMs });
+          const changes = perf.pathChanges;
+          if (changes.length > before) console.info('TailRemote: network path changed', changes[changes.length - 1]);
+        }
         let videoIn, codec, pair;
         for (const s of report.values()) {
           if (s.type === 'inbound-rtp' && s.kind === 'video') videoIn = s;
@@ -464,6 +484,9 @@ export function initOverlay({
           }
         }
         if (!getPrefs()?.hud) return;
+        if (getPrefs()?.hudDetail && perfNow) {
+          $('statsHudText').textContent = formatPerfLines(perfNow).join('\n');
+        } else {
         const relayLabel = hudPath.startsWith('relay:') ? formatNetworkPath(hudPath) : null;
         const parts = [
           codec?.mimeType ? codec.mimeType.split('/')[1]?.toUpperCase() : null,
@@ -474,6 +497,7 @@ export function initOverlay({
           lossPct >= 0.1 ? t('hud.loss', { pct: lossPct.toFixed(1) }) : t('hud.loss', { pct: '0' }),
         ].filter(Boolean);
         $('statsHudText').textContent = parts.join(' · ') || t('hud.waiting');
+        }
         const state =
           (rtt !== null && rtt >= 100) || lossPct >= 3
             ? 'err'
@@ -699,5 +723,6 @@ export function initOverlay({
     showAuth,
     subscribeRtcStats,
     getLatestRtcStats,
+    getPerfSummary: () => perf.summary('TailRemote performance (' + location.host + ')'),
   };
 }

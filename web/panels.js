@@ -58,6 +58,7 @@ export function installPanels({
   refreshHud,
   subscribeRtcStats,
   getLatestRtcStats,
+  getPerfSummary,
   scheduleHide,
   clearHideTimer,
   onHostUpdate,
@@ -549,6 +550,7 @@ export function installPanels({
       refreshHud,
       subscribeRtcStats,
       getLatestRtcStats,
+      getPerfSummary,
       closePanel,
       showToast,
     });
