@@ -6,8 +6,10 @@
 //    microphone and read what TailRemote wrote.
 //  - "TailRemote Microphone Feed" (output only, hidden): TailRemote finds it
 //    by its UID and plays the viewer's microphone into it.
-// Neither can become a default device, so macOS never routes other sound
-// here. 48 kHz mono 32-bit float on both sides; no conversion inside.
+// The microphone may be the default input (TailRemote makes it so while the
+// remote microphone is on, and puts the old one back); neither is ever a
+// default output or system-sound device, so macOS never routes sound here.
+// 48 kHz mono 32-bit float on both sides; no conversion inside.
 //
 // TailRemote installs the built bundle into /Library/Audio/Plug-Ins/HAL on
 // request (one administrator password) and can remove it again.
@@ -151,7 +153,7 @@ aspl::StreamParameters MonoFloat(aspl::Direction direction)
     return params;
 }
 
-aspl::DeviceParameters DeviceParams(const char* name, const char* uid)
+aspl::DeviceParameters DeviceParams(const char* name, const char* uid, bool canBeDefault)
 {
     aspl::DeviceParameters params;
     params.Name = name;
@@ -160,7 +162,7 @@ aspl::DeviceParameters DeviceParams(const char* name, const char* uid)
     params.ModelUID = "TailRemoteMic";
     params.SampleRate = kSampleRate;
     params.ChannelCount = 1;
-    params.CanBeDefault = false;
+    params.CanBeDefault = canBeDefault;
     params.CanBeDefaultForSystemSounds = false;
     return params;
 }
@@ -171,12 +173,12 @@ std::shared_ptr<aspl::Driver> CreateDriver()
         std::make_shared<aspl::Tracer>(aspl::Tracer::Mode::Noop));
 
     auto mic = std::make_shared<aspl::Device>(
-        context, DeviceParams("TailRemote Microphone", "TailRemoteMic_Input"));
+        context, DeviceParams("TailRemote Microphone", "TailRemoteMic_Input", true));
     mic->AddStreamWithControlsAsync(MonoFloat(aspl::Direction::Input));
     mic->SetIOHandler(std::make_shared<MicHandler>());
 
     auto feed = std::make_shared<aspl::Device>(
-        context, DeviceParams("TailRemote Microphone Feed", "TailRemoteMic_Feed"));
+        context, DeviceParams("TailRemote Microphone Feed", "TailRemoteMic_Feed", false));
     feed->AddStreamAsync(MonoFloat(aspl::Direction::Output));
     feed->SetIOHandler(std::make_shared<FeedHandler>());
     feed->SetIsHidden(true);

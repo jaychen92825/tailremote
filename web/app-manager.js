@@ -495,6 +495,18 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       }, false), false, install ? 'mic' : 'close', true);
       row.append(button);
       footer.append(row);
+      if (mic.installed) {
+        const label = el('label', null, 'appFollow');
+        const check = el('input');
+        check.type = 'checkbox';
+        check.checked = mic.autoDefault !== false;
+        check.onchange = () => act(null, async () => {
+          mic = await api('/api/mic/auto-default', 'POST', { enabled: check.checked });
+        }, false);
+        label.title = t('mic.autoDefaultHint');
+        label.append(check, el('span', t('mic.autoDefault')));
+        footer.append(label);
+      }
     }
     if (!footer.childElementCount) footer.append(el('div', t('apps.empty'), 'appEmpty'));
   }

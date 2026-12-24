@@ -68,6 +68,76 @@ final class PlatformRemoteMic {
         engine?.stop()
         engine = nil
         buffer.reset()
+        Self.restoreDefaultInput()
+    }
+
+    // MARK: Default input
+
+    // While the remote microphone is on, TailRemote Microphone is the Mac's
+    // default input, so apps that follow the system choice use it without
+    // anyone picking it; the input that was the default before is put back
+    // when it stops (the viewer turns it off, the session ends, 3 seconds
+    // without sound, TailRemote quits). The old device's UID is kept in the
+    // user defaults until then, so a crash is put right on the next launch.
+    // Apps that picked a microphone themselves keep their own choice.
+    private static let autoDefaultKey = "remoteMicAutoDefault"
+    private static let previousDefaultKey = "remoteMicPreviousDefaultInput"
+    static let inputUID = "TailRemoteMic_Input"
+
+    /// Settings switch, on unless turned off.
+    static var autoDefault: Bool {
+        get { UserDefaults.standard.object(forKey: autoDefaultKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: autoDefaultKey) }
+    }
+
+    private func claimDefaultInput() {
+        guard Self.autoDefault, let mic = Self.device(uid: Self.inputUID) else { return }
+        guard let current = Self.defaultInput(), current != mic else { return }
+        if UserDefaults.standard.string(forKey: Self.previousDefaultKey) == nil,
+           let uid = Self.uid(of: current) {
+            UserDefaults.standard.set(uid, forKey: Self.previousDefaultKey)
+        }
+        Self.setDefaultInput(mic)
+    }
+
+    /// Puts the input that was the default before back, if TailRemote
+    /// Microphone is still the default (the user may have chosen another).
+    static func restoreDefaultInput() {
+        guard let saved = UserDefaults.standard.string(forKey: previousDefaultKey) else { return }
+        UserDefaults.standard.removeObject(forKey: previousDefaultKey)
+        guard let mic = device(uid: inputUID), defaultInput() == mic,
+              let previous = device(uid: saved) else { return }
+        setDefaultInput(previous)
+    }
+
+    private static func defaultInput() -> AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var device = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr,
+              device != kAudioObjectUnknown else { return nil }
+        return device
+    }
+
+    private static func setDefaultInput(_ device: AudioDeviceID) {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var id = device
+        AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil,
+                                   UInt32(MemoryLayout<AudioDeviceID>.size), &id)
+    }
+
+    private static func uid(of device: AudioDeviceID) -> String? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceUID,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var uid: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &uid) == noErr, let uid else { return nil }
+        return uid.takeRetainedValue() as String
     }
 
     private func start() {
@@ -90,6 +160,7 @@ final class PlatformRemoteMic {
             return
         }
         self.engine = engine
+        claimDefaultInput()
         idleTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -118,11 +189,14 @@ final class PlatformRemoteMic {
 
     /// The plug-in's hidden feed device, found by its UID (hidden devices are
     /// left out of the device list).
-    private static func feedDevice() -> AudioDeviceID? {
+    private static func feedDevice() -> AudioDeviceID? { device(uid: feedUID) }
+
+    /// A device by its UID, hidden ones included.
+    private static func device(uid deviceUID: String) -> AudioDeviceID? {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
-        var uid = feedUID as CFString
+        var uid = deviceUID as CFString
         var device = AudioDeviceID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         let status = withUnsafeMutablePointer(to: &uid) { uidPtr in

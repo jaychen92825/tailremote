@@ -89,6 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == AEKeyword(keyAELaunchedAsLogInItem)
         // Open TailRemote again if it ends without being quit (see AppRelaunch).
         if !uiTestMode && !CommandLine.arguments.contains("--headless") { AppRelaunch.start() }
+        // A crash while the remote microphone was the default input: put the old one back.
+        PlatformRemoteMic.restoreDefaultInput()
         // Control-Option-Command-Escape on the Mac's own keyboard gives the
         // screen back (cover off, main display back) if a viewer left without
         // the Mac noticing.
@@ -258,6 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         AppRelaunch.markQuitOnPurpose()
+        PlatformRemoteMic.shared.stop()
         #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
         let uiTestMode = UITestHarness.isEnabled(CommandLine.arguments)
         #else
