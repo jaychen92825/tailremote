@@ -173,6 +173,9 @@ typedef struct tailrtc_sdp_answer_params_s {
     uint16_t local_port;
     const char *const *host_ips;
     size_t host_ip_count;
+    /* Server-reflexive candidate from tailrtc_gather_srflx(), or empty. */
+    const char *srflx_ip;
+    uint16_t srflx_port;
 } tailrtc_sdp_answer_params_t;
 
 int tailrtc_sdp_parse_offer(const char *sdp, tailrtc_sdp_offer_t *out);
@@ -500,6 +503,9 @@ struct tailrtc_s {
     tailrtc_sock_t sock;
     int is_dual_stack;
     uint16_t local_port;
+    char srflx_ip[64];
+    uint16_t srflx_port;
+    char selected_peer[80]; /* "ip:port" of the active ICE peer; guarded by stats_lock */
 #if defined(_WIN32)
     tailrtc_sock_t wake_sock;
 #else

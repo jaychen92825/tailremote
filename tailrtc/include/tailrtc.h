@@ -167,9 +167,32 @@ int tailrtc_send_audio_packet(tailrtc_t *rtc,
 int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *frame);
 
 /*
+ * Optional, for connections across the internet (off unless called): asks a
+ * STUN server, from the session's own UDP socket, which public address and
+ * port the NAT gave it, and adds that as a server-reflexive candidate to the
+ * answer. Call after tailrtc_create() and before tailrtc_handle_offer()
+ * (the I/O thread isn't running yet). Blocks up to timeout_ms.
+ * Returns 0 and fills out_ip/out_port on success, negative on failure.
+ */
+int tailrtc_gather_srflx(tailrtc_t *rtc,
+                         const char *stun_host,
+                         uint16_t stun_port,
+                         int timeout_ms,
+                         char *out_ip,
+                         size_t out_ip_cap,
+                         uint16_t *out_port);
+
+/*
  * Copies current transport statistics into *out. Thread-safe.
  */
 void tailrtc_get_stats(tailrtc_t *rtc, tailrtc_stats_t *out);
+
+/*
+ * Copies the active ICE peer as "ip:port" (IPv4-mapped addresses shown as
+ * IPv4) into out, or "" before ICE has picked one. For diagnostics: lets the
+ * host tell LAN, Tailscale and public (P2P) paths apart.
+ */
+void tailrtc_get_selected_peer(tailrtc_t *rtc, char *out, size_t out_cap);
 
 /*
  * Returns the bound local UDP port (host byte order), or 0 if invalid.

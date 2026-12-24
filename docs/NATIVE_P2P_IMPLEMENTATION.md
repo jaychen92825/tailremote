@@ -1,0 +1,236 @@
+# Native P2P connectivity (no Tailscale required)
+
+Living document for the work on `feature/native-p2p-connectivity`. Any agent
+picking this up should read it first and keep it current: decisions, progress,
+test records and open items. Targets, measured results and guesses are labelled
+as such.
+
+Branches:
+- `feature/touch-screen-fit`: current product branch (base of this work, f38ea76).
+- `poc/p2p-stun`: throw-away proof of concept (ea001c0, c1dca5b). Only verified
+  pieces are brought over, by hand, never by merging the branch.
+- `feature/native-p2p-connectivity`: this work.
+
+## 1. Baseline: real-network result (measured, 2026-12-24, PoC c1dca5b)
+
+One successful run, by the user, with the one-tap PoC (signaling over
+Tailscale, Tailscale candidates removed on both sides, then Tailscale switched
+off on the phone):
+
+| Item | Measured |
+|---|---|
+| Phone / network | Xiaomi 15 Ultra, Singtel prepaid 4G (cellular) |
+| Mac | home LAN behind NAT, not on the same network as the phone |
+| ICE state | connected |
+| Time to open DataChannel after answer | 0.44 s |
+| ICE RTT / data round trip (median) | 68.0 ms / 71.8 ms |
+| Selected pair | srflx -> srflx, no relay, not Tailscale, not LAN |
+| Messages before Tailscale off | phone sent 33, Mac got 32, echoes 32, Mac sent 33 |
+| After Tailscale off | phone sent 24, Mac got 23, echoes 23, Mac sent 23 |
+
+What this shows: TailRTC as ICE-controlled peer, plus one STUN srflx candidate,
+can hole-punch to a carrier-NATed phone and keep the path after Tailscale goes
+away. What it doesn't show: success rates across networks, video over this
+path, long sessions, network changes. Earlier manual copy-paste attempts failed
+because the exchange took too long (mappings/consent expire) and a trimmed SDP
+was involved; every later test must use full SDP and automatic signaling.
+
+Mac-side log for this run: not collected yet (open item).
+
+## 2. Architecture review (feature/touch-screen-fit at f38ea76)
+
+### What already exists and is reused as is
+
+- **TailRTC** (`tailrtc/`, pure C, included into `macos/Sources/CTailRTC` via
+  one-line shims): ICE-lite-style controlled side that also sends its own STUN
+  checks to every offered candidate and accepts peer-reflexive peers; DTLS
+  (mbedTLS) with fingerprint check; SCTP DataChannels; RTP/RTCP, H.264/H.265,
+  Opus, TWCC/BWE. `tailscale_only` already gates peers (Tailscale-only for the
+  Tailscale path, off for Direct Network).
+- **Media session per offer**: `POST /api/offer` -> `HostController.handleOffer`
+  -> `MediaEngine.answer` -> `TailRTCBackend` (one TailRTC instance per viewer
+  session, input and mouse DataChannels inside it).
+- **HTTP host** (`Server.swift`, `TailHTTP.swift`): one `response(to:)` path for
+  static files and `/api/*`, with three auth contexts today: local (loopback +
+  secret), Tailscale Serve (identity from tailscaled), Direct Network (LAN/VPN,
+  token cookie, rate limited).
+- **Viewer** (`web/`): every API call goes through `api()` in `web/api.js`
+  (including `/api/offer`); a few direct `fetch` calls (file upload/download,
+  i18n JSON, overlay) and `<img src="/api/apps/icon...">`.
+- **Device approval UX**: passkey-unlock allow list (new device waits until
+  someone at the Mac presses Allow; Deny default; Remove in menu) - the same
+  pattern is reused for remote pairing.
+- **Bonjour** (`_tailremote._tcp`) for LAN discovery of Direct Network.
+
+### What was missing
+
+| Need | State |
+|---|---|
+| Public (srflx) candidate in TailRTC answers | **Added** (`tailrtc_gather_srflx`, from the PoC) |
+| Diagnostic: which path ICE picked | **Added** (`tailrtc_get_selected_peer`) |
+| Signaling reachable without Tailscale | Missing -> new signaling service (section 5) |
+| Device identity for remote, bound to DTLS | Missing -> section 4 |
+| A way to reach `/api/*` without an HTTP path to the Mac | Missing -> API tunnel over DataChannel (D2) |
+| A way to load the viewer without an HTTP path to the Mac | Missing -> bootstrap page + service worker (D3) |
+| ICE restart / network change recovery | Missing (TailRTC accepts re-offers via `tailrtc_renegotiate_offer`; restart flow to be built) |
+| TURN / relay fallback | Missing (Phase 5, only after measuring P2P success rates) |
+
+## 3. Design decisions
+
+**D1 - Two ICE sessions: control + media.** Remote mode first opens a small
+data-only TailRTC session (the "control session", the same shape as the PoC)
+through the signaling service. Everything the viewer does then runs through it,
+including the existing `POST /api/offer`, which creates the usual media session.
+The media session's answer also carries a srflx candidate, so it hole-punches
+on its own. Why: zero change to the media pipeline and the viewer's session
+code; the control session is also what keeps the connection independent of the
+signaling server once it is up. Cost: one more ICE/DTLS handshake (~0.5 s in the
+baseline) per viewer session.
+
+**D2 - HTTP over the control DataChannel.** The Mac side feeds tunneled requests
+into the existing `HostHTTPServer.response(to:)` / `HostController.handle`, with
+a new auth context "remote peer" (paired device id). Upper layers (video, audio,
+touch, keyboard, windows, apps, mic, clipboard, files) don't know which path
+they're on. Frames are binary with a request id, so concurrent requests and
+large bodies (uploads, downloads, icons) are chunked under the 256 KB SCTP
+message limit.
+
+**D3 - Viewer delivery: bootstrap page + service worker, app code from the Mac.**
+Without Tailscale the phone can't load the viewer from the Mac over HTTP. The
+signaling host serves only a small bootstrap (connect page, pairing, service
+worker) over HTTPS. The bootstrap opens the control session and loads the real
+viewer in a same-origin iframe; the service worker answers every request from
+that iframe (`/`, `*.js`, `/api/*`, icons) by forwarding it through the page to
+the tunnel. Result: the viewer code and data come from the Mac itself, over a
+DTLS session whose fingerprint was signed by the paired Mac key; the hosting
+server can't swap the viewer. Remaining trust in the host: the bootstrap code
+itself (it holds the phone key). Mitigations: tiny, auditable bootstrap;
+self-hostable; Subresource Integrity on its own scripts; a native client later
+removes this entirely. The HTTPS origin also gives the viewer a secure context
+(microphone, clipboard, passkeys) without Tailscale certificates.
+
+**D4 - Identity and pairing (security P0).**
+- Mac: P-256 signing key (CryptoKit, private key in the login Keychain).
+  `macId` = base64url(SHA-256(public key))[0..22].
+- Phone: P-256 key from WebCrypto, generated non-extractable, kept in IndexedDB
+  of the bootstrap origin.
+- Pairing: the Mac shows a QR / link with `signalURL`, `macId`, Mac public key
+  and a one-time pairing secret (128-bit, 5 minutes, single use). The phone
+  proves knowledge of the secret (HMAC over its public key and a server-relayed
+  nonce) and sends its public key; the Mac asks "Allow <device>?" (Deny is the
+  default, like the unlock allow list) and stores the phone key. Brute force:
+  the secret is never sent, attempts are rate limited per macId on the server
+  and by the Mac (5 failures -> pairing closed).
+- Every connect: the phone's offer envelope is signed (phone key) over
+  {macId, phoneId, sessionNonce, timestamp, SHA-256(offer SDP)}; the Mac checks
+  the signature, the paired list, a 60 s timestamp window and nonce replay. The
+  Mac's answer envelope is signed (Mac key) over the same nonce and
+  SHA-256(answer SDP), which contains the DTLS fingerprint; the phone checks it
+  against the pinned Mac key before `setRemoteDescription`. So the signaling
+  server can't man-in-the-middle the DTLS session.
+- Revocation: remove the phone on the Mac (menu), effective immediately for new
+  sessions and kills its live sessions.
+- No HTTP endpoint of the Mac is ever exposed to the internet; the Mac only
+  makes an outbound WebSocket to the signaling server.
+
+**D5 - Signaling service: dumb, replaceable relay.** It routes small JSON
+messages between a Mac (connected by outbound WebSocket, registered by proving
+its key) and phones asking for that `macId`. It never sees secrets it could
+use: offers/answers are signed end to end, pairing secrets are never sent. State
+is per-connection only (who is online); no database. Reference implementation:
+`signaling/` (Node, no dependencies) for local runs and self-hosting; a
+Cloudflare Workers + Durable Objects adapter can be added over the same core
+module. Public STUN servers are configurable and not treated as an SLA.
+
+**D6 - Feature flag.** `nativeP2PEnabled` (Mac setting, default off) and a
+signaling URL setting. Existing Tailscale, Direct Network and local paths are
+untouched.
+
+## 4. Signaling protocol (v1)
+
+JSON text frames over WebSocket at `/v1/ws`. All ids are base64url.
+
+Mac:
+- `-> {t:"hello", role:"mac", v:1}`; `<- {t:"challenge", nonce}`;
+  `-> {t:"auth", pub, sig}` (sig over `"tr-sig-v1|mac-auth|" + nonce`);
+  `<- {t:"ready", macId}`.
+Phone:
+- `-> {t:"hello", role:"phone", v:1}`; `<- {t:"challenge", nonce}`;
+  `-> {t:"connect", macId, pub, sig}` (sig over `"tr-sig-v1|phone-auth|" + nonce + "|" + macId`);
+  `<- {t:"ready", peer}` if that Mac is online, else `{t:"error", code:"offline"}`.
+Both:
+- `{t:"msg", to, body}` relays `body` to the other side as `{t:"msg", from, body}`.
+  A phone can only address its Mac; a Mac only phones connected to it.
+- `{t:"ping"}` / `{t:"pong"}`; server closes idle sockets after 90 s.
+
+End-to-end bodies (inside `msg`, the server doesn't parse them): `pair-req`,
+`pair-ok`, `pair-denied`, `offer`, `answer`, `error`, each signed as in D4.
+
+Limits (server): 16 KB per frame, 30 frames / 10 s per socket, 20 phone
+connects / minute per macId, 1 Mac socket per macId (newest wins).
+
+## 5. Signaling hosting: options and cost (estimates, not measured)
+
+Assumptions per active user (one Mac + one phone): the Mac keeps one WebSocket
+open 24/7 with one application ping per minute (WebSocket protocol pings would
+be cheaper); 10 connects a day, ~10 relayed messages each; Mac reconnects ~5
+times a day. => about 1,600 incoming messages + ~15 connections per day.
+Cloudflare bills incoming WebSocket messages 20:1 and creating a connection as
+one request.
+
+Prices used (Cloudflare docs, read 2026-12-24): Workers Free 100,000 requests a
+day; Workers Paid $5/month incl. 10M requests then $0.30/M. Durable Objects
+Free 100,000 requests and 13,000 GB-s a day (SQLite backend only); Paid 1M
+requests/month then $0.15/M, 400,000 GB-s/month then $12.50/M GB-s; hibernated
+WebSockets accrue no duration. Duration per user is the most uncertain number:
+assumed 128 MB x 50 ms per event x 1,600 events/day = ~10 GB-s/day.
+
+| Users | Cloudflare Workers + DO (est. / month) | Small VPS self-host (est.) |
+|---|---|---|
+| 100 | $0 (inside free daily limits) | ~$5 (1 small VM) |
+| 1,000 | ~$5 (free requests limit is close, Paid plan) | ~$5 |
+| 10,000 | ~$45 | ~$10-20 (one 2-4 GB VM; ~10k idle sockets) |
+| 100,000 | ~$430 (duration dominates; less with protocol pings) | ~$40-80 (2-3 VMs + LB) plus ops time |
+
+Bootstrap static files are free on Workers static assets or any static host.
+
+Relay (TURN) is a different order of magnitude and why P2P comes first:
+Cloudflare Realtime TURN 1,000 GB/month free then $0.05/GB. A remote desktop
+stream at ~5 Mbps is ~2.25 GB/hour; e.g. 10,000 users x 10% needing relay x 20
+h/month = 45,000 GB = ~$2,200/month. Decide only after measuring real P2P
+success rates (Phase 5).
+
+## 6. Phases and progress
+
+- [x] Phase 0: architecture review, this document.
+- [x] TailRTC: optional srflx candidate (`tailrtc_gather_srflx`) + unit test
+      `test_srflx` (fake STUN server, answer line).
+- [x] TailRTC: `tailrtc_get_selected_peer` for path diagnostics.
+- [ ] Phase 1: repeated-connection test (>= 10 runs), stats (success, setup
+      time, RTT, loss, reconnect), long runs (5/15/30 min), Wi-Fi <-> 4G
+      switch, video over the P2P path. Needs the user's phone.
+- [ ] Phase 2: signaling service (`signaling/`), local + self-host, tests.
+- [ ] Phase 3: Mac integration (identity, pairing, signaling client, control
+      session, API tunnel, srflx on media sessions for remote), behind flag.
+- [ ] Phase 3: bootstrap page + service worker + tunnel client.
+- [ ] Phase 4: pairing UX (QR), connection status / diagnostics view.
+- [ ] Phase 5: test matrix (NAT types, enterprise / hotel Wi-Fi, IPv6, other
+      carriers, CN <-> overseas) and relay decision.
+
+## 7. Test records
+
+| Date | What | Result |
+|---|---|---|
+| 2026-12-24 | `test_srflx`, `test_sdp`, `test_stun`, `test_sctp` (Linux, OpenSSL backend) | pass |
+| 2026-12-24 | PoC CLI + aiortc client, local network: DataChannel both ways, selected peer reported | pass |
+| 2026-12-24 | Real 4G, PoC c1dca5b (user) | pass, see section 1 |
+
+`test_session` / `test_session_dualstack` abort in the Linux sandbox at socket
+creation on the base commit too (environment, not this change).
+
+## 8. Open items
+
+- Collect the Mac-side log for the baseline run.
+- Swift code in this branch is not compiled in the sandbox (no Swift
+  toolchain); it must be built on the Mac with the usual command.
+- Bundle size: record before/after for each phase (TailRTC change: +~2 KB code).

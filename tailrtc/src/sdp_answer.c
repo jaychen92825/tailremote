@@ -228,6 +228,19 @@ static int append_candidates_once(char *buf,
                 return -1;
             }
         }
+        if (params->srflx_ip && params->srflx_ip[0] != '\0' && params->srflx_port != 0) {
+            const char *raddr = (params->host_ip_count > 0 && params->host_ips[0]) ? params->host_ips[0] : "0.0.0.0";
+            if (append_fmt(buf, cap, pos,
+                           "a=candidate:%zu 1 udp %u %s %u typ srflx raddr %s rport %u generation 0\r\n",
+                           params->host_ip_count + 1,
+                           1686052607u,
+                           params->srflx_ip,
+                           (unsigned)params->srflx_port,
+                           raddr,
+                           (unsigned)answer_port) != 0) {
+                return -1;
+            }
+        }
     }
     return append_fmt(buf, cap, pos, "a=end-of-candidates\r\n");
 }

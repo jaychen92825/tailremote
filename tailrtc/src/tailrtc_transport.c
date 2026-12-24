@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <string.h>
+#include <stdio.h>
 #if !defined(_WIN32)
 #include <poll.h>
 #include <sys/select.h>
@@ -110,11 +111,32 @@ static int set_active_peer(tailrtc_t *rtc, const struct sockaddr_storage *peer, 
     rtc->remote_addr = *peer;
     rtc->remote_addr_len = peer_len;
     rtc->has_remote_addr = 1;
-    if (peer_changed && !atomic_load_explicit(&rtc->dtls_connected, memory_order_acquire)) {
+    if (peer_changed) {
+        char ip[64] = {0};
+        unsigned port = 0;
+        if (peer->ss_family == AF_INET6) {
+            const struct sockaddr_in6 *a6 = (const struct sockaddr_in6 *)peer;
+            static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+            if (memcmp(a6->sin6_addr.s6_addr, mapped, 12) == 0) {
+                inet_ntop(AF_INET, &a6->sin6_addr.s6_addr[12], ip, sizeof(ip));
+            } else {
+                inet_ntop(AF_INET6, &a6->sin6_addr, ip, sizeof(ip));
+            }
+            port = ntohs(a6->sin6_port);
+        } else if (peer->ss_family == AF_INET) {
+            const struct sockaddr_in *a4 = (const struct sockaddr_in *)peer;
+            inet_ntop(AF_INET, &a4->sin_addr, ip, sizeof(ip));
+            port = ntohs(a4->sin_port);
+        }
         tailrtc_mutex_lock(&rtc->stats_lock);
-        rtc->rtt_ms = 0.0;
+        snprintf(rtc->selected_peer, sizeof(rtc->selected_peer), "%s:%u", ip, port);
+        if (!atomic_load_explicit(&rtc->dtls_connected, memory_order_acquire)) {
+            rtc->rtt_ms = 0.0;
+        }
         tailrtc_mutex_unlock(&rtc->stats_lock);
-        rtc->io_rtt_ms = 0.0;
+        if (!atomic_load_explicit(&rtc->dtls_connected, memory_order_acquire)) {
+            rtc->io_rtt_ms = 0.0;
+        }
     }
     return 0;
 }
