@@ -3,7 +3,8 @@
 // fields are kept (never keys, signatures, nonces, pairing secrets or links).
 const SAFE_KEYS = new Set(['error', 'code', 'reason', 'wsState', 'conn', 'transport', 'role', 'ms', 'url', 'sawError',
   'online', 'rttMs', 'kind', 'serverCode', 'mac', 'count', 'value', 'wasClean', 'version', 'name',
-  'keyType', 'extractable', 'usages', 'schema', 'id', 'signs']);
+  'keyType', 'extractable', 'usages', 'schema', 'id', 'signs',
+  'path', 'status', 'bytes', 'contentType', 'frameHeader']);
 
 const zh = /^zh/i.test(globalThis.navigator?.language || '');
 const LABELS = {
@@ -34,6 +35,12 @@ const LABELS = {
   'offer-send': ['Connection offer delivered', '连接请求已送达'],
   answer: ['Answer from the Mac', 'Mac 的回复'],
   'dc-open': ['Direct channel open', '直连通道已打开'],
+  'sw-ready': ['Page helper (service worker) ready', '页面组件（Service Worker）就绪'],
+  'viewer-load': ['Loading the remote desktop page', '加载远程桌面页面'],
+  'viewer-request': ['Remote desktop page from the Mac', 'Mac 返回的远程桌面页面'],
+  'viewer-resource': ['Page resource from the Mac', 'Mac 返回的页面资源'],
+  'viewer-ready': ['Remote desktop page shown', '远程桌面页面已显示'],
+  'viewer-error': ['Error inside the remote desktop page', '远程桌面页面内部出错'],
 };
 
 export function label(step) {

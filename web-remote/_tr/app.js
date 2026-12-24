@@ -62,28 +62,86 @@ async function start(mac) {
   if (live) return;
   freshDiag();
   showRetry('', null);
+  const log = (step, st, detail) => diag.log(step, st, detail);
+  let conn = null;
+  let stopBridge = null;
   try {
-    const conn = await connect(mac, (s) => status(s), (step, st, detail) => diag.log(step, st, detail));
-    const stopBridge = await startBridge(conn.tunnel);
-    live = { ...conn, stopBridge, mac };
+    conn = await connect(mac, (s) => status(s), log);
+    stopBridge = await startBridge(conn.tunnel, log);
     const info = await pathInfo(conn.pc);
+    status(tr('Connected. Loading the remote desktop…', '已连接，正在加载远程桌面…'));
+    // The connect screen stays up, with its diagnostics, until the viewer
+    // page has really loaded in the frame.
+    await loadViewer();
+    live = { ...conn, stopBridge, mac };
     status('');
-    showViewer(info, conn.setupMs);
+    revealViewer(info, conn.setupMs);
     conn.pc.addEventListener('connectionstatechange', () => {
       if (conn.pc.connectionState === 'failed' || conn.pc.connectionState === 'closed') disconnected(tr('The connection to the Mac ended.', '和 Mac 的连接断开了。'));
     });
   } catch (error) {
+    resetViewer();
+    stopBridge?.();
+    conn?.pc?.close();
     failed(error);
     showRetry(tr('Try again', '重试'), () => start(mac));
     if (deviceKeyNotice()) status(deviceKeyNotice(), true);
   }
 }
 
-function showViewer(info, setupMs) {
-  $('home').style.display = 'none';
+/**
+ * Loads the TailRemote page from the Mac into the (still hidden) frame and
+ * checks that it really rendered: a frame the browser refused, an error page
+ * or a page without the viewer counts as a failure, with the reason logged.
+ */
+function loadViewer(timeoutMs = 25_000) {
   const frame = $('viewer');
-  frame.style.display = 'block';
-  frame.src = '/';
+  const started = Date.now();
+  diag.log('viewer-load', 'pending', {});
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (error, detail = {}) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      frame.removeEventListener('load', onLoad);
+      diag.log(error ? 'viewer-load' : 'viewer-ready', error ? 'failed' : 'ok', { ms: Date.now() - started, ...detail });
+      if (error) reject(error); else resolve();
+    };
+    const timer = setTimeout(() => done(new Error(tr('The remote desktop page did not load in time.', '远程桌面页面加载超时。')), { reason: 'timeout' }), timeoutMs);
+    const onLoad = () => {
+      let doc = null;
+      try { doc = frame.contentDocument; } catch { doc = null; }
+      // A leftover about:blank load from the last attempt: wait for the real one.
+      if (doc && doc.URL === 'about:blank') return;
+      // A frame Chrome refused (for example X-Frame-Options) is an error
+      // page from another origin: its document can't be read here.
+      if (!doc || doc.location.origin !== location.origin) {
+        done(new Error(tr('The browser refused to show the remote desktop page.', '浏览器拒绝显示远程桌面页面。')), { reason: 'frame blocked by the browser' });
+        return;
+      }
+      if (!doc.getElementById('screen')) {
+        const text = (doc.body?.innerText || '').trim().slice(0, 120);
+        done(new Error(tr('The Mac answered, but not with the remote desktop page.', 'Mac 有回应，但返回的不是远程桌面页面。')), { reason: 'page without the viewer', value: text });
+        return;
+      }
+      try {
+        frame.contentWindow.addEventListener('error', (e) => diag.log('viewer-error', 'failed', { error: e.message }), { once: true });
+      } catch {}
+      done(null, { value: doc.title || '' });
+    };
+    frame.addEventListener('load', onLoad);
+    // Laid out at full size so the page measures the real screen, but not
+    // shown or touchable until it has loaded.
+    frame.style.visibility = 'hidden';
+    frame.style.display = 'block';
+    frame.src = '/';
+  });
+}
+
+function revealViewer(info, setupMs) {
+  $('home').style.display = 'none';
+  $('viewer').style.visibility = 'visible';
   const badge = $('badge');
   if (info) {
     badge.textContent = `${info.kind}${info.rttMs != null ? ' · ' + info.rttMs + ' ms' : ''} · ${(setupMs / 1000).toFixed(1)} s`;
@@ -93,14 +151,20 @@ function showViewer(info, setupMs) {
   console.info('TailRemote remote path', info, 'setup ms', setupMs);
 }
 
+function resetViewer() {
+  const frame = $('viewer');
+  frame.style.display = 'none';
+  frame.style.visibility = 'hidden';
+  frame.src = 'about:blank';
+  $('home').style.display = '';
+}
+
 function disconnected(message) {
   if (!live) return;
   live.stopBridge();
   live.pc.close();
   live = null;
-  $('viewer').style.display = 'none';
-  $('viewer').src = 'about:blank';
-  $('home').style.display = '';
+  resetViewer();
   status(message, true);
   render();
 }

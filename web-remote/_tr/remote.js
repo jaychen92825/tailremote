@@ -273,29 +273,85 @@ export async function pathInfo(pc) {
     rttMs: pair.currentRoundTripTime != null ? Math.round(pair.currentRoundTripTime * 1000) : null };
 }
 
-/** Lets the service worker hand the viewer frame's requests to the tunnel. */
-export async function startBridge(tunnel) {
+/**
+ * Lets the service worker hand the viewer frame's requests to the tunnel.
+ * log(step, status, detail) gets the worker check and, for the frame's page
+ * load and any failed request, what the Mac answered (path without query).
+ */
+export async function startBridge(tunnel, log = () => {}) {
   if (!('serviceWorker' in navigator)) throw new Error(tr('This browser can\'t run the remote viewer (no service workers)', '这个浏览器不支持远程查看（没有 Service Worker）'));
-  await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-  if (!navigator.serviceWorker.controller) {
-    await new Promise((ok) => navigator.serviceWorker.addEventListener('controllerchange', ok, { once: true }));
+  const t0 = Date.now();
+  const sw = navigator.serviceWorker;
+  let reg;
+  try {
+    reg = await sw.register('/sw.js', { scope: '/', updateViaCache: 'none' });
+  } catch (error) {
+    log('sw-ready', 'failed', { error: error.message || String(error) });
+    throw new Error(tr('The remote viewer could not start in this browser.', '这个浏览器里无法启动远程查看。'));
   }
+  const waitController = (ms) => new Promise((ok) => {
+    const timer = setTimeout(ok, ms);
+    sw.addEventListener('controllerchange', () => { clearTimeout(timer); ok(); }, { once: true });
+  });
+  if (!sw.controller || reg.installing || reg.waiting) await waitController(10_000);
+
   const onMessage = async (event) => {
     if (event.data?.type !== 'tr-request') return;
     const port = event.ports[0];
+    const started = Date.now();
+    const path = String(event.data.path || '').split('?')[0].slice(0, 80);
     try {
       const r = await tunnel.request({ method: event.data.method, path: event.data.path, headers: event.data.headers, body: event.data.body });
+      const ok = r.status >= 200 && r.status < 400;
+      if (event.data.nav || !ok) {
+        log(event.data.nav ? 'viewer-request' : 'viewer-resource', ok ? 'ok' : 'failed', {
+          path, status: r.status, bytes: r.body.length, ms: Date.now() - started,
+          contentType: header(r.headers, 'content-type'), frameHeader: header(r.headers, 'x-frame-options'),
+        });
+      }
       port.postMessage(r, [r.body.buffer]);
     } catch (error) {
+      log(event.data.nav ? 'viewer-request' : 'viewer-resource', 'failed', { path, error: error.message || String(error), ms: Date.now() - started });
       port.postMessage({ status: 502, headers: { 'content-type': 'text/plain' }, body: new TextEncoder().encode(String(error.message || error)) });
     }
   };
-  navigator.serviceWorker.addEventListener('message', onMessage);
-  navigator.serviceWorker.controller.postMessage({ type: 'tr-bridge' });
+  sw.addEventListener('message', onMessage);
+
+  // The worker answers with its version. An old worker (from before this
+  // check) says nothing: ask the browser for the new one, then try once more.
+  const hello = (ms) => new Promise((ok) => {
+    const timer = setTimeout(() => { sw.removeEventListener('message', on); ok(null); }, ms);
+    const on = (event) => {
+      if (event.data?.type !== 'tr-bridge-ok') return;
+      clearTimeout(timer);
+      sw.removeEventListener('message', on);
+      ok(event.data.version || 'unknown');
+    };
+    sw.addEventListener('message', on);
+    sw.controller?.postMessage({ type: 'tr-bridge' });
+  });
+  let version = await hello(3000);
+  if (!version) {
+    const before = sw.controller;
+    await reg.update().catch(() => {});
+    if (sw.controller === before) await waitController(8000);
+    version = await hello(3000);
+  }
+  if (!version) {
+    sw.removeEventListener('message', onMessage);
+    log('sw-ready', 'failed', { ms: Date.now() - t0, value: sw.controller ? 'no answer from the page helper' : 'page helper not active' });
+    throw new Error(tr('The remote viewer helper did not start. Close this tab, open it again and retry.', '远程查看的页面组件没有启动。请关闭这个标签页，重新打开后再试。'));
+  }
+  log('sw-ready', 'ok', { version, ms: Date.now() - t0 });
   return () => {
-    navigator.serviceWorker.removeEventListener('message', onMessage);
-    navigator.serviceWorker.controller?.postMessage({ type: 'tr-bridge-off' });
+    sw.removeEventListener('message', onMessage);
+    sw.controller?.postMessage({ type: 'tr-bridge-off' });
   };
+}
+
+function header(headers, name) {
+  for (const [k, v] of Object.entries(headers || {})) if (k.toLowerCase() === name) return String(v).slice(0, 60);
+  return undefined;
 }
 
 export { store, phoneKey, tr, $, pairError };

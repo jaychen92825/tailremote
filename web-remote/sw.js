@@ -3,6 +3,7 @@
 // request from the viewer frame (the TailRemote app, "/", "*.js", "/api/...")
 // is answered by the Mac through the page's DataChannel tunnel, so the viewer
 // code and data come from the Mac itself, not from this server.
+const SW_VERSION = 'sw-3'; // bump when the worker changes
 const OWN = ['/_tr/', '/v1/', '/sw.js', '/healthz'];
 let bridgeClientId = null;
 
@@ -10,7 +11,12 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 
 self.addEventListener('message', (event) => {
-  if (event.data?.type === 'tr-bridge') bridgeClientId = event.source?.id || null;
+  if (event.data?.type === 'tr-bridge') {
+    bridgeClientId = event.source?.id || null;
+    // Tells the page which worker version answered, so it can tell an old
+    // cached worker from a missing one.
+    event.source?.postMessage({ type: 'tr-bridge-ok', version: SW_VERSION });
+  }
   if (event.data?.type === 'tr-bridge-off' && event.source?.id === bridgeClientId) bridgeClientId = null;
 });
 
@@ -48,15 +54,38 @@ async function forward(event) {
   const body = req.method === 'GET' || req.method === 'HEAD' ? null : new Uint8Array(await req.arrayBuffer());
   const reply = await new Promise((resolve) => {
     const channel = new MessageChannel();
-    const timer = setTimeout(() => resolve({ status: 504, headers: {}, body: new Uint8Array(0) }), 65_000);
-    channel.port1.onmessage = (e) => { clearTimeout(timer); resolve(e.data); };
-    bridge.postMessage({ type: 'tr-request', method: req.method, path: url.pathname + url.search, headers, body }, [channel.port2]);
+    const timer = setTimeout(() => { channel.port1.close(); resolve({ status: 504, headers: {}, body: new Uint8Array(0) }); }, 65_000);
+    channel.port1.onmessage = (e) => { clearTimeout(timer); channel.port1.close(); resolve(e.data); };
+    bridge.postMessage({ type: 'tr-request', method: req.method, path: url.pathname + url.search, headers, body, nav: req.mode === 'navigate' }, [channel.port2]);
   });
-  const out = new Headers();
-  for (const [k, v] of Object.entries(reply.headers || {})) {
-    if (!/^(content-length|transfer-encoding|connection|set-cookie)$/i.test(k)) out.set(k, v);
-  }
+  const out = frameableHeaders(reply.headers);
   const status = reply.status >= 200 && reply.status <= 599 ? reply.status : 502;
   const noBody = req.method === 'HEAD' || status === 204 || status === 304;
   return new Response(noBody ? null : reply.body, { status, headers: out });
+}
+
+/**
+ * Response headers from the Mac, made usable inside the viewer frame.
+ *
+ * The Mac sends "X-Frame-Options: DENY" on every page so nothing can frame
+ * TailRemote on its own address. Here the viewer has to run in a frame of the
+ * bootstrap page, on this same origin, and Chrome refuses a DENY page in any
+ * frame (it shows a broken-frame icon). So DENY becomes SAMEORIGIN and a CSP
+ * frame-ancestors becomes 'self': still no other site can frame it.
+ */
+function frameableHeaders(headers) {
+  const out = new Headers();
+  for (const [k, v] of Object.entries(headers || {})) {
+    const name = k.toLowerCase();
+    if (/^(content-length|transfer-encoding|connection|set-cookie)$/.test(name)) continue;
+    if (name === 'x-frame-options') { out.set(name, 'SAMEORIGIN'); continue; }
+    if (name === 'content-security-policy') {
+      const csp = String(v).split(';').map((d) => d.trim()).filter(Boolean)
+        .map((d) => (/^frame-ancestors(\s|$)/i.test(d) ? "frame-ancestors 'self'" : d)).join('; ');
+      out.set(name, csp);
+      continue;
+    }
+    out.set(name, v);
+  }
+  return out;
 }

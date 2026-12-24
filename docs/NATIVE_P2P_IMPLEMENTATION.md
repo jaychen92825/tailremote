@@ -283,6 +283,8 @@ for the exchange; the data path still excludes Tailscale:
 | 2026-12-24 | Real phone, 2.4.24 (user) | fail at `sign`: private key not a CryptoKey (root cause above) |
 | 2026-12-24 | Old store.js over fake IndexedDB | returns the IDBRequest; signing throws the same TypeError |
 | 2026-12-24 | `tests/remote-keys.test.mjs` (8), signaling (15) | pass |
+| 2026-12-24 | Real phone, 2.4.25 (user) | pairing ok, `Direct P2P 62 ms`; viewer frame refused (X-Frame-Options, above) |
+| 2026-12-24 | `tests/remote-sw.test.mjs` (4) | pass |
 | - | Real Chromium against the bootstrap | **not run** (no browser in sandbox); `/_tr/diagnostics/` runs the key lifecycle on the phone |
 | - | Swift build of the Remote/ code | **not run** (no Swift in sandbox) |
 | - | Real-device run of the integrated feature | **not run yet** |
@@ -397,6 +399,35 @@ Fix (2.4.25):
   upgraded WebSocket sockets (which `server.close()` doesn't track) and
   pending polls, and waits for the server; tests await it; a test checks
   that a process exits right after close() with a client still connected.
+
+### Viewer frame refused after P2P was up (2.4.25 phone test, 2026-12-24)
+
+With 2.4.25 pairing and the direct link worked (`Direct P2P · 62 ms ·
+3.9 s`), but the viewer frame showed Chrome's broken-frame icon. Cause: the
+Mac answers every page with `X-Frame-Options: DENY` (`HostResponse` in
+Server.swift), and `sw.js` copied that header onto the response for the
+frame. The frame is same-origin with the bootstrap page, but DENY forbids
+any frame, so Chrome refused to render it. The tunnel, the Mac and the P2P
+link were fine. Evidence: the 2.4.25 worker, run over a fake worker scope
+with the Mac's real headers, hands DENY to the frame
+(`tests/remote-sw.test.mjs`, regression test).
+
+Fix (web only; the Mac app is unchanged and keeps DENY for its own
+address):
+- `sw.js` turns `X-Frame-Options` into `SAMEORIGIN` and a CSP
+  `frame-ancestors` into `'self'` for tunnel responses, so only the bootstrap
+  origin can frame the viewer. It reports its version to the page and closes
+  its message ports.
+- `startBridge` waits for the new worker to take control, checks it answers
+  (`sw-ready`, with a fallback update for an old cached worker), and logs the
+  frame's page request (`viewer-request`: path, status, bytes, time, content
+  type, the Mac's frame header) and every failed resource (`viewer-resource`).
+- The connect screen stays up until the viewer page has really loaded:
+  `loadViewer` loads the frame hidden at full size, then checks that the
+  document is readable, same-origin and contains the viewer. A refused frame,
+  an error page, a page without the viewer or a 25 s timeout is a failure
+  with the reason in the diagnostics, a Try again button, and the P2P
+  connection closed cleanly. Errors inside the viewer page are logged.
 
 ## 9. Open items
 
