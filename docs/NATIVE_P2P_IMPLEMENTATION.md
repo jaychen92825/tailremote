@@ -734,6 +734,14 @@ The 2.4.39 strip was too tall. Now (`web/dock-layout.js`):
   keyboard button still moves the mouse, the hold key still holds).
 - Other modes are unchanged: the buttons go back to their old places.
 
+### 2.4.41: the top toolbar joins the bottom bar
+
+In touch screen mode the top toolbar (input mode, display, More, the
+update button when there is one) moves into the bottom bar, after the dock
+buttons, as a row of icons. It is always shown there (the auto-hide no
+longer applies), More opens upwards, and it folds away with the bar. Other
+modes keep the toolbar at the top.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

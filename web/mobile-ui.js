@@ -99,6 +99,7 @@ export function installMobileUI({
     collapseButton: $('dockCollapse'),
     openButton: $('dockOpen'),
     buttons: [dockKeyboard, dockApps, dockHold],
+    toolbar: $('toolbar'),
     showToast,
     t,
     // Same as a text-size change: forget the locked fit and fit again.

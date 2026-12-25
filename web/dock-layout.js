@@ -42,12 +42,16 @@ export function dropPlacement({ x, y, viewer, barTop, size = BUTTON_SIZE }) {
 }
 
 export function installDockLayout({
-  viewer, bar, slots, arrangeButton, collapseButton, openButton, buttons,
+  viewer, bar, slots, arrangeButton, collapseButton, openButton, buttons, toolbar,
   onStripChange = () => {}, showToast = () => {}, t = (k) => k, storage,
 }) {
   const managed = buttons.filter(Boolean);
   if (!viewer || !bar || !slots || !managed.length) return { setActive() {}, setKeyboardOpen() {} };
   const homes = new Map(managed.map((b) => [b, { parent: b.parentNode, next: b.nextSibling }]));
+  // The top toolbar joins the bar too (input mode, display, More), so the
+  // screen has one place for controls; it folds away with the bar.
+  const toolbarHome = toolbar ? { parent: toolbar.parentNode, next: toolbar.nextSibling } : null;
+  const tools = bar.querySelector?.('.dockTools') || null;
   let layout = readDockLayout(storage);
   let active = false;
   let arranging = false;
@@ -88,6 +92,13 @@ export function installDockLayout({
         setClass(button, 'dock-in-bar', true);
         button.style.removeProperty('--fx');
         button.style.removeProperty('--fy');
+      }
+    }
+    if (toolbar) {
+      if (active && toolbar.parentNode !== bar) {
+        bar.insertBefore(toolbar, tools);
+      } else if (!active && toolbar.parentNode !== toolbarHome.parent) {
+        toolbarHome.parent.insertBefore(toolbar, toolbarHome.next?.parentNode === toolbarHome.parent ? toolbarHome.next : null);
       }
     }
     if (!active || collapsed) setArranging(false);

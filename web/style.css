@@ -1279,10 +1279,11 @@ body.dock-strip #stage {
   bottom: 0;
   height: calc(var(--dock-strip-pad) + var(--dock-bar-height));
   box-sizing: border-box;
-  padding: 4px 96px var(--dock-strip-pad);
+  padding: 4px 84px var(--dock-strip-pad) 8px;
   display: flex;
   align-items: flex-start;
   justify-content: center;
+  gap: 6px;
   background: #0c0c0f;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   transition: opacity 0.18s ease;
@@ -1298,8 +1299,54 @@ body.dock-strip #stage {
 #dockBarSlots {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   min-height: 34px;
+}
+#dockBarSlots:empty {
+  display: none;
+}
+/* The top toolbar inside the bar: a plain row of icons, always shown (the
+   bar itself folds away), with More opening upwards. */
+#dockBar #toolbar {
+  position: static;
+  transform: none !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  max-width: none;
+  padding: 0;
+  gap: 2px;
+  background: none;
+  border: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  padding-left: 6px;
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+#dockBar #toolbar > * {
+  opacity: 1 !important;
+}
+#dockBar #toolbar > button,
+#dockBar #toolbar #moreButton {
+  height: 34px;
+  padding: 0 9px;
+}
+#dockBar #toolbar > button .btnLabel,
+#dockBar #toolbar #moreButton .btnLabel,
+#dockBar #displaySwitcher {
+  display: none !important;
+}
+#dockBar #moreMenu {
+  top: auto;
+  bottom: calc(100% + 10px);
+}
+#dockBar.dock-hidden #toolbar,
+#dockBar.dock-hidden #toolbar * {
+  pointer-events: none !important;
+}
+body.dock-strip #revealBar {
+  display: none;
 }
 #dockBar .dockTools {
   position: absolute;
