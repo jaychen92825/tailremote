@@ -2718,8 +2718,11 @@ dialog[data-kind='apps'] .appList { flex: 1; min-height: 0; }
   display: none;
 }
 #kbViewMode button {
-  height: 28px;
-  padding: 0 10px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 30px;
+  padding: 0;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -2806,3 +2809,32 @@ body.dock-kb #dockBar,
 body.dock-kb #dockOpen {
   display: none !important;
 }
+
+#kbViewMode button svg {
+  width: 17px;
+  height: 17px;
+}
+/* The toolbar lives in the bottom bar on touch screens: no pin button. */
+body.touch-mode #pinBarButton {
+  display: none !important;
+}
+/* In More, the stream button keeps its icon (phones hide it in the bar). */
+#toolbar #moreMenu #qualityButton .icon {
+  display: block !important;
+}
+/* Round × buttons in the app manager (dialog buttons get padding and a
+   minimum size that made them oval). */
+dialog .appQuit,
+dialog .appManagerFoot .appClose {
+  aspect-ratio: 1;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  flex: none;
+}
+dialog .appQuit { width: 28px !important; height: 28px !important; }
+dialog .appManagerFoot .appClose { width: 34px !important; height: 34px !important; }
+/* App manager: a whole window row is the button. */
+dialog .winRow.winTap { width: 100%; text-align: left; padding: 0 4px; margin: 0; border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+dialog .winRow.winTap:active { background: rgba(255, 255, 255, 0.08); }

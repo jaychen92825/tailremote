@@ -393,11 +393,21 @@ export function installMobileUI({
     kbView.hidden = true;
     kbView.setAttribute('role', 'group');
     kbView.setAttribute('aria-label', t('kb.viewMode'));
+    const KB_VIEW_ICONS = {
+      // Shrink: the picture gets smaller (arrows pointing in).
+      shrink: '<path d="M2.5 2.5 6 6M6 3.25V6H3.25M13.5 2.5 10 6M10 3.25V6h2.75M2.5 13.5 6 10M6 12.75V10H3.25M13.5 13.5 10 10M10 12.75V10h2.75"/>',
+      // Push up: the picture moves up over the keyboard line.
+      push: '<path d="M8 10.5V2.75M4.75 6 8 2.75 11.25 6M2.5 13.25h11"/>',
+    };
     for (const value of ['shrink', 'push']) {
       const b = document.createElement('button');
       b.type = 'button';
       b.dataset.kbView = value;
-      b.textContent = t(value === 'push' ? 'kb.viewPush' : 'kb.viewShrink');
+      const name = t(value === 'push' ? 'kb.viewPush' : 'kb.viewShrink');
+      b.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" ' +
+        'stroke-linejoin="round" aria-hidden="true">' + KB_VIEW_ICONS[value] + '</svg>';
+      b.setAttribute('aria-label', name);
+      b.title = name;
       // Keep the focus (and so the keyboard) where it is.
       b.addEventListener('pointerdown', (e) => e.preventDefault());
       b.addEventListener('mousedown', (e) => e.preventDefault());
@@ -746,7 +756,7 @@ export function installMobileUI({
     const groups = [
       { label: 'toolbar.group.view', ids: ['qualityButton', 'sound', 'pipButton'] },
       { label: 'toolbar.group.input', ids: ['keyBarToggle', 'micButton', 'uploadButton'] },
-      { label: 'toolbar.group.mac', ids: ['unlockButton', 'pinBarButton', 'dockArrange'] },
+      { label: 'toolbar.group.mac', ids: ['unlockButton', 'dockArrange'] },
       { label: '', ids: ['disconnectButton'], className: 'moreDanger' },
     ];
     const sections = [];

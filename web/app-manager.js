@@ -247,8 +247,6 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
 
   const moveHere = (app, win) => (b) => act(b, () =>
     api('/api/windows/move', 'POST', { pid: app.pid, window: win.id, display: displayId(), fill: fill(), fontSteps: fontSteps() }));
-  const focus = (app, win) => (b) => act(b, () =>
-    api('/api/windows/focus', 'POST', { pid: app.pid, window: win.id }));
   // × on an app: a first tap arms it (it turns red), a second within three
   // seconds asks the app to quit the normal way (it shows its own dialog if
   // there is unsaved work).
@@ -302,20 +300,27 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       head.append(quitButton(app));
       card.append(head);
       const windows = app.windows || [];
+      // A tap on a window is the whole thing: it comes to this screen if it
+      // is elsewhere, comes to the front and is sized to fill the screen.
+      // No separate Switch or Move buttons.
       if (!windows.length) {
-        const row = el('div', null, 'winRow');
+        const row = el('button', null, 'winRow winTap');
+        row.type = 'button';
         row.append(el('span', t('apps.noWindows'), 'winTitle muted'));
-        if (app.bundleID) row.append(actionButton(t('apps.open'), openHere(app.bundleID), true, 'open'));
+        if (app.bundleID) row.onclick = () => openHere(app.bundleID)(row);
+        else row.disabled = true;
         card.append(row);
       }
       for (const win of windows) {
         const place = windowPlace(win, displayId());
-        const row = el('div', null, 'winRow');
+        const row = el('button', null, 'winRow winTap');
+        row.type = 'button';
         const text = el('div', null, 'winText');
         text.append(el('span', win.title || t('apps.untitled'), 'winTitle'), el('span', placeLabel(place), 'winPlace'));
         row.append(text);
-        if (place === 'here') row.append(actionButton(t('apps.switch'), focus(app, win), false, 'switch'));
-        else row.append(actionButton(t('apps.moveHere'), moveHere(app, win), true, 'moveHere'));
+        // Moving onto the screen it is already on just fills it and brings it
+        // to the front.
+        row.onclick = () => moveHere(app, win)(row);
         card.append(row);
       }
       list.append(card);

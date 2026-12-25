@@ -85,8 +85,8 @@ if [[ "$touch_experiment" == "1" ]]; then
     /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.jaychen92825.tailremote.touch' "$plist"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleName TailRemote Touch' "$plist"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName TailRemote Touch' "$plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TOUCH_EXPERIMENT_VERSION:-2.4.50}" "$plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TOUCH_EXPERIMENT_VERSION:-2.4.50}" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TOUCH_EXPERIMENT_VERSION:-2.4.51}" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TOUCH_EXPERIMENT_VERSION:-2.4.51}" "$plist"
     rm -f "$app/Contents/Library/LaunchDaemons/com.reddawn.tailremote.daemon.plist"
 else
     cp Packaging/com.reddawn.tailremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"

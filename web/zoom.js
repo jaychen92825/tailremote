@@ -403,6 +403,19 @@ export function createZoom(stage, video) {
       const mid = center(next);
       place(nextScale, u, v, mid.x, mid.y);
     }
+    alignPushed();
+  }
+
+  // "Push up" with the keyboard up: the picture keeps its size and moves up
+  // by exactly the room the keyboard (and the key bar) took, so what was at
+  // its bottom edge now sits right on the keyboard's top edge and only the
+  // top goes off the screen. Not after the user moved the picture.
+  function alignPushed() {
+    if (!fitLock || keyboardInset <= 0 || kbUserPanned || !frame || !viewport || scale > 1) return;
+    const y = viewport.height - keyboardInset - frame.height;
+    if (y >= 0) return;
+    autoKbShiftY = 0;
+    place(scale, 0, 0, frame.left, viewport.top + y);
   }
 
   function zoomAt(requested, anchor, target = anchor, elastic = false) {
@@ -465,6 +478,7 @@ export function createZoom(stage, video) {
       startKbPan();
       place(scale, 0, 0, frame.left, viewport.top + nextY);
     }
+    alignPushed();
   }
 
   const view = {

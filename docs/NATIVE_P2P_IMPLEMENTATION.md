@@ -846,6 +846,23 @@ to the home screen stays the user's swipe.
   go (`body.dock-kb`) and come back when the keyboard closes.
 - Stream mode buttons (Maxxing, Data Saver) get icons.
 
+### 2.4.51: fixes from trying 2.4.50
+
+- Push up now moves the picture up by exactly the keyboard's (and key
+  bar's) room, so its old bottom edge sits on the keyboard's top edge and
+  only the top is cut (`alignPushed`). Before, the text-cursor anchor
+  logic could cut much more of the bottom.
+- The shrink / push up switch uses icons (names on the buttons' labels).
+- No pin button on touch screens (the toolbar is in the bottom bar).
+- The stream item in More ("Maxxing") showed no icon: a phone rule hides
+  that button's icon in the top toolbar; it now shows in More.
+- The app manager's × buttons are round (dialog button padding made them
+  oval).
+- App manager: no Switch or Move here buttons. A tap on a window row is
+  the whole thing: it is moved onto this screen (or, already here, filled
+  again), brought to the front, and the panel closes. Only the quit ×
+  stays.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.
