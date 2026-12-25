@@ -1151,7 +1151,9 @@ int main(void)
     c_ctx->expected_80k = big;
     CHECK(tailrtc_sctp_enqueue_text(server, (const char *)big, 81920u) == 0);
     CHECK(tailrtc_sctp_enqueue_text(server, "ORDER_SENTINEL", 14u) == 0);
+    CHECK(tailrtc_sctp_unacked_bytes(server) == 81920u + 14u);
     pump_wires(client, c_to_s, server, s_to_c, &now_ms, 40);
+    CHECK(tailrtc_sctp_unacked_bytes(server) == 0u);
     CHECK(c_ctx->saw_80k == 1);
     CHECK(c_ctx->saw_80k_match == 1);
     CHECK(c_ctx->saw_sentinel == 1);
@@ -1169,6 +1171,7 @@ int main(void)
     CHECK(tailrtc_sctp_enqueue_text(server, "ORDER_SENTINEL", 14u) == 0);
     pump_wires(client, c_to_s, server, s_to_c, &now_ms, 200);
     CHECK(s_to_c->dropped_count >= 5);
+    CHECK(tailrtc_sctp_unacked_bytes(server) == 0u);
     CHECK(c_ctx->saw_80k == 1);
     CHECK(c_ctx->saw_80k_match == 1);
     CHECK(c_ctx->saw_sentinel == 1);

@@ -523,6 +523,8 @@ static int sctp_enqueue_user(tailrtc_sctp_t *sctp, const uint8_t *data, size_t l
     }
     d->stream_id = sid;
     sctp->tx_msg_head++;
+    /* An empty message goes out as one byte. */
+    atomic_fetch_add_explicit(&sctp->tx_unacked_bytes, len > 0 ? (uint32_t)len : 1u, memory_order_relaxed);
     tailrtc_mutex_unlock(&sctp->tx_msg_lock);
     return 0;
 }
@@ -548,6 +550,27 @@ int tailrtc_sctp_send_message(tailrtc_sctp_t *sctp,
         return -1;
     }
     return sctp_enqueue_chunks(sctp, stream_id, ppid, data, len, now_ms);
+}
+
+int tailrtc_sctp_is_idle(tailrtc_sctp_t *sctp)
+{
+    if (!sctp) {
+        return 1;
+    }
+    /* t3_active stays set after the last acknowledgement until its time is
+     * up, so what counts is whether anything is still in flight. */
+    if (sctp->t1_active || sctp->sack_pending || sctp->tx_tail != sctp->tx_head) {
+        return 0;
+    }
+    tailrtc_mutex_lock(&sctp->tx_msg_lock);
+    int queued = sctp->tx_msg_tail != sctp->tx_msg_head;
+    tailrtc_mutex_unlock(&sctp->tx_msg_lock);
+    return !queued;
+}
+
+uint32_t tailrtc_sctp_unacked_bytes(const tailrtc_sctp_t *sctp)
+{
+    return sctp ? atomic_load_explicit(&sctp->tx_unacked_bytes, memory_order_relaxed) : 0u;
 }
 
 int tailrtc_sctp_is_established(const tailrtc_sctp_t *sctp)

@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { copyTextToClipboard } from './clipboard-data.js';
 import { getLanguage, localizeError, t } from './i18n.js';
+import { createLinkWatch, packetsReceived } from './link-watch.js';
 import { formatNetworkPath } from './panels.js';
 import { createPerfTracker, formatPerfLines } from './perf-stats.js';
 
@@ -357,6 +358,45 @@ export function initOverlay({
     return prefs.hudDetail ? 2000 : 5000;
   };
 
+  // Nothing arriving for a moment: say so, long before the browser gives the
+  // connection up, and hold back clicks meanwhile (see createPressGate).
+  const linkWatch = createLinkWatch();
+  let linkTimer = null;
+  const isStalled = () => {
+    const pc = getCurrent()?.pc;
+    return Boolean(pc) && (pc.connectionState === 'disconnected' || (pc.connectionState === 'connected' && linkWatch.stalled));
+  };
+  const showStall = () => {
+    const note = $('linkNote');
+    const stalled = isStalled();
+    if (note && note.hidden === stalled) note.hidden = !stalled;
+    if (stalled) setRevealNetState('err');
+    return stalled;
+  };
+  const readLink = (curSession, report) => {
+    linkWatch.sample(curSession.pc, packetsReceived(report), performance.now());
+    showStall();
+    clearTimeout(linkTimer);
+    // The regular reading comes once a second; look closer while it's quiet.
+    if (linkWatch.quiet) linkTimer = setTimeout(checkLink, 350);
+  };
+  const checkLink = async () => {
+    const curSession = getCurrent();
+    if (!curSession || document.visibilityState !== 'visible') return;
+    try {
+      const report = await curSession.pc.getStats();
+      if (curSession === getCurrent()) readLink(curSession, report);
+    } catch {}
+  };
+  const nudgeStallNote = () => {
+    showStall();
+    try { navigator.vibrate?.(20); } catch {}
+    $('linkNote')?.animate?.(
+      [{ translate: '0' }, { translate: '-5px' }, { translate: '5px' }, { translate: '0' }],
+      { duration: 220, easing: 'ease-out' },
+    );
+  };
+
   const refreshHud = () => {
     clearInterval(hudTimer);
     hudPrev = null;
@@ -374,6 +414,8 @@ export function initOverlay({
       const curSession = getCurrent();
       if (!curSession) {
         latestStats = null;
+        linkWatch.reset();
+        showStall();
         setRevealNetState('ok');
         setRevealRelayState('');
         hudPath = '';
@@ -391,6 +433,7 @@ export function initOverlay({
       if (curSession.pc.connectionState === 'disconnected' || curSession.pc.connectionState === 'failed') {
         latestStats = null;
         setRevealNetState('err');
+        showStall();
         weakNet.reset();
         weakNetSession = null;
         if (statsListeners.size > 0) {
@@ -430,6 +473,7 @@ export function initOverlay({
         const report = await curSession.pc.getStats();
         if (curSession !== getCurrent()) return;
         latestStats = { session: curSession, report, at: performance.now() };
+        readLink(curSession, report);
         recordRtcStats?.(report, curSession.pc);
         notifyStats(curSession, report, null);
         let perfNow = null;
@@ -485,7 +529,7 @@ export function initOverlay({
         // ordinary on a phone connection and shouldn't flash the bar.
         const levels = ['ok', 'warn', 'err'];
         const level = levels.indexOf(barState);
-        setRevealNetState(levels[Math.min(level, barLevel)]);
+        setRevealNetState(isStalled() ? 'err' : levels[Math.min(level, barLevel)]);
         barLevel = level;
         if (hasDelta && curSession.pc.connectionState === 'connected') {
           const prefs = getPrefs();
@@ -730,6 +774,7 @@ export function initOverlay({
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') {
       clearInterval(hudTimer);
+      clearTimeout(linkTimer);
       hudTimer = null;
       return;
     }
@@ -746,6 +791,8 @@ export function initOverlay({
     clearCompletedUpdateVersion,
     receiveHostUpdate,
     refreshHud,
+    isStalled,
+    nudgeStallNote,
     resetWeakNetworkDetector,
     showConnection,
     clearSlowConnect,

@@ -314,6 +314,14 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
     int buf_sz = 1024 * 1024;
     (void)tailrtc_setsockopt(rtc->sock, SOL_SOCKET, SO_SNDBUF, &buf_sz, sizeof(buf_sz));
     (void)tailrtc_setsockopt(rtc->sock, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof(buf_sz));
+#if defined(__APPLE__) && defined(SO_NET_SERVICE_TYPE)
+    /* Interactive video: on Wi-Fi the packets go out ahead of downloads and
+     * backups from this Mac. macOS decides by network whether to also mark
+     * them for the router, so nothing is set by hand here (some networks drop
+     * packets with marks they don't know). */
+    int service = NET_SERVICE_TYPE_VI;
+    (void)tailrtc_setsockopt(rtc->sock, SOL_SOCKET, SO_NET_SERVICE_TYPE, &service, sizeof(service));
+#endif
 
 #if defined(_WIN32)
     rtc->wake_sock = socket(AF_INET, SOCK_DGRAM, 0);

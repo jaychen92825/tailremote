@@ -704,6 +704,27 @@ body.view-mode {
   z-index: 4;
   box-shadow: inset 0 0 0 2px rgba(96, 165, 250, 0.68), inset 0 0 26px rgba(59, 130, 246, 0.2);
 }
+/* Nothing arrives from the Mac any more. */
+#linkNote {
+  position: absolute;
+  z-index: 3;
+  top: calc(max(10px, env(safe-area-inset-top)) + 16px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(69, 26, 26, 0.94);
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+  font: 550 13px/1.35 -apple-system, system-ui, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
+#linkNote[hidden],
+#viewer:has(#connection:not([hidden])) #linkNote {
+  display: none;
+}
 #transferStack {
   position: absolute;
   z-index: 4;
@@ -1301,7 +1322,7 @@ body.dock-strip #stage {
   bottom: 0;
   height: calc(var(--dock-strip-pad) + var(--dock-bar-height));
   box-sizing: border-box;
-  padding: 4px 8px var(--dock-strip-pad);
+  padding: 4px max(8px, env(safe-area-inset-right)) var(--dock-strip-pad) max(8px, env(safe-area-inset-left));
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -2725,17 +2746,6 @@ dialog[data-kind='apps'] .appList { flex: 1; min-height: 0; }
   pointer-events: none;
   opacity: 0;
 }
-.tapRipple.on {
-  animation: tapRipple 260ms ease-out;
-}
-@keyframes tapRipple {
-  from { opacity: 0.9; transform: scale(0.55); }
-  to { opacity: 0; transform: scale(1.25); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .tapRipple.on { animation-duration: 1ms; }
-}
-
 /* Keyboard up: how the picture makes room (shrink, or push up at full width). */
 #kbViewMode {
   position: fixed;
@@ -2955,3 +2965,129 @@ body.touch-mode #full,
   height: var(--dock-icon);
 }
 .appMeta.appWaiting { color: #fbbf24; }
+
+/* What the fingers do on the picture (gesture-card.js). */
+#gestureCard {
+  position: absolute;
+  z-index: 8;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: rgba(9, 9, 11, 0.55);
+  touch-action: manipulation;
+}
+.gestureBox {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-sizing: border-box;
+  width: min(380px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: 18px;
+  border-radius: 16px;
+  background: #17171b;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f4f4f5;
+  font: 400 14.5px/1.4 -apple-system, system-ui, sans-serif;
+}
+.gestureBox h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.gestureBox dl {
+  display: grid;
+  grid-template-columns: minmax(max-content, 38%) 1fr;
+  gap: 10px 14px;
+  margin: 0;
+}
+.gestureBox dt {
+  max-width: 34vw;
+  font-weight: 550;
+}
+.gestureBox dd {
+  margin: 0;
+  color: #b9b9c2;
+}
+.gestureDone {
+  flex: none;
+  height: 44px;
+  border: 0;
+  border-radius: 11px;
+  background: #2f6fed;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+}
+
+/* Phones and tablets: nothing over the picture blurs it. A blur is worked out
+   again for every video frame under it, which costs heat and frames; a little
+   less see-through reads just as well. */
+body.touch-mode #toolbar,
+body.touch-mode #statsHud,
+body.touch-mode #transferToast,
+body.touch-mode #transferQueue,
+body.touch-mode #mouseDock::before,
+body.touch-mode #dockKeyboard,
+body.touch-mode #dockApps,
+body.touch-mode #dockHold,
+body.touch-mode #dockOpen,
+body.touch-mode #unlockOverlay,
+body.touch-mode #revealBar,
+body.touch-mode dialog,
+body.touch-mode #keyBar,
+body.touch-mode #moreMenu,
+body.touch-mode #kbViewMode {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+body.touch-mode #statsHud { background: rgba(18, 18, 22, 0.66); }
+body.touch-mode #transferToast,
+body.touch-mode #transferQueue,
+body.touch-mode #unlockOverlay { background: rgba(18, 18, 22, 0.94); }
+body.touch-mode #mouseDock:not(.cursor-under)::before {
+  background: linear-gradient(180deg, rgba(18, 18, 22, 0.66) 0%, rgba(18, 18, 22, 0.42) 100%);
+}
+body.touch-mode #dockKeyboard,
+body.touch-mode #dockApps,
+body.touch-mode #dockHold,
+body.touch-mode #dockOpen { background: rgba(18, 18, 22, 0.66); }
+body.touch-mode dialog,
+body.touch-mode #keyBar,
+body.touch-mode #moreMenu,
+body.touch-mode #kbViewMode { background: rgba(20, 20, 24, 0.97); }
+
+/* A phone on its side: too low for one long column. */
+@media (max-height: 520px) {
+  body.touch-mode #dockBar #toolbar #moreMenu:not([hidden]) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 10px;
+    align-items: start;
+    width: 356px;
+    box-sizing: border-box;
+    max-height: calc(100dvh - var(--dock-strip-pad) - var(--dock-bar-height) - 18px - env(safe-area-inset-top));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  body.touch-mode #toolbar #moreMenu .moreGroup:not([hidden]) ~ .moreGroup:not([hidden]) {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+  #gestureCard {
+    padding-top: max(8px, env(safe-area-inset-top));
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .gestureBox {
+    width: min(680px, 100%);
+    gap: 12px;
+    padding: 14px 16px;
+  }
+  .gestureBox dl {
+    grid-template-columns: max-content 1fr max-content 1fr;
+    gap: 8px 14px;
+  }
+}

@@ -128,6 +128,26 @@ void tailrtc_update_playout_delay(tailrtc_t *rtc, double rtt_ms)
     tailrtc_rtp_sender_set_playout_delay_bounds(&rtc->rtp_sender, 0u, max_10ms);
 }
 
+/* The least the pacer sends at, whatever the estimate says: a low estimate
+ * would otherwise make scrolling choppy on a link that carries more. On a link
+ * that doesn't (weak mobile data, below 1.2 Mbps), that floor keeps filling a
+ * queue in the network until everything arrives seconds late. So once packets
+ * wait there and less than the floor arrives, send a little under what does. */
+#define PACER_CONGESTED_FLOOR_BPS 1200000.0
+#define PACER_CONGESTED_QDELAY_MS 60.0
+#define PACER_CONGESTED_SHARE 0.90
+
+double tailrtc_pacing_floor_bps(int in_overuse, int clean_lan, double qdelay_ms, double acked_bps)
+{
+    double floor_bps = in_overuse ? PACER_CONGESTED_FLOOR_BPS : (clean_lan ? 2500000.0 : 1800000.0);
+    double carried_bps = acked_bps * PACER_CONGESTED_SHARE;
+    if (clean_lan || qdelay_ms < PACER_CONGESTED_QDELAY_MS ||
+        carried_bps <= 0.0 || carried_bps >= PACER_CONGESTED_FLOOR_BPS) {
+        return floor_bps;
+    }
+    return carried_bps > 300000.0 ? carried_bps : 300000.0;
+}
+
 static void compute_pacer_params(const tailrtc_t *rtc,
                                  uint64_t now_us,
                                  double *out_pacing_bps,
@@ -137,7 +157,7 @@ static void compute_pacer_params(const tailrtc_t *rtc,
     int in_overuse = (rtc->bwe.bw_state == TAILRTC_BW_OVERUSE || rtc->bwe.rate_state == 2);
     int clean_lan = is_clean_lan_path(rtc, now_us);
     double pacing_mult = in_overuse ? 1.4 : (clean_lan ? 2.5 : 1.75);
-    double pacing_floor = in_overuse ? 1200000.0 : (clean_lan ? 2500000.0 : 1800000.0);
+    double pacing_floor = tailrtc_pacing_floor_bps(in_overuse, clean_lan, rtc->bwe.qdelay_ms, rtc->bwe.acked_bps);
     double pacing_bps = target_bps * pacing_mult;
     if (pacing_bps < pacing_floor) {
         pacing_bps = pacing_floor;

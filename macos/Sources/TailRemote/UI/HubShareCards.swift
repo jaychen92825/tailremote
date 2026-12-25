@@ -439,6 +439,7 @@ final class DirectShareCard: NSObject {
     private let aiRow = HubTheme.makeStack(orientation: .horizontal, alignment: .centerY, spacing: 8)
     private var qrBadge = QRCodeBadge()
 
+    private let unencryptedLabel = HubTheme.makeLabel("", size: 11, color: .secondaryLabelColor, singleLine: false)
     private var currentInterfaces: [DirectNetworkInterface] = []
     private var selectedInterfaceAddress: String?
     private var currentPort: UInt16 = DirectNetworkConfig.defaultPort
@@ -524,6 +525,9 @@ final class DirectShareCard: NSObject {
 
         expandedStack.addArrangedSubview(HubTheme.makeDivider(alpha: 0.45))
         expandedStack.addArrangedSubview(bodyRow)
+        unencryptedLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        expandedStack.addArrangedSubview(unencryptedLabel)
+        expandedStack.setCustomSpacing(12, after: bodyRow)
 
         aiRow.addArrangedSubview(aiCopyButton)
         aiRow.addArrangedSubview(HubTheme.makeSpacer(priority: .init(1)))
@@ -565,6 +569,7 @@ final class DirectShareCard: NSObject {
             return
         }
 
+        unencryptedLabel.stringValue = lang.t("direct.unencrypted")
         currentInterfaces = state.directInterfaces
         if state.directInterfaces.isEmpty {
             noInterfaceLabel.stringValue = lang.t("direct.noInterface")

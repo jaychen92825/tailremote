@@ -359,7 +359,7 @@ final class PlatformWindows {
     /// Current desktop shift from the automatic main display (zero when off).
     var currentShift: @MainActor () -> CGPoint = { .zero }
 
-    struct InstalledApp {
+    struct InstalledApp: Sendable {
         var bundleID: String
         var name: String
         var path: String
@@ -369,15 +369,16 @@ final class PlatformWindows {
     private let queue = DispatchQueue(label: "com.tailremote.windows", qos: .userInitiated)
     private(set) var placements: [String: Placement] = [:]
     private var installedCache: (apps: [InstalledApp], at: Date)?
+    private var installedScan: Task<[InstalledApp], Never>?
     private var iconCache: [String: Data] = [:]
 
-    static let appFolders: [String] = [
+    nonisolated static let appFolders: [String] = [
         "/Applications",
         "/System/Applications",
         "/System/Applications/Utilities",
         (NSHomeDirectory() as NSString).appendingPathComponent("Applications"),
     ]
-    static let finderPath = "/System/Library/CoreServices/Finder.app"
+    nonisolated static let finderPath = "/System/Library/CoreServices/Finder.app"
 
     init(storeURL: URL = SettingsStore.defaultURL.deletingLastPathComponent().appending(path: "placed-windows.json")) {
         self.storeURL = storeURL
@@ -403,6 +404,35 @@ final class PlatformWindows {
     private func background<T>(_ work: @escaping () -> T) async -> T {
         await withCheckedContinuation { continuation in
             queue.async { continuation.resume(returning: work()) }
+        }
+    }
+
+    private static let listing: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "TailRemote.windows.listing"
+        queue.qualityOfService = .userInitiated
+        queue.maxConcurrentOperationCount = 6
+        return queue
+    }()
+
+    /// Asks several apps at once for their windows; nil from `read` (the app
+    /// didn't answer) leaves that app out.
+    private func listedWindows(
+        of pids: [pid_t], read: @escaping (pid_t) -> [[String: Any]]?
+    ) async -> [pid_t: [[String: Any]]] {
+        await withCheckedContinuation { continuation in
+            let lock = NSLock()
+            var result: [pid_t: [[String: Any]]] = [:]
+            let done = BlockOperation { continuation.resume(returning: lock.withLock { result }) }
+            for pid in pids {
+                let ask = BlockOperation {
+                    let rows = read(pid)
+                    lock.withLock { result[pid] = rows }
+                }
+                done.addDependency(ask)
+                Self.listing.addOperation(ask)
+            }
+            Self.listing.addOperation(done)
         }
     }
 
@@ -452,29 +482,27 @@ final class PlatformWindows {
         let entries: [(pid: pid_t, name: String, bundleID: String)] = apps.map { app -> (pid: pid_t, name: String, bundleID: String) in
             (pid: app.processIdentifier, name: app.localizedName ?? app.bundleIdentifier ?? "App", bundleID: app.bundleIdentifier ?? "")
         }
-        let windowsByPID: [pid_t: [[String: Any]]] = await background {
-            var result: [pid_t: [[String: Any]]] = [:]
-            for entry in entries {
-                guard let windows = WindowAX.windows(pid: entry.pid) else { continue }
-                result[entry.pid] = windows.compactMap { element -> [String: Any]? in
-                    guard WindowAX.isStandard(element), let id = WindowAX.windowID(element) else { return nil }
-                    let frame = WindowAX.frame(element) ?? .zero
-                    let center = CGPoint(x: frame.midX, y: frame.midY)
-                    let display = rects.first(where: { $0.1.contains(center) })?.0
-                    let title = WindowAX.string(element, kAXTitleAttribute) ?? ""
-                    var row: [String: Any] = [
-                        "id": Int(id),
-                        "title": title,
-                        "pinyin": SearchKeys.pinyin(title),
-                        "minimized": WindowAX.flag(element, kAXMinimizedAttribute),
-                        "fullScreen": WindowAX.flag(element, WindowAX.fullScreenAttribute),
-                        "placed": placed[PlatformWindows.key(pid: entry.pid, window: id)] != nil,
-                    ]
-                    if let display { row["display"] = display }
-                    return row
-                }
+        // Each app answers for itself, and a busy one only after a while: ask
+        // several at once, and not on the queue that moves windows.
+        let windowsByPID: [pid_t: [[String: Any]]] = await listedWindows(of: entries.map(\.pid)) { pid in
+            guard let windows = WindowAX.windows(pid: pid) else { return nil }
+            return windows.compactMap { element -> [String: Any]? in
+                guard WindowAX.isStandard(element), let id = WindowAX.windowID(element) else { return nil }
+                let frame = WindowAX.frame(element) ?? .zero
+                let center = CGPoint(x: frame.midX, y: frame.midY)
+                let display = rects.first(where: { $0.1.contains(center) })?.0
+                let title = WindowAX.string(element, kAXTitleAttribute) ?? ""
+                var row: [String: Any] = [
+                    "id": Int(id),
+                    "title": title,
+                    "pinyin": SearchKeys.pinyin(title),
+                    "minimized": WindowAX.flag(element, kAXMinimizedAttribute),
+                    "fullScreen": WindowAX.flag(element, WindowAX.fullScreenAttribute),
+                    "placed": placed[PlatformWindows.key(pid: pid, window: id)] != nil,
+                ]
+                if let display { row["display"] = display }
+                return row
             }
-            return result
         }
         // Windows in other Spaces (and full-screen Spaces) are missing from the
         // accessibility list; the window server still knows them.
@@ -558,9 +586,21 @@ final class PlatformWindows {
         return order
     }
 
-    /// Apps installed in the usual folders (and one level of subfolders), plus Finder.
-    func installedApps() -> [InstalledApp] {
+    /// Apps installed in the usual folders (and one level of subfolders), plus
+    /// Finder. Read off the main thread: it opens every app's Info.plist, and
+    /// input and the picture shouldn't wait for that.
+    func installedApps() async -> [InstalledApp] {
         if let cache = installedCache, Date().timeIntervalSince(cache.at) < 60 { return cache.apps }
+        if let installedScan { return await installedScan.value }
+        let scan = Task.detached(priority: .userInitiated) { Self.scanInstalledApps() }
+        installedScan = scan
+        let apps = await scan.value
+        installedScan = nil
+        installedCache = (apps, Date())
+        return apps
+    }
+
+    nonisolated static func scanInstalledApps() -> [InstalledApp] {
         var found: [String: InstalledApp] = [:]
         let fm = FileManager.default
         func add(_ path: String) {
@@ -573,7 +613,7 @@ final class PlatformWindows {
             let name = shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown
             found[id] = InstalledApp(bundleID: id, name: name, path: path)
         }
-        for folder in Self.appFolders {
+        for folder in appFolders {
             guard let items = try? fm.contentsOfDirectory(atPath: folder) else { continue }
             for item in items {
                 let path = (folder as NSString).appendingPathComponent(item)
@@ -586,27 +626,32 @@ final class PlatformWindows {
                 }
             }
         }
-        add(Self.finderPath)
-        let apps = found.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        installedCache = (apps, Date())
-        return apps
+        add(finderPath)
+        return found.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    func installedAppsPayload() -> [[String: Any]] {
+    func installedAppsPayload() async -> [[String: Any]] {
+        let apps = await installedApps()
         let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        return installedApps().map {
+        return apps.map {
             ["bundleID": $0.bundleID, "name": $0.name, "pinyin": SearchKeys.pinyin($0.name),
              "running": running.contains($0.bundleID)] as [String: Any]
         }
     }
 
     /// PNG icon for a bundle id, 64 by 64 points.
-    func iconPNG(bundleID: String) -> Data? {
+    func iconPNG(bundleID: String) async -> Data? {
         if let cached = iconCache[bundleID] { return cached }
-        let path = installedApps().first { $0.bundleID == bundleID }?.path
+        let path = await installedApps().first { $0.bundleID == bundleID }?.path
             ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?.path
             ?? NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.bundleURL?.path
         guard let path else { return nil }
+        let png = await Task.detached(priority: .userInitiated) { Self.drawIcon(path: path) }.value
+        if let png { iconCache[bundleID] = png }
+        return png
+    }
+
+    private nonisolated static func drawIcon(path: String) -> Data? {
         let icon = NSWorkspace.shared.icon(forFile: path)
         let side = 128
         guard let rep = NSBitmapImageRep(
@@ -619,9 +664,7 @@ final class PlatformWindows {
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         icon.draw(in: NSRect(x: 0, y: 0, width: 64, height: 64))
         NSGraphicsContext.restoreGraphicsState()
-        guard let png = rep.representation(using: .png, properties: [:]) else { return nil }
-        iconCache[bundleID] = png
-        return png
+        return rep.representation(using: .png, properties: [:])
     }
 
     // MARK: Moving
@@ -1244,7 +1287,7 @@ final class PlatformWindows {
     func open(bundleID: String, to displayID: CGDirectDisplayID, displayKey: String, fill: Bool,
               fontSteps: Int = 0) async throws -> [String: Any] {
         try requireTrusted()
-        guard let url = installedApps().first(where: { $0.bundleID == bundleID }).map({ URL(fileURLWithPath: $0.path) })
+        guard let url = await installedApps().first(where: { $0.bundleID == bundleID }).map({ URL(fileURLWithPath: $0.path) })
                 ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
             throw PlatformError("That app is not installed.", status: 404)
         }

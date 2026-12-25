@@ -442,7 +442,33 @@ static void mark_ice_connected(tailrtc_t *rtc, int refresh_consent)
     if (!was_connected) atomic_store_explicit(&rtc->ice_connected, 1, memory_order_release);
 }
 
-static int io_wait_events(tailrtc_t *rtc, int tx_backpressure, int *sock_readable)
+/* How long the I/O thread may sleep when nothing arrives. Everything queued by
+ * other threads (frames, audio, messages, stop) wakes it through the wake
+ * pipe, and packets through the socket, so on a settled connection with
+ * nothing in flight only its own timers are left: sender reports (500 ms),
+ * STUN consent (5 s) and the consent timeout. Before, it woke every 15 ms
+ * around the clock. */
+#define IO_POLL_BUSY_MS 15
+#define IO_POLL_IDLE_MS 100
+
+static int io_idle_wait_ms(tailrtc_t *rtc, uint64_t now, uint64_t last_sr_ms, uint64_t last_stun_ms)
+{
+    if (!atomic_load_explicit(&rtc->connected, memory_order_acquire) ||
+        !atomic_load_explicit(&rtc->ice_connected, memory_order_acquire) ||
+        !atomic_load_explicit(&rtc->dtls_connected, memory_order_acquire) ||
+        has_unverified_pending_peer(rtc) ||
+        last_sr_ms == 0 ||
+        !tailrtc_sctp_is_idle(rtc->sctp) ||
+        (rtc->dtls && tailrtc_dtls_has_pending_tx(rtc->dtls))) {
+        return IO_POLL_BUSY_MS;
+    }
+    uint64_t next = now + IO_POLL_IDLE_MS;
+    if (last_sr_ms + 500ULL < next) next = last_sr_ms + 500ULL;
+    if (last_stun_ms + 5000ULL < next) next = last_stun_ms + 5000ULL;
+    return next > now ? (int)(next - now) : 1;
+}
+
+static int io_wait_events(tailrtc_t *rtc, int tx_backpressure, int idle_ms, int *sock_readable)
 {
     *sock_readable = 0;
 #if defined(_WIN32)
@@ -450,7 +476,7 @@ static int io_wait_events(tailrtc_t *rtc, int tx_backpressure, int *sock_readabl
         { rtc->sock, (SHORT)(POLLRDNORM | (tx_backpressure == 1 ? POLLWRNORM : 0)), 0 },
         { rtc->wake_sock, POLLRDNORM, 0 }
     };
-    int poll_timeout_ms = (tx_backpressure == 2) ? 2 : 15;
+    int poll_timeout_ms = (tx_backpressure == 2) ? 2 : ((tx_backpressure == 0) ? idle_ms : IO_POLL_BUSY_MS);
     if (tx_backpressure == 3) {
         uint64_t w = rtc->pacer_next_wait_us;
         poll_timeout_ms = (w > 0ULL) ? (int)((w + 999ULL) / 1000ULL) : 1;
@@ -482,7 +508,8 @@ static int io_wait_events(tailrtc_t *rtc, int tx_backpressure, int *sock_readabl
         { rtc->sock, (short)(POLLIN | (tx_backpressure == 1 ? POLLOUT : 0)), 0 },
         { rtc->wake_pipe[0], POLLIN, 0 }
     };
-    int poll_timeout_ms = (tx_backpressure == 3) ? 1 : ((tx_backpressure == 2) ? 2 : 15);
+    int poll_timeout_ms = (tx_backpressure == 3) ? 1 : ((tx_backpressure == 2) ? 2 :
+                          ((tx_backpressure == 0) ? idle_ms : IO_POLL_BUSY_MS));
     if (poll(fds, 2, poll_timeout_ms) < 0 && errno != EINTR) return -1;
     if (fds[1].revents & POLLIN) drain_wake_fd(rtc);
     *sock_readable = (fds[0].revents & POLLIN) != 0;
@@ -628,10 +655,11 @@ static void *io_thread_main(void *arg)
     uint64_t last_dtls_tick_ms = 0;
     uint64_t last_sr_ms = 0;
     int tx_backpressure = 0;
+    int idle_ms = IO_POLL_BUSY_MS;
 
     while (!atomic_load_explicit(&rtc->stop_flag, memory_order_acquire)) {
         int sock_readable = 0;
-        if (io_wait_events(rtc, tx_backpressure, &sock_readable) != 0) {
+        if (io_wait_events(rtc, tx_backpressure, idle_ms, &sock_readable) != 0) {
             break;
         }
         if (sock_readable) {
@@ -744,6 +772,9 @@ static void *io_thread_main(void *arg)
                 last_sr_ms = now;
             }
         }
+
+        idle_ms = io_idle_wait_ms(rtc, now, last_sr_ms, last_stun_ms);
+        atomic_fetch_add_explicit(&rtc->io_wakeups, 1u, memory_order_relaxed);
     }
 
     if (atomic_load_explicit(&rtc->destroy_deferred, memory_order_acquire)) {

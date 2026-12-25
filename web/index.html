@@ -21,11 +21,13 @@
     <link rel="modulepreload" href="/dismiss-tap.js" />
     <link rel="modulepreload" href="/display-mode.js" />
     <link rel="modulepreload" href="/display-switcher.js" />
+    <link rel="modulepreload" href="/gesture-card.js" />
     <link rel="modulepreload" href="/i18n.js" />
     <link rel="modulepreload" href="/input.js" />
     <link rel="modulepreload" href="/input-sender.js" />
     <link rel="modulepreload" href="/input-soft-keyboard.js" />
     <link rel="modulepreload" href="/input-touch.js" />
+    <link rel="modulepreload" href="/link-watch.js" />
     <link rel="modulepreload" href="/mobile-ui.js" />
     <link rel="modulepreload" href="/overlay.js" />
     <link rel="modulepreload" href="/panel-stream.js" />
@@ -82,6 +84,7 @@
         <span class="hudDot" id="statsHudDot"></span>
         <span id="statsHudText" data-i18n="hud.connecting">Connecting…</span>
       </div>
+      <div id="linkNote" hidden role="status" data-i18n="conn.stalled">Connection stalled. Clicks are paused.</div>
       <div id="transferStack">
         <aside id="transferQueue" hidden aria-label="File transfers" data-i18n-aria="transfer.queueAria">
           <div class="tqHeader">
@@ -332,6 +335,12 @@
           <span class="btnLabel" data-i18n="toolbar.upload">Send files</span>
         </button>
         <input id="uploadInput" type="file" multiple hidden />
+        <button id="gestureButton" class="touch-only" type="button" aria-haspopup="dialog" aria-label="Gestures" data-i18n-aria="gesture.help" title="What the fingers do on the picture" data-i18n-title="gesture.helpTitle" hidden>
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 9.5V3.25a1.25 1.25 0 0 1 2.5 0V7l3.4.75a1.5 1.5 0 0 1 1.15 1.7l-.45 2.8a2 2 0 0 1-2 1.75H8.2a2 2 0 0 1-1.6-.8L3.6 9.6a1.1 1.1 0 0 1 1.6-1.45L6 9" />
+          </svg>
+          <span class="btnLabel" data-i18n="gesture.help">Gestures</span>
+        </button>
         <button id="pipButton" type="button" hidden aria-pressed="false" aria-label="Mini window" data-i18n-aria="toolbar.pip" title="Keep watching the Mac in a small floating window while you use other apps" data-i18n-title="toolbar.pipTitle">
           <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
             <rect x="1.75" y="3" width="12.5" height="10" rx="1.5" />

@@ -147,6 +147,13 @@ int tailrtc_renegotiate_offer(tailrtc_t *rtc,
 int tailrtc_send_datachannel(tailrtc_t *rtc, const char *utf8, size_t len);
 int tailrtc_send_datachannel_binary(tailrtc_t *rtc, const uint8_t *data, size_t len);
 
+/*
+ * Bytes handed to the two calls above that the peer hasn't acknowledged yet.
+ * A sender with several things to send can keep this low, so that what it adds
+ * next doesn't wait behind everything before it. Thread-safe.
+ */
+size_t tailrtc_datachannel_unacked_bytes(const tailrtc_t *rtc);
+
 #define TAILRTC_AUDIO_MAX_PAYLOAD 1200u
 
 /*

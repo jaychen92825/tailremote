@@ -58,12 +58,12 @@ extension HostController {
             ]
             return try .json(payload)
         case ("GET", "/api/apps"):
-            return try .json(["apps": windows.installedAppsPayload()])
+            return try .json(["apps": await windows.installedAppsPayload()])
         case ("GET", "/api/apps/icon"):
             guard let bundle = req.query["bundle"], !bundle.isEmpty, bundle.count <= 255 else {
                 throw PlatformError("Supply bundle.", status: 400)
             }
-            guard let png = windows.iconPNG(bundleID: bundle) else {
+            guard let png = await windows.iconPNG(bundleID: bundle) else {
                 throw PlatformError("No icon for that app.", status: 404)
             }
             return HostResponse(status: 200, type: "image/png", body: png, extraHeaders: ["cache-control": "private, max-age=86400"])

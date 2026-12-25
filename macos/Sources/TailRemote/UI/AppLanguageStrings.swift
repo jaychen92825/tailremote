@@ -112,6 +112,7 @@ extension AppLanguage {
     time.minAgo
     time.hourAgo
     time.dayAgo
+    direct.unencrypted
     """
 
     private static let rawTables: [(String, String)] = [
@@ -186,6 +187,7 @@ extension AppLanguage {
         {n}m ago
         {n}h ago
         {n}d ago
+        Not encrypted on the local network. Use it only on networks you trust.
         """),
         ("zh-Hans", """
         TailRemote · 仅本地
@@ -258,6 +260,7 @@ extension AppLanguage {
         {n} 分钟前
         {n} 小时前
         {n} 天前
+        局域网内传输未加密，请只在信任的网络中使用。
         """),
         ("zh-Hant", """
         TailRemote · 僅本機
@@ -330,6 +333,7 @@ extension AppLanguage {
         {n} 分鐘前
         {n} 小時前
         {n} 天前
+        區域網路內傳輸未加密，請只在信任的網路中使用。
         """),
         ("ja", """
         TailRemote · ローカル
@@ -402,6 +406,7 @@ extension AppLanguage {
         {n}分前
         {n}時間前
         {n}日前
+        ローカルネットワーク内では暗号化されません。信頼できるネットワークでのみ使用してください。
         """),
         ("ko", """
         TailRemote · 로컬
@@ -474,6 +479,7 @@ extension AppLanguage {
         {n}분 전
         {n}시간 전
         {n}일 전
+        로컬 네트워크에서는 암호화되지 않습니다. 신뢰할 수 있는 네트워크에서만 사용하세요.
         """),
         ("de", """
         TailRemote · Lokal
@@ -546,6 +552,7 @@ extension AppLanguage {
         vor {n} Min.
         vor {n} Std.
         vor {n} T.
+        Im lokalen Netzwerk nicht verschlüsselt. Nur in vertrauenswürdigen Netzwerken verwenden.
         """),
         ("fr", """
         TailRemote · Local
@@ -618,6 +625,7 @@ extension AppLanguage {
         il y a {n} min
         il y a {n} h
         il y a {n} j
+        Non chiffré sur le réseau local. À utiliser uniquement sur des réseaux de confiance.
         """),
         ("es", """
         TailRemote · Local
@@ -690,6 +698,7 @@ extension AppLanguage {
         hace {n} min
         hace {n} h
         hace {n} d
+        Sin cifrar en la red local. Úsalo solo en redes de confianza.
         """),
         ("pt", """
         TailRemote · Local
@@ -762,6 +771,7 @@ extension AppLanguage {
         há {n} min
         há {n} h
         há {n} d
+        Sem criptografia na rede local. Use apenas em redes confiáveis.
         """),
     ]
 }

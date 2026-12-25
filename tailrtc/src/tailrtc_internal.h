@@ -275,6 +275,7 @@ int tailrtc_dtls_read_app_data(tailrtc_dtls_t *dtls, uint8_t *out_buf, size_t ou
 int tailrtc_dtls_write_app_data(tailrtc_dtls_t *dtls, const uint8_t *buf, size_t len);
 int tailrtc_dtls_flush_tx(tailrtc_dtls_t *dtls);
 int tailrtc_dtls_has_pending_rx(const tailrtc_dtls_t *dtls);
+int tailrtc_dtls_has_pending_tx(const tailrtc_dtls_t *dtls);
 
 /* ---- Pure C11 RFC 3711 SRTP / SRTCP (Mbed TLS AES-128-CTR + HMAC-SHA1-80) ---- */
 typedef struct tailrtc_srtp_s tailrtc_srtp_t;
@@ -463,6 +464,9 @@ int tailrtc_sctp_send_message(tailrtc_sctp_t *sctp,
                               uint64_t now_ms);
 
 int tailrtc_sctp_is_established(const tailrtc_sctp_t *sctp);
+/** No timer running and nothing waiting to be sent or acknowledged (I/O thread only). */
+int tailrtc_sctp_is_idle(tailrtc_sctp_t *sctp);
+uint32_t tailrtc_sctp_unacked_bytes(const tailrtc_sctp_t *sctp);
 int tailrtc_sctp_is_dc_open(const tailrtc_sctp_t *sctp);
 
 /* ---- Session internal state & cross-module declarations ---- */
@@ -606,6 +610,7 @@ struct tailrtc_s {
     _Atomic uint64_t last_kf_req_ms;
     _Atomic int slab_kf_pending;
     _Atomic int slab_oversized_stepdown;
+    atomic_uint io_wakeups;     /* turns of the I/O loop, for the tests */
     atomic_uint pacing_bps_now; /* published by the IO thread for tailrtc_send_queue_ms */
 
     tailrtc_mutex_t stats_lock;
@@ -666,6 +671,8 @@ int tailrtc_transport_start_io(tailrtc_t *rtc);
 
 /* Media TX/RX, pacer, NACK/RTX, RTCP (tailrtc_media.c) */
 int tailrtc_maybe_send_rtcp_sr(tailrtc_t *rtc);
+/** The least the pacer sends at; lower once a slow link is seen to fill up. */
+double tailrtc_pacing_floor_bps(int in_overuse, int clean_lan, double qdelay_ms, double acked_bps);
 void tailrtc_update_playout_delay(tailrtc_t *rtc, double rtt_ms);
 void tailrtc_handle_rtcp_packet(tailrtc_t *rtc, uint8_t *rx_buf, size_t len);
 void tailrtc_drain_audio_ring(tailrtc_t *rtc);

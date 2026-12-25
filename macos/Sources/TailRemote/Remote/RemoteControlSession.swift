@@ -24,7 +24,7 @@ struct RemoteTunnelRequest: Sendable {
 ///   0x02 request body  bytes (repeat)
 ///   0x03 request end
 ///   0x11 response head JSON {"s": status, "h": {headers}}
-///   0x12 response body bytes (repeat, <= 60 KB each)
+///   0x12 response body bytes (repeat, <= 16 KB each; answers may interleave)
 ///   0x13 response end
 ///   0x20 ping / 0x21 pong (id 0)
 @MainActor
@@ -41,7 +41,8 @@ final class RemoteControlSession {
     private var box: Unmanaged<Box>?
     private let dispatch: @Sendable (RemoteTunnelRequest) async -> HostResponse
     private var incoming: [UInt32: Incoming] = [:]
-    private var outgoing: [Data] = []
+    private var outgoing = RemoteSendQueue()
+    private var window = RemoteSendWindow()
     private var flushScheduled = false
     private var closed = false
     private var connectTimeout: DispatchWorkItem?
@@ -55,7 +56,6 @@ final class RemoteControlSession {
 
     static let maxRequestBody = 13 * 1024 * 1024
     static let maxConcurrentRequests = 32
-    static let chunkSize = 60 * 1024
 
     final class Box: @unchecked Sendable {
         private let lock = NSLock()
@@ -178,7 +178,8 @@ final class RemoteControlSession {
             guard let req = incoming.removeValue(forKey: id) else { return }
             run(id: id, req)
         case 0x20:
-            enqueue(Self.frame(0x21, 0, Data()))
+            outgoing.addUrgent(RemoteSendQueue.frame(0x21, 0, Data()))
+            flush()
         default:
             break
         }
@@ -224,52 +225,41 @@ final class RemoteControlSession {
     private func respond(id: UInt32, status: Int, headers: [String: String], body: Data) {
         let head: [String: Any] = ["s": status, "h": headers]
         guard let headData = try? JSONSerialization.data(withJSONObject: head) else { return }
-        enqueue(Self.frame(0x11, id, headData))
-        var offset = 0
-        while offset < body.count {
-            let end = min(offset + Self.chunkSize, body.count)
-            enqueue(Self.frame(0x12, id, body.subdata(in: offset..<end)))
-            offset = end
-        }
-        enqueue(Self.frame(0x13, id, Data()))
-    }
-
-    private static func frame(_ type: UInt8, _ id: UInt32, _ payload: Data) -> Data {
-        var out = Data([type, UInt8(id >> 24 & 0xff), UInt8(id >> 16 & 0xff), UInt8(id >> 8 & 0xff), UInt8(id & 0xff)])
-        out.append(payload)
-        return out
-    }
-
-    private func enqueue(_ frame: Data) {
-        outgoing.append(frame)
+        outgoing.add(id: id, head: headData, body: body)
         flush()
     }
 
-    /// Sends queued frames; when TailRTC's send queue is full (-3), tries
-    /// again shortly instead of dropping.
+    /// Sends queued frames, but only a little ahead of what the phone has
+    /// confirmed; when that is reached, or TailRTC's own queue is full (-3),
+    /// tries again shortly.
     private func flush() {
         guard let rtc, !closed else { return }
-        while let next = outgoing.first {
+        while let next = outgoing.next() {
+            let unacked = tailrtc_datachannel_unacked_bytes(rtc)
+            window.update(unacked: unacked, busy: true, now: ProcessInfo.processInfo.systemUptime)
+            guard window.hasRoom(unacked: unacked) else { return flushSoon() }
             let rc = next.withUnsafeBytes { buf in
                 tailrtc_send_datachannel_binary(rtc, buf.bindMemory(to: UInt8.self).baseAddress, buf.count)
             }
+            if rc == -3 || rc == -2 { return flushSoon() }
             if rc == 0 {
-                outgoing.removeFirst()
-                continue
+                window.accept(next.count)
+            } else {
+                remoteLog.error("control session: dropping a frame (rc=\(rc, privacy: .public))")
             }
-            if rc == -3 || rc == -2 {
-                guard !flushScheduled else { return }
-                flushScheduled = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in
-                    MainActor.assumeIsolated {
-                        self?.flushScheduled = false
-                        self?.flush()
-                    }
-                }
-                return
+            outgoing.sent()
+        }
+        window.update(unacked: 0, busy: false, now: 0)
+    }
+
+    private func flushSoon() {
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.flushScheduled = false
+                self?.flush()
             }
-            remoteLog.error("control session: dropping a frame (rc=\(rc, privacy: .public))")
-            outgoing.removeFirst()
         }
     }
 }

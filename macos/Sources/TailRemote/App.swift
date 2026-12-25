@@ -221,6 +221,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 Task { [weak self] in
                     guard let self else { return }
+                    // A viewer's resolution on the Mac's own screen is undone
+                    // when it leaves; after a crash or a power cut, here.
+                    if self.host.media.sessionCount == 0 { self.host.displays.restorePhysicalModes() }
                     do { try await self.host.displays.restoreVirtual() }
                     catch { self.host.displayError = error.localizedDescription }
                     self.mainWindow?.model.refreshLocal()
@@ -890,9 +893,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for app in NSWorkspace.shared.runningApplications {
             guard let bid = app.bundleIdentifier,
                   Self.isRecognizedChromiumAppModeBundleID(bid) || bid == "com.apple.Safari" else { continue }
+            // A browser that hangs would otherwise hold up the menu for the
+            // system's own six seconds, once per question.
             let axApp = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(axApp, 0.25)
             if let windows = Self.axElements(axApp, kAXWindowsAttribute) {
                 for window in windows {
+                    AXUIElementSetMessagingTimeout(window, 0.25)
                     guard let title = Self.axString(window, kAXTitleAttribute),
                           Self.matchesViewerTitle(title, prefixes: prefixes) else { continue }
                     var minRef: CFTypeRef?

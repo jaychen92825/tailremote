@@ -136,6 +136,8 @@ struct tailrtc_sctp_s {
     uint32_t tx_tail;      /* oldest unacked */
     uint32_t tx_next_send; /* next unsent */
     uint32_t tx_head;      /* next free slot */
+    /* Bytes taken from the API and not acknowledged by the peer yet. */
+    _Atomic uint32_t tx_unacked_bytes;
 
     /* Thread-safe outbound user message queue (API thread -> I/O thread) */
     tailrtc_mutex_t tx_msg_lock;

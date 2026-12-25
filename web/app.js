@@ -5,6 +5,7 @@ import { bumpDisplayModeVersion, resolveOfferMaxSize, sameOfferMaxSize, viewerMa
 import { nearlySameFit, readFitPrefs, TEXT_SIZES, touchFitArea, touchFitTarget } from './touch-fit.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
+import { createPressGate } from './link-watch.js';
 import { createZoom, createDesktopView } from './zoom.js';
 import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
@@ -566,6 +567,7 @@ function startViewer() {
       syncAutoFit();
       if (!hasPlayedFirstFrame) {
         hasPlayedFirstFrame = true;
+        introduceGestures();
         initialHideUntil = performance.now() + 2800;
         reveal(2800);
       } else {
@@ -747,6 +749,10 @@ function startViewer() {
     restoreStageFocus,
   });
   const tempMouse = { on: false };
+  const pressGate = createPressGate({
+    isStalled: () => overlay?.isStalled() ?? false,
+    onHeld: () => overlay?.nudgeStallNote(),
+  });
   input = installInput({
     zoom,
     touchViewer,
@@ -759,7 +765,7 @@ function startViewer() {
     getHost,
     getDisplay,
     getSwapCtrlCmd,
-    send: (data) => getCurrent()?.sendInput(data) ?? false,
+    send: (data) => (pressGate.allow(data) ? getCurrent()?.sendInput(data) ?? false : false),
     cancelPending: () => getCurrent()?.sendInput.cancelPending?.(),
     onBeforePaste: transfer.syncClipboardBeforePaste,
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,
@@ -816,7 +822,7 @@ function startViewer() {
     restoreStageFocus,
     getMoreLabel: () => t('toolbar.displayTitle'),
   });
-  const { refreshTouchMode } = installMobileUI({
+  const { refreshTouchMode, introduceGestures } = installMobileUI({
     touchViewer,
     tempMouse,
     showToast: (msg, ms) => transfer?.showToast(msg, ms),

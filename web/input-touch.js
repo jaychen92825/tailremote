@@ -279,7 +279,7 @@ export function installTouchInput({
   // confirms the phone sent the click; the Mac's reaction comes with the
   // video. Used where no cursor is shown (touchscreen mode).
   let tapRipple = null;
-  function showTapRipple(x, y) {
+  function showTapRipple(x, y, hold = false) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     if (!tapRipple && !document.body?.append) return;
     if (!tapRipple) {
@@ -290,9 +290,15 @@ export function installTouchInput({
     }
     tapRipple.style.left = x + 'px';
     tapRipple.style.top = y + 'px';
-    tapRipple.classList.remove('on');
-    void tapRipple.offsetWidth; // restart the animation
-    tapRipple.classList.add('on');
+    const still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    tapRipple.animate?.(
+      hold
+        // A ring that grows and stays a moment: held long enough, the word
+        // gets selected on release, or drag now.
+        ? [{ opacity: 0, transform: 'scale(0.7)' }, { opacity: 0.95, transform: 'scale(1.7)', offset: 0.35 }, { opacity: 0, transform: 'scale(1.8)' }]
+        : [{ opacity: 0.9, transform: 'scale(0.55)' }, { opacity: 0, transform: 'scale(1.25)' }],
+      { duration: still ? 1 : hold ? 520 : 260, easing: 'ease-out' },
+    );
   }
 
   function emitPendingTap(tap, direct = false) {
@@ -534,6 +540,7 @@ export function installTouchInput({
     holdTimer = setTimeout(() => {
       if (gesture !== g || g.kind !== 'touchPress' || state.buttons) return;
       g.kind = 'touchHold';
+      showTapRipple(g.start.x, g.start.y, true);
       try { navigator.vibrate?.(10); } catch {}
     }, TOUCH_PRESS_MS);
   }

@@ -2,6 +2,7 @@ import { t } from './i18n.js';
 import { noteDismissTap } from './dismiss-tap.js';
 import { installHoldKey, readHoldKeyPrefs } from './hold-key.js';
 import { installDockLayout } from './dock-layout.js';
+import { installGestureCard } from './gesture-card.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -191,6 +192,7 @@ export function installMobileUI({
     refreshTouchMode();
     onTouchModeChange();
     restoreStageFocus?.(mouseButton);
+    introduceGestures();
   };
 
   for (const btn of mouseDock.querySelectorAll('[data-mouse-btn]')) {
@@ -822,7 +824,7 @@ export function installMobileUI({
     // own button at the bottom.
     const groups = [
       { label: 'toolbar.group.view', ids: ['qualityButton', 'sound', 'pipButton'] },
-      { label: 'toolbar.group.input', ids: ['keyBarToggle', 'micButton', 'uploadButton'] },
+      { label: 'toolbar.group.input', ids: ['keyBarToggle', 'micButton', 'uploadButton', 'gestureButton'] },
       { label: 'toolbar.group.mac', ids: ['unlockButton', 'dockArrange'] },
       { label: '', ids: ['disconnectButton'], className: 'moreDanger' },
     ];
@@ -880,6 +882,24 @@ export function installMobileUI({
     }, true);
   }
 
+  const gestureButton = $('gestureButton');
+  let gestureCard = null;
+  // Once, with the first picture or on the first change to touch screen: say
+  // what the fingers do.
+  function introduceGestures() {
+    if (getPrefs()?.touch === 'touchscreen') gestureCard?.openOnce();
+  }
+  if (touchViewer && gestureButton) {
+    gestureCard = installGestureCard({
+      viewer: $('viewer'),
+      getMode: () => (tempMouse.on ? 'mouse' : getPrefs()?.touch),
+      isMac: () => getHost()?.platform === 'macos',
+      closeOthers: () => closePanel?.(),
+    });
+    gestureButton.hidden = false;
+    gestureButton.onclick = () => gestureCard.open();
+  }
+
   if (dockHold) {
     installHoldKey(dockHold, {
       keyHold: (code, down) => input.keyHold(code, down),
@@ -898,5 +918,5 @@ export function installMobileUI({
     };
   }
 
-  return { refreshTouchMode };
+  return { refreshTouchMode, introduceGestures };
 }

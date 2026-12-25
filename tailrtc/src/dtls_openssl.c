@@ -537,6 +537,11 @@ int tailrtc_dtls_read_app_data(tailrtc_dtls_t *dtls, uint8_t *out_buf, size_t ou
     return -11;
 }
 
+int tailrtc_dtls_has_pending_tx(const tailrtc_dtls_t *dtls)
+{
+    return (dtls && dtls->pending_tx_len > 0u) ? 1 : 0;
+}
+
 int tailrtc_dtls_has_pending_rx(const tailrtc_dtls_t *dtls)
 {
     if (!dtls) {

@@ -260,3 +260,8 @@ int tailrtc_send_datachannel_binary(tailrtc_t *rtc, const uint8_t *data, size_t 
 {
     return send_datachannel_impl(rtc, data, len, true);
 }
+
+size_t tailrtc_datachannel_unacked_bytes(const tailrtc_t *rtc)
+{
+    return rtc ? tailrtc_sctp_unacked_bytes(rtc->sctp) : 0u;
+}

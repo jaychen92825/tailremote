@@ -503,6 +503,28 @@ static void run_nack_evicted_keyframe_scenario(void)
     CHECK(tailrtc_send_queue_ms(rtc) == 0u);
     free(big);
 
+    /* With nothing to send, the I/O thread sleeps until its next timer (it
+       used to turn 66 times a second), and a frame still leaves at once. */
+    test_usleep(100000);
+    unsigned turns = atomic_load(&rtc->io_wakeups);
+    test_usleep(1000000);
+    turns = atomic_load(&rtc->io_wakeups) - turns;
+    CHECK(turns >= 2u && turns < 30u);
+    uint8_t drained[2048];
+    while (test_poll_read(peer_sock, 0)) {
+        (void)tailrtc_recvfrom(peer_sock, drained, sizeof(drained), 0, NULL, NULL);
+    }
+    pf.rtp_timestamp_90khz = 90000u * 103u;
+    uint64_t pushed_ms = tailrtc_now_ms();
+    CHECK(tailrtc_send_video_frame_ex(rtc, &pf) > 0);
+    int got_rtp = 0;
+    while (!got_rtp && test_poll_read(peer_sock, 1000)) {
+        ssize_t rn = tailrtc_recvfrom(peer_sock, drained, sizeof(drained), 0, NULL, NULL);
+        got_rtp = rn > 12 && tailrtc_demux_packet(drained, (size_t)rn) == TAILRTC_PKT_RTP;
+    }
+    CHECK(got_rtp);
+    CHECK(tailrtc_now_ms() - pushed_ms < 60u);
+
     tailrtc_destroy(rtc);
     tailrtc_srtp_destroy(peer_srtp);
     tailrtc_dtls_destroy(peer_dtls);
@@ -516,6 +538,18 @@ int main(void)
     CHECK(WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
 #endif
     CHECK(tailrtc_srtp_global_init() == 0);
+
+    /* The pacer's floor: as before on a link that keeps up, or on one that
+       carries more than it; under what arrives on a slower one. */
+    CHECK(tailrtc_pacing_floor_bps(1, 0, 10.0, 600000.0) == 1200000.0);
+    CHECK(tailrtc_pacing_floor_bps(0, 0, 10.0, 600000.0) == 1800000.0);
+    CHECK(tailrtc_pacing_floor_bps(0, 1, 200.0, 600000.0) == 2500000.0);
+    CHECK(tailrtc_pacing_floor_bps(1, 0, 200.0, 2000000.0) == 1200000.0);
+    CHECK(tailrtc_pacing_floor_bps(1, 0, 200.0, 0.0) == 1200000.0);
+    double slow = tailrtc_pacing_floor_bps(1, 0, 200.0, 700000.0);
+    CHECK(slow > 600000.0 && slow < 700000.0);
+    CHECK(tailrtc_pacing_floor_bps(0, 0, 200.0, 700000.0) == slow);
+    CHECK(tailrtc_pacing_floor_bps(1, 0, 200.0, 100000.0) == 300000.0);
 
     /* Scenario 1: Normal teardown after peer DTLS close_notify + PLI + oversized DTLS guard */
     run_session_scenario(0);

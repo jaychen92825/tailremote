@@ -185,6 +185,7 @@ int sctp_enqueue_chunks(tailrtc_sctp_t *sctp,
         return -2; /* ring temporarily full */
     }
 
+    atomic_fetch_add_explicit(&sctp->tx_unacked_bytes, (uint32_t)len, memory_order_relaxed);
     uint16_t ssn = sctp->out_ssn[stream_id % SCTP_MAX_STREAMS]++;
     size_t off = 0;
     for (uint32_t i = 0; i < n_chunks; i++) {
@@ -645,6 +646,7 @@ void sctp_handle_sack(tailrtc_sctp_t *sctp,
             }
             newly_acked_bytes += c->len;
         }
+        atomic_fetch_sub_explicit(&sctp->tx_unacked_bytes, c->len, memory_order_relaxed);
         sctp->tx_tail++;
         cum_advanced = 1;
     }
