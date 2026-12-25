@@ -163,5 +163,7 @@
   "apps.quitDone": "{name} foi encerrado.",
   "apps.quitWaiting": "{name} ainda não foi encerrado. Pode estar perguntando algo no Mac, como se deve salvar.",
   "apps.quitRefused": "{name} não aceitou o pedido para encerrar.",
-  "apps.quitPending": "Aguardando no Mac"
+  "apps.quitPending": "Aguardando no Mac",
+  "apps.clipboardSync": "Sincronizar a área de transferência com o Mac",
+  "apps.clipboardSyncHint": "O que você copia no Mac chega a este telefone, e ao colar no Mac é usada a área de transferência deste telefone."
 }

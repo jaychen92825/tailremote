@@ -1,3 +1,14 @@
+// "Sync the clipboard" (app manager settings, on by default): this phone's
+// clipboard and the Mac's follow each other. Off: Mac copies stay on the Mac
+// and a paste on the Mac pastes the Mac's own clipboard.
+const CLIPBOARD_SYNC_PREF = 'tailremote.clipboardSync';
+export function clipboardSyncEnabled() {
+  try { return globalThis.localStorage?.getItem(CLIPBOARD_SYNC_PREF) !== '0'; } catch { return true; }
+}
+export function setClipboardSyncEnabled(on) {
+  try { globalThis.localStorage?.setItem(CLIPBOARD_SYNC_PREF, on ? '1' : '0'); } catch {}
+}
+
 export const hasHtmlMedia = (html) => /<(?:img|svg|picture|canvas|video|object)\b|data:image\//i.test(html);
 
 export function mimeToExt(type) {

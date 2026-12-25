@@ -192,5 +192,7 @@
   "apps.quitDone": "{name} 已退出。",
   "apps.quitWaiting": "{name} 还没退出，可能在 Mac 上等你确认，比如是否保存。",
   "apps.quitRefused": "{name} 没有接受退出请求。",
-  "apps.quitPending": "等 Mac 上确认"
+  "apps.quitPending": "等 Mac 上确认",
+  "apps.clipboardSync": "和 Mac 同步剪贴板",
+  "apps.clipboardSyncHint": "在 Mac 上复制的内容会传到这台手机，在 Mac 上粘贴时用的是这台手机剪贴板里的内容。"
 }

@@ -847,6 +847,31 @@ to the home screen stays the user's swipe.
   go (`body.dock-kb`) and come back when the keyboard closes.
 - Stream mode buttons (Maxxing, Data Saver) get icons.
 
+### 2.4.57: three-finger swipes; one-tap copy and paste
+
+- Three fingers on a Mac host, like the trackpad: swipe left or right
+  switches the Mac's desktop (Control + Right / Left), up opens Mission
+  Control (Control + Up), down shows the app's windows (Control + Down);
+  once per swipe, after 64 px. Zoomed in, with the keyboard up, or on a
+  Windows / Linux host, three fingers still move the picture as before.
+  Works in touch screen and mouse mode. Tests in tests/input-touch.test.mjs.
+- Clipboard: both ways already existed and stay automatic: the Mac's
+  clipboard comes to the phone when it changes (written straight away where
+  the browser allows; where it needs a tap, a small Copy prompt shows just
+  then), and the phone's clipboard goes to the Mac before a Cmd+V. New: a
+  paste into the phone's own keyboard (its Paste, or a clipboard suggestion
+  that arrives as a paste) now goes onto the Mac's clipboard and is pasted
+  there with Cmd+V (Ctrl+V on Windows / Linux), so line breaks stay text and
+  pictures work. A clipboard suggestion that a keyboard types in as plain
+  text is still typed. App manager settings: "Sync the clipboard with the
+  Mac" (on by default; this phone only); off, Mac copies stay on the Mac and
+  phone pastes are typed. No clipboard buttons in More. Tests:
+  tests/soft-keyboard-paste.test.mjs.
+- Answers from reading the code, no change: pinch zoom only enlarges the
+  stream the phone gets (the whole screen, at the size the stream settings
+  allow); there is no "send just the zoomed area at full detail". The Mac's
+  sound already comes to the phone (the sound button, an audio track).
+
 ### Reconnect on its own; signaling on Cloudflare (after 2.4.56)
 
 Report (Jay): connected at home over Wi-Fi with Tailscale on; after turning

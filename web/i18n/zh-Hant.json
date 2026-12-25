@@ -192,5 +192,7 @@
   "apps.quitDone": "{name} 已結束。",
   "apps.quitWaiting": "{name} 還沒結束，可能在 Mac 上等你確認，例如是否儲存。",
   "apps.quitRefused": "{name} 沒有接受結束要求。",
-  "apps.quitPending": "等 Mac 上確認"
+  "apps.quitPending": "等 Mac 上確認",
+  "apps.clipboardSync": "和 Mac 同步剪貼板",
+  "apps.clipboardSyncHint": "在 Mac 上拷貝的內容會傳到這台手機，在 Mac 上貼上時用的是這台手機剪貼板裡的內容。"
 }

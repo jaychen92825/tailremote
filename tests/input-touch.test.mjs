@@ -20,7 +20,7 @@ function target() {
 
 // Exercise the actual installed handlers with a deterministic clock, rather
 // than a second copy of the gesture recognizer.
-function fixture(t, { mode = 'touchscreen', remoteMagnify = true, zoomed = false, scrollScale = 1 } = {}) {
+function fixture(t, { mode = 'touchscreen', remoteMagnify = true, zoomed = false, scrollScale = 1, keyboardOpen = false } = {}) {
   let now = 100;
   let nextId = 1;
   const timers = new Map(), rafs = new Map();
@@ -64,12 +64,12 @@ function fixture(t, { mode = 'touchscreen', remoteMagnify = true, zoomed = false
       cb(now);
     }
   };
-  const events = [], wire = [], pans = [], zooms = [];
+  const events = [], wire = [], pans = [], zooms = [], keys = [];
   const state = { latched: new Set(), buttons: 0, pos: { x: 0.5, y: 0.5 } };
   const zoom = {
     frame: { left: 0, top: 0, width: 300, height: 300 },
     viewport: { left: 0, top: 0, right: 300, bottom: 300, width: 300, height: 300 },
-    isZoomed: zoomed, scale: zoomed ? 2 : 1, keyboardInset: 0,
+    isZoomed: zoomed, scale: zoomed ? 2 : 1, keyboardInset: 0, keyboardOpen,
     panBy: (...args) => pans.push(args), zoomAt: (...args) => zooms.push(args),
     settle() {}, stopSettle() {}, isOutOfBounds: () => false,
   };
@@ -92,13 +92,14 @@ function fixture(t, { mode = 'touchscreen', remoteMagnify = true, zoomed = false
       { x: Math.max(0, Math.min(1, x / 300)), y: Math.max(0, Math.min(1, y / 300)) },
     pointer, commitTap: (tap, emit) => emit(tap), send, transmit: send,
     enqueue: (fn) => fn(), keyTap() {}, clearLatched() {}, consumeLatched: () => [],
+    emitKey: (action, code) => keys.push([action, code]),
   });
   t.after(() => sender.cancelPending());
   const start = (...points) => stage.emit('touchstart', points);
   const move = (...points) => stage.emit('touchmove', points);
   const end = (...points) => stage.emit('touchend', points);
   return { start, move, end, frame, advance, cancel: () => stage.emit('touchcancel'),
-    touch, events, wire, state, pans, zooms, rafs };
+    touch, events, wire, state, pans, zooms, rafs, keys };
 }
 
 const buttons = (f) => f.events.filter((e) => e.type === 'pointer' && e.action !== 'move')
@@ -294,4 +295,45 @@ test('mode/session cancellation stops remote magnification when the wire is open
   const f = fixture(t);
   f.start([100, 150], [200, 150]); f.move([80, 150], [220, 150]); f.touch.cancelGesture(true);
   assert.deepEqual(f.events.map((e) => e.phase), ['begin', 'change', 'end']);
+});
+
+const comboKeys = (f) => f.keys.filter(([action]) => action === 'down').map(([, code]) => code);
+
+test('three-finger swipe left switches to the desktop on the right (Control-Right), once', (t) => {
+  for (const mode of ['touchscreen', 'mouse']) {
+    const f = fixture(t, { mode });
+    f.start([150, 150], [180, 150], [210, 150]); f.advance(20);
+    f.move([120, 152], [150, 152], [180, 152]); f.advance(20);
+    f.move([60, 152], [90, 152], [120, 152]); f.advance(20);
+    f.move([20, 152], [50, 152], [80, 152]);
+    f.end();
+    assert.deepEqual(comboKeys(f), ['ControlLeft', 'ArrowRight'], mode);
+    assert.deepEqual(f.keys.map(([a]) => a), ['down', 'down', 'up', 'up'], mode);
+    assert.equal(f.pans.length, 0, mode);
+    assert.deepEqual(buttons(f), [], mode);
+  }
+});
+
+test('three-finger swipe up opens Mission Control; right goes to the desktop on the left', (t) => {
+  const up = fixture(t);
+  up.start([100, 200], [130, 200], [160, 200]); up.advance(20);
+  up.move([100, 160], [130, 160], [160, 160]); up.advance(20);
+  up.move([100, 110], [130, 110], [160, 110]); up.end();
+  assert.deepEqual(comboKeys(up), ['ControlLeft', 'ArrowUp']);
+  const right = fixture(t);
+  right.start([60, 150], [90, 150], [120, 150]); right.advance(20);
+  right.move([100, 150], [130, 150], [160, 150]); right.advance(20);
+  right.move([150, 150], [180, 150], [210, 150]); right.end();
+  assert.deepEqual(comboKeys(right), ['ControlLeft', 'ArrowLeft']);
+});
+
+test('three fingers still move the picture when zoomed in, with the keyboard up, or off a Mac', (t) => {
+  for (const opts of [{ zoomed: true }, { keyboardOpen: true }, { remoteMagnify: false }]) {
+    const f = fixture(t, opts);
+    f.start([150, 150], [180, 150], [210, 150]); f.advance(20);
+    f.move([120, 152], [150, 152], [180, 152]); f.advance(20);
+    f.move([40, 152], [70, 152], [100, 152]); f.end();
+    assert.deepEqual(f.keys, [], JSON.stringify(opts));
+    assert.ok(f.pans.length > 0, JSON.stringify(opts));
+  }
 });

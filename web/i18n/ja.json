@@ -163,5 +163,7 @@
   "apps.quitDone": "{name} を終了しました。",
   "apps.quitWaiting": "{name} はまだ終了していません。Mac で保存するかどうかなどを確認しているかもしれません。",
   "apps.quitRefused": "{name} は終了の要求を受け付けませんでした。",
-  "apps.quitPending": "Mac で確認待ち"
+  "apps.quitPending": "Mac で確認待ち",
+  "apps.clipboardSync": "Mac とクリップボードを同期",
+  "apps.clipboardSyncHint": "Mac でコピーした内容がこのスマートフォンに届き、Mac でペーストするとこのスマートフォンのクリップボードの内容が使われます。"
 }

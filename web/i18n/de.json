@@ -163,5 +163,7 @@
   "apps.quitDone": "{name} wurde beendet.",
   "apps.quitWaiting": "{name} ist noch nicht beendet. Vielleicht fragt es auf dem Mac etwas, etwa ob gesichert werden soll.",
   "apps.quitRefused": "{name} hat die Anfrage zum Beenden nicht angenommen.",
-  "apps.quitPending": "Wartet auf den Mac"
+  "apps.quitPending": "Wartet auf den Mac",
+  "apps.clipboardSync": "Zwischenablage mit dem Mac abgleichen",
+  "apps.clipboardSyncHint": "Was du auf dem Mac kopierst, kommt auf dieses Telefon, und beim Einsetzen auf dem Mac wird die Zwischenablage dieses Telefons verwendet."
 }

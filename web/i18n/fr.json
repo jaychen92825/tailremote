@@ -163,5 +163,7 @@
   "apps.quitDone": "{name} est fermé.",
   "apps.quitWaiting": "{name} n'est pas encore fermé. Il pose peut-être une question sur le Mac, par exemple s'il faut enregistrer.",
   "apps.quitRefused": "{name} n'a pas accepté la demande de fermeture.",
-  "apps.quitPending": "En attente sur le Mac"
+  "apps.quitPending": "En attente sur le Mac",
+  "apps.clipboardSync": "Synchroniser le presse-papiers avec le Mac",
+  "apps.clipboardSyncHint": "Ce que vous copiez sur le Mac arrive sur ce téléphone, et ce que vous collez sur le Mac vient du presse-papiers de ce téléphone."
 }

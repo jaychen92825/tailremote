@@ -163,5 +163,7 @@
   "apps.quitDone": "{name}이(가) 종료되었습니다.",
   "apps.quitWaiting": "{name}이(가) 아직 종료되지 않았습니다. Mac에서 저장 여부 등을 묻고 있을 수 있습니다.",
   "apps.quitRefused": "{name}이(가) 종료 요청을 받지 않았습니다.",
-  "apps.quitPending": "Mac에서 확인 대기 중"
+  "apps.quitPending": "Mac에서 확인 대기 중",
+  "apps.clipboardSync": "Mac과 클립보드 동기화",
+  "apps.clipboardSyncHint": "Mac에서 복사한 내용이 이 휴대폰으로 오고, Mac에서 붙여넣으면 이 휴대폰의 클립보드 내용이 사용됩니다."
 }

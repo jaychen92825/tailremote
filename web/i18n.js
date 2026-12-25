@@ -1,4 +1,4 @@
-export const I18N_VERSION = 'eb542f945ed1';
+export const I18N_VERSION = '259a304ade3a';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -76,6 +76,8 @@ const EN_DICT = {
   "dock.bar": "Buttons",
   "apps.quit": "Quit {name}",
   "apps.quitConfirm": "Tap × again to quit {name}.",
+  "apps.clipboardSync": "Sync the clipboard with the Mac",
+  "apps.clipboardSyncHint": "What you copy on the Mac comes to this phone, and what you paste on the Mac comes from this phone's clipboard.",
   "apps.quitting": "Quitting {name}…",
   "apps.quitDone": "{name} has quit.",
   "apps.quitWaiting": "{name} hasn't quit yet. It may be asking something on the Mac, like whether to save.",

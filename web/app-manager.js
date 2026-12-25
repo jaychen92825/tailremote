@@ -6,6 +6,7 @@
 // MIT License). It is built here in the web viewer instead of being drawn
 // on the remote display. No Snug code is copied.
 import { api } from './api.js';
+import { clipboardSyncEnabled, setClipboardSyncEnabled } from './clipboard-data.js';
 import { t } from './i18n.js';
 import { el } from './panel-stream.js';
 import { readFitPrefs, TEXT_SIZES, writeFitPrefs } from './touch-fit.js';
@@ -545,6 +546,17 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
           }, false), false, 'black', true));
         }
       }
+    }
+    // This phone's clipboard and the Mac's follow each other (on by default).
+    if (running) {
+      const label = el('label', null, 'appFollow');
+      const check = el('input');
+      check.type = 'checkbox';
+      check.checked = clipboardSyncEnabled();
+      check.onchange = () => setClipboardSyncEnabled(check.checked);
+      label.title = t('apps.clipboardSyncHint');
+      label.append(check, el('span', t('apps.clipboardSync')));
+      footer.append(label);
     }
     // Keep the Mac's layout while this phone is in the background.
     if (running && backgroundHold) {

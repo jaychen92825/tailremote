@@ -37,6 +37,7 @@ export function installTouchInput({
   releaseLatchedCodes,
   onBeforePaste,
   onRemoteClipboardAction,
+  pasteModifier,
 }) {
   const { latched } = state;
   const mouseDock = document.getElementById('mouseDock');
@@ -536,6 +537,33 @@ export function installTouchInput({
     }, TOUCH_PRESS_MS);
   }
 
+  // Three fingers, like a Mac trackpad: swipe left or right switches the
+  // Mac's desktop (Space), up opens Mission Control, down shows the app's
+  // windows (Control + an arrow key, the Mac's own shortcuts). Only on a Mac
+  // host, at normal size and with the keyboard down: zoomed in, or with the
+  // keyboard up (push up), three fingers still move the picture.
+  const SWIPE3_DISTANCE = 64;
+  function swipe3Allowed() {
+    return remoteMagnify() && !zoom.isZoomed && !zoom.keyboardOpen;
+  }
+  function swipe3Move(g, p) {
+    if (g.kind !== 'swipe3') return;
+    const dx = p.x - g.start.x;
+    const dy = p.y - g.start.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE3_DISTANCE) return;
+    const arrow = Math.abs(dx) >= Math.abs(dy)
+      ? (dx < 0 ? 'ArrowRight' : 'ArrowLeft') // fingers left: the next desktop on the right
+      : (dy < 0 ? 'ArrowUp' : 'ArrowDown');
+    g.kind = 'swipe3Done'; // once per gesture
+    enqueue(() => {
+      emitKey('down', 'ControlLeft', 0);
+      emitKey('down', arrow, 0);
+      emitKey('up', arrow, 0);
+      emitKey('up', 'ControlLeft', 0);
+    });
+    try { navigator.vibrate?.(10); } catch {}
+  }
+
   function finishTouchMagnify(g, emitWire = true) {
     if (g?.kind !== 'touchMagnify') return;
     if (emitWire) send({ type: 'magnify', phase: 'end', ...g.magnifyPoint, amount: 0 });
@@ -559,6 +587,8 @@ export function installTouchInput({
           g.kind = 'pinch';
           g.pinchStartScale = zoom.scale;
           g.pinchStartSpan = g.startSpan;
+        } else if (g.count >= 3 && swipe3Allowed()) {
+          g.kind = 'swipe3';
         } else if (g.count >= 3 || zoom.isZoomed) {
           g.kind = 'pan';
         } else if (g.target) {
@@ -579,6 +609,8 @@ export function installTouchInput({
         trackVelocity(g, dx, dy);
       } else if (g.kind === 'pan') {
         zoom.panBy(dx, dy);
+      } else if (g.kind === 'swipe3') {
+        swipe3Move(g, p);
       }
       g.span = distance;
     } else {
@@ -826,6 +858,13 @@ export function installTouchInput({
         }
         if (!g.moved && !g.drag && travel < 3) return;
         clearTimeout(holdTimer);
+        if (g.count >= 3 && (g.kind === 'swipe3' || g.kind === 'swipe3Done' || (g.kind === 'pan' && !g.moved && swipe3Allowed()))) {
+          if (g.kind === 'pan') g.kind = 'swipe3';
+          swipe3Move(g, p);
+          g.moved = true;
+          g.last = p;
+          return;
+        }
         if (g.kind === 'pan' || (g.direct && !g.drag)) {
           zoom.panBy(dx, dy, g.direct && g.count === 1);
           if (g.direct && g.count === 1) trackVelocity(g, dx, dy);
@@ -944,6 +983,7 @@ export function installTouchInput({
     releaseLatchedCodes,
     onBeforePaste,
     onRemoteClipboardAction,
+    pasteModifier,
   });
 
   return {

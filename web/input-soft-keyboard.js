@@ -1,3 +1,5 @@
+import { clipboardSyncEnabled, extractClipboardData } from './clipboard-data.js';
+
 export const modifierBits = {
   ShiftLeft: 1,
   ShiftRight: 1,
@@ -48,6 +50,7 @@ export function installSoftKeyboard({
   releaseLatchedCodes,
   onBeforePaste,
   onRemoteClipboardAction,
+  pasteModifier = () => 'MetaLeft',
 }) {
   const spacer = '\u200b';
   let compositionTimer = 0;
@@ -112,6 +115,30 @@ export function installSoftKeyboard({
     resetField();
   }
 
+  // A paste into the phone's keyboard (its Paste or a clipboard suggestion)
+  // goes onto the Mac's clipboard and is pasted there with Cmd+V (Ctrl+V on
+  // Windows or Linux), so line breaks stay text instead of becoming Enter
+  // key presses, and pictures or files work too. Sync off: typed as text.
+  function pasteOnHost(payload) {
+    if (!onBeforePaste || !clipboardSyncEnabled() || !payload || payload.kind === 'empty') return false;
+    const mod = pasteModifier();
+    const emit = emitKey || ((action, kcode, flags) => transmit({ type: 'key', action, code: kcode, modifiers: flags, repeat: false }));
+    paste(() => {
+      emit('down', mod, 0);
+      emit('down', 'KeyV', 0);
+      emit('up', 'KeyV', 0);
+      emit('up', mod, 0);
+    }, Promise.resolve(payload));
+    return true;
+  }
+  softKeyboard.addEventListener('paste', (event) => {
+    const payload = extractClipboardData(event.clipboardData);
+    if (pasteOnHost(payload)) {
+      event.preventDefault();
+      resetField();
+    }
+  });
+
   softKeyboard.addEventListener('beforeinput', (event) => {
     if (event.isComposing) return;
     const special = {
@@ -133,6 +160,14 @@ export function installSoftKeyboard({
   });
   softKeyboard.addEventListener('input', (event) => {
     if (event.isComposing) return;
+    // A paste that came without a paste event (some keyboards).
+    if (event.inputType === 'insertFromPaste') {
+      const text = softKeyboard.value.replace(/^\u200b/, '');
+      if (text && pasteOnHost({ kind: 'text', text })) {
+        resetField();
+        return;
+      }
+    }
     if (compositionCancelled) {
       if (event.inputType === 'insertFromComposition' || event.inputType === 'insertCompositionText') {
         resetField();

@@ -664,6 +664,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     releaseLatchedCodes,
     onBeforePaste,
     onRemoteClipboardAction,
+    pasteModifier: () => (['windows', 'linux'].includes(getHost?.()?.platform) ? 'ControlLeft' : 'MetaLeft'),
   });
   flushPendingTapRef = flushPendingTap;
 

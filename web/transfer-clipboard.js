@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { copyTextViaExecCommand, extractClipboardData, hasHtmlMedia, mimeToExt } from './clipboard-data.js';
+import { clipboardSyncEnabled, copyTextViaExecCommand, extractClipboardData, hasHtmlMedia, mimeToExt } from './clipboard-data.js';
 import { t } from './i18n.js';
 import { formatBytes, uploadPastedFiles } from './transfer-queue.js';
 
@@ -331,6 +331,8 @@ export function installClipboard({
   }
 
   async function syncClipboardBeforePaste(pastedPayload, { force = false, signal, keepAlive } = {}) {
+    // Sync off: the paste goes ahead with the Mac's own clipboard.
+    if (!clipboardSyncEnabled()) return true;
     const sessKey = activeSessionKey();
     if (!sessKey || signal?.aborted) return false;
     if (typeof pastedPayload?.then === 'function') {
@@ -655,6 +657,8 @@ export function installClipboard({
   async function handleRemoteMessage(msg) {
     const sessKey = activeSessionKey();
     if (!sessKey) return;
+    // Sync off: what the Mac copies stays on the Mac.
+    if ((msg.type === 'clipboard-text' || msg.type === 'clipboard-rich') && !clipboardSyncEnabled()) return;
     if (msg.type === 'clipboard-rich') {
       claimRemoteOwnership({ clearEchoes: true });
       return;
