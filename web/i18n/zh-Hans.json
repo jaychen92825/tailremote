@@ -66,6 +66,8 @@
   "kb.viewMode": "键盘弹出时画面怎么让位",
   "kb.viewShrink": "缩小",
   "kb.viewPush": "上推",
+  "pip.playing": "Mac 画面正在小窗中显示。",
+  "pip.back": "回到全屏",
   "dock.bar": "按钮栏",
   "dock.arrange": "整理按钮",
   "dock.arrangeTitle": "把按钮拖到屏幕上常驻，或拖回底栏",

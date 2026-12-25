@@ -2731,3 +2731,45 @@ dialog[data-kind='apps'] .appList { flex: 1; min-height: 0; }
   background: rgba(59, 130, 246, 0.42);
   color: #fff;
 }
+
+/* The picture is in the mini window: the page shows a note and a way back. */
+body.in-pip #dockBar,
+body.in-pip #dockOpen,
+body.in-pip #mouseDock,
+body.in-pip .dock-floating,
+body.in-pip #toolbar,
+body.in-pip #revealBar,
+body.in-pip #keyBar,
+body.in-pip #kbViewMode,
+body.in-pip #statsHud {
+  visibility: hidden !important;
+}
+#pipNotice {
+  position: absolute;
+  z-index: 8;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+  color: rgba(244, 244, 245, 0.82);
+  font: 500 15px/1.4 -apple-system, system-ui, sans-serif;
+  /* Covers the picture rather than hiding it, so the browser keeps feeding
+     the mini window. */
+  background: #09090b;
+}
+#pipNotice[hidden] {
+  display: none;
+}
+#pipNotice button {
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(59, 130, 246, 0.36);
+  color: #fff;
+  font: inherit;
+}

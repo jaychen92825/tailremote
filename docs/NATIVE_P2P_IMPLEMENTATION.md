@@ -817,6 +817,14 @@ between apps that fit changes no mode. Also, a window that already filled
 the screen was placed again (same frame) on every switch; that is skipped
 now (`fitOnDisplay`, not `prepare`).
 
+### 2.4.49: the page behind the mini window
+
+While the picture is in the mini window, the page shows a short note and
+a "Back to full screen" button over the picture (which stays in place, so
+the browser keeps feeding the mini window) and hides the bar and other
+controls. A web page can't send the browser to the background, so going
+to the home screen stays the user's swipe.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

@@ -634,9 +634,33 @@ function startViewer() {
   // Toolbar upload: pick files on this device and send them to the Mac.
   // Mini window (system picture-in-picture), where the browser has it.
   const pipButton = $('pipButton');
+  // While the picture is in the mini window, the page behind it shows only a
+  // short note and a way back, not an empty black frame and the controls.
+  let pipNotice = null;
+  const syncPipPage = (on) => {
+    document.body.classList.toggle('in-pip', on);
+    if (on && !pipNotice) {
+      pipNotice = document.createElement('div');
+      pipNotice.id = 'pipNotice';
+      const text = document.createElement('p');
+      text.textContent = t('pip.playing');
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.textContent = t('pip.back');
+      back.onclick = async () => {
+        try { if (inPip(video)) await togglePip(video); } catch {}
+        syncPipButton();
+      };
+      pipNotice.append(text, back);
+      $('viewer')?.append(pipNotice);
+    }
+    if (pipNotice) pipNotice.hidden = !on;
+  };
   const syncPipButton = () => {
     pipButton.hidden = !pipSupported(video);
-    pipButton.setAttribute('aria-pressed', String(inPip(video)));
+    const on = inPip(video);
+    pipButton.setAttribute('aria-pressed', String(on));
+    syncPipPage(on);
   };
   pipButton.onclick = async () => {
     try {
