@@ -2915,3 +2915,4 @@ body.touch-mode #full,
   width: var(--dock-icon);
   height: var(--dock-icon);
 }
+.appMeta.appWaiting { color: #fbbf24; }

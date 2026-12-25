@@ -846,6 +846,24 @@ to the home screen stays the user's swipe.
   go (`body.dock-kb`) and come back when the keyboard closes.
 - Stream mode buttons (Maxxing, Data Saver) get icons.
 
+### 2.4.56: quit feedback; one keyboard state
+
+- Quitting an app from the app manager: after the request the page looks
+  for up to about five seconds whether the app is gone, and says so
+  ("Quitting…", then "has quit"). If it is still running it most likely
+  waits on a question on the Mac (save changes?): the page says so and
+  marks the app "Waiting on the Mac" until it goes. If the app refuses the
+  request, the page says that. The list isn't blocked while it looks.
+  New strings in all nine languages; I18N_VERSION updated.
+- Keyboard state: whether the soft keyboard is up now has one source. The
+  keyboard code (key bar shown or hidden) tells the zoom with
+  `setKeyboardOpen`, and every rule goes by `zoom.keyboardOpen`: push up,
+  hand moves, the touch fit pause and the home screen app viewport check.
+  Before, each worked it out from the inset, the push-up sizes or the key
+  bar, which is how 2.4.54's bug came about. Keyboard down also ends push
+  up and forgets a hand move. Push up may place the picture above the
+  stage's bottom without an inset. tests/zoom-push.test.mjs: 4 tests.
+
 ### 2.4.55: open button where the fold button was
 
 The button that brings the folded bottom bar back was a small pill in the

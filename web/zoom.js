@@ -35,16 +35,21 @@ export function createZoom(stage, video) {
     // before it opened, so the picture keeps its width (its top goes off
     // the screen) instead of shrinking into the smaller stage.
     fitLock = null,
-    pushBottom = null;
+    pushBottom = null,
+    // Whether the soft keyboard is up, as the page's keyboard code says
+    // (setKeyboardOpen). The one answer every keyboard rule here goes by;
+    // the inset and push-up sizes only say how much room to make.
+    keyboardOpen = false;
 
   const toolbarEl = typeof document !== 'undefined' ? document.getElementById('toolbar') : null;
   const mouseDockEl = typeof document !== 'undefined' ? document.getElementById('mouseDock') : null;
   const dockKeyboardEl = typeof document !== 'undefined' ? document.getElementById('dockKeyboard') : null;
 
-  // The soft keyboard is up: an inset was given, or push up is on (which
-  // only happens with the keyboard up, inset or not).
+  // The soft keyboard is up. Not worked out from the inset: with the page
+  // resized for the keyboard and the key bar off, the inset is 0 while the
+  // keyboard is up (the 2.4.54 bug).
   function keyboardUp() {
-    return keyboardInset > 0 || fitLock !== null;
+    return keyboardOpen;
   }
 
   function invalidateSlacks() {
@@ -94,7 +99,12 @@ export function createZoom(stage, video) {
   }
 
   function effectiveBottomSlack(s) {
-    const kbSlack = keyboardInset > 0 ? keyboardInset + keyboardMargin : 0;
+    let kbSlack = keyboardInset > 0 ? keyboardInset + keyboardMargin : 0;
+    // Push up may put the picture's bottom above the stage's bottom (on the
+    // measured top of what covers it): let it go that far.
+    if (keyboardOpen && fitLock && Number.isFinite(pushBottom) && viewport) {
+      kbSlack = Math.max(kbSlack, viewport.top + viewport.height - pushBottom);
+    }
     return Math.max(getBottomSlack() * overscrollFactor(s), kbSlack);
   }
 
@@ -419,12 +429,7 @@ export function createZoom(stage, video) {
   // top goes off the screen. Not after the user moved the picture.
   let lastPush = 'never';
   function alignPushed() {
-    // fitLock is only set while the keyboard is up in push mode. Don't also
-    // require a keyboard inset: with the page resized for the keyboard
-    // (interactive-widget=resizes-content) and the key bar off, the inset is
-    // 0 while the keyboard is up, and the picture stayed centred, cut at
-    // both ends (2.4.53, seen on Android).
-    lastPush = !fitLock ? 'not push mode' : kbUserPanned ? 'moved by hand'
+    lastPush = !keyboardOpen ? 'no keyboard' : !fitLock ? 'not push mode' : kbUserPanned ? 'moved by hand'
       : !frame || !viewport ? 'no picture' : scale > 1 ? 'zoomed in' : '';
     if (lastPush) return;
     // The key bar's (or keyboard's) real top edge when the page measured it;
@@ -527,6 +532,7 @@ export function createZoom(stage, video) {
     pushDebug() {
       return {
         result: lastPush,
+        keyboardOpen,
         pushBottom,
         keyboardInset: Math.round(keyboardInset),
         keyboardMargin: Math.round(keyboardMargin),
@@ -540,6 +546,27 @@ export function createZoom(stage, video) {
         userPanned: kbUserPanned,
       };
     },
+    get keyboardOpen() {
+      return keyboardOpen;
+    },
+    // Keyboard up or down: a fresh start either way, so a hand move from an
+    // earlier keyboard doesn't stop the picture from lining up next time.
+    // Down also ends push up.
+    setKeyboardOpen(open) {
+      const next = Boolean(open);
+      if (next === keyboardOpen) return;
+      keyboardOpen = next;
+      kbUserPanned = false;
+      autoKbShiftY = 0;
+      if (!next) {
+        kbAnchorNormY = null;
+        pushBottom = null;
+        if (fitLock) {
+          fitLock = null;
+          measure();
+        }
+      }
+    },
     setPushBottom(clientY) {
       const next = Number.isFinite(clientY) ? Math.round(clientY) : null;
       if (next === pushBottom) return;
@@ -550,12 +577,6 @@ export function createZoom(stage, video) {
       const next = size && size.width > 0 && size.height > 0
         ? { width: Math.round(size.width), height: Math.round(size.height) } : null;
       if (next?.width === fitLock?.width && next?.height === fitLock?.height) return;
-      // Push up starting or ending is a fresh start: a hand move from an
-      // earlier keyboard doesn't stop the picture from lining up.
-      if (!next || !fitLock) {
-        kbUserPanned = false;
-        autoKbShiftY = 0;
-      }
       fitLock = next;
       measure();
     },

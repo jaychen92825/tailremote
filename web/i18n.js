@@ -1,4 +1,4 @@
-export const I18N_VERSION = '7b5fcc04e517';
+export const I18N_VERSION = 'eb542f945ed1';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -76,6 +76,11 @@ const EN_DICT = {
   "dock.bar": "Buttons",
   "apps.quit": "Quit {name}",
   "apps.quitConfirm": "Tap × again to quit {name}.",
+  "apps.quitting": "Quitting {name}…",
+  "apps.quitDone": "{name} has quit.",
+  "apps.quitWaiting": "{name} hasn't quit yet. It may be asking something on the Mac, like whether to save.",
+  "apps.quitRefused": "{name} didn't take the request to quit.",
+  "apps.quitPending": "Waiting on the Mac",
   "pip.playing": "The Mac is showing in the mini window.",
   "pip.back": "Back to full screen",
   "kb.viewMode": "How the picture makes room for the keyboard",

@@ -2,7 +2,7 @@
   "stage.aria": "Bureau à distance",
   "hud.connecting": "Connexion…",
   "hud.waiting": "En attente…",
-  "hud.loss": "Perte {pct}\u00a0%",
+  "hud.loss": "Perte {pct} %",
   "net.slowHint": "Connexion lente",
   "net.slowHintCheckRelay": "Connexion lente · Vérifiez le relais dans Flux",
   "net.switchedH264": "Passage automatique en H.264 pour une lecture plus fluide.",
@@ -144,8 +144,8 @@
   "transfer.toastSavedFolder": "Enregistré dans {name} · {summary}",
   "transfer.toastPastedInto": "Collé dans {name} · {summary}",
   "transfer.toastPasteManual": "Copié dans le presse-papiers distant · appuyez sur {shortcut}",
-  "transfer.etaSeconds": "{s}\u00a0s restantes",
-  "transfer.etaMinutes": "{m}\u00a0min {s}\u00a0s restantes",
+  "transfer.etaSeconds": "{s} s restantes",
+  "transfer.etaMinutes": "{m} min {s} s restantes",
   "transfer.folderProgress": "{name}/ ({done}/{total} fichiers)",
   "transfer.multiProgress": "{count} éléments ({done}/{total} fichiers)",
   "update.buttonAria": "Mettre à jour l’hôte",
@@ -158,5 +158,10 @@
   "update.reconnectingTitle": "Mise à jour de l’hôte vers v{version}…",
   "update.reconnectingSub": "Reconnexion automatique dès le redémarrage de l’hôte.",
   "update.completedToast": "Hôte mis à jour vers v{version}",
-  "update.failed": "Échec de la mise à jour de l’hôte."
+  "update.failed": "Échec de la mise à jour de l’hôte.",
+  "apps.quitting": "Fermeture de {name}…",
+  "apps.quitDone": "{name} est fermé.",
+  "apps.quitWaiting": "{name} n'est pas encore fermé. Il pose peut-être une question sur le Mac, par exemple s'il faut enregistrer.",
+  "apps.quitRefused": "{name} n'a pas accepté la demande de fermeture.",
+  "apps.quitPending": "En attente sur le Mac"
 }

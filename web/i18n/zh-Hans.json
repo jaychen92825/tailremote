@@ -187,5 +187,10 @@
   "update.reconnectingTitle": "正在将主机更新至 v{version}…",
   "update.reconnectingSub": "主机重启完成后将自动重连。",
   "update.completedToast": "主机已更新至 v{version}",
-  "update.failed": "主机更新失败。"
+  "update.failed": "主机更新失败。",
+  "apps.quitting": "正在退出 {name}…",
+  "apps.quitDone": "{name} 已退出。",
+  "apps.quitWaiting": "{name} 还没退出，可能在 Mac 上等你确认，比如是否保存。",
+  "apps.quitRefused": "{name} 没有接受退出请求。",
+  "apps.quitPending": "等 Mac 上确认"
 }

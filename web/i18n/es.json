@@ -158,5 +158,10 @@
   "update.reconnectingTitle": "Actualizando host a v{version}…",
   "update.reconnectingSub": "Se reconectará automáticamente cuando el host se reinicie.",
   "update.completedToast": "Host actualizado a v{version}",
-  "update.failed": "Error al actualizar el host."
+  "update.failed": "Error al actualizar el host.",
+  "apps.quitting": "Cerrando {name}…",
+  "apps.quitDone": "{name} se ha cerrado.",
+  "apps.quitWaiting": "{name} aún no se ha cerrado. Puede que esté preguntando algo en el Mac, como si guardar.",
+  "apps.quitRefused": "{name} no aceptó la solicitud de cierre.",
+  "apps.quitPending": "Esperando en el Mac"
 }

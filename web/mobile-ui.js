@@ -480,6 +480,7 @@ export function installMobileUI({
     if (closeInput) input.closeSoftKeyboard();
     if (force || !keyBar.hidden) {
       keyBar.hidden = true;
+      zoom?.setKeyboardOpen?.(false);
       zoom?.setKeyboardInset?.(0);
       refreshTouchMode();
     }
@@ -556,6 +557,8 @@ export function installMobileUI({
     const rowHeight = keyBarEnabled ? (keyBar.firstElementChild?.offsetHeight || 32) : 4;
     const rowMargin = rowHeight + 4;
     const inset = keyBar.hidden ? 0 : kbOffset + barHeight;
+    // keyBar.hidden is the one record of whether the keyboard is up.
+    zoom?.setKeyboardOpen?.(!keyBar.hidden);
     if (kbView) {
       kbView.hidden = keyBar.hidden;
       kbView.style.bottom = `${kbOffset + (keyBarEnabled && !keyBar.hidden ? barHeight : 0) + 8}px`;
@@ -717,6 +720,7 @@ export function installMobileUI({
     kbBaselineHeight = unobstructedHeightByWidth.get(currentWidth) ?? (fullViewportHeight || currentHeight);
     buildKeyBar();
     keyBar.hidden = false;
+    zoom?.setKeyboardOpen?.(true);
     refreshTouchMode();
     syncKeyBarPosition();
     setTimeout(syncKeyBarPosition, 120);

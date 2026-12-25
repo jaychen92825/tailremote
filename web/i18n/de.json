@@ -158,5 +158,10 @@
   "update.reconnectingTitle": "Host wird auf v{version} aktualisiert…",
   "update.reconnectingSub": "Verbindung wird nach dem Neustart automatisch wiederhergestellt.",
   "update.completedToast": "Host auf v{version} aktualisiert",
-  "update.failed": "Host-Update fehlgeschlagen."
+  "update.failed": "Host-Update fehlgeschlagen.",
+  "apps.quitting": "{name} wird beendet…",
+  "apps.quitDone": "{name} wurde beendet.",
+  "apps.quitWaiting": "{name} ist noch nicht beendet. Vielleicht fragt es auf dem Mac etwas, etwa ob gesichert werden soll.",
+  "apps.quitRefused": "{name} hat die Anfrage zum Beenden nicht angenommen.",
+  "apps.quitPending": "Wartet auf den Mac"
 }

@@ -187,5 +187,10 @@
   "update.reconnectingTitle": "正在將主機更新至 v{version}…",
   "update.reconnectingSub": "主機重新啟動完成後將自動重新連線。",
   "update.completedToast": "主機已更新至 v{version}",
-  "update.failed": "主機更新失敗。"
+  "update.failed": "主機更新失敗。",
+  "apps.quitting": "正在結束 {name}…",
+  "apps.quitDone": "{name} 已結束。",
+  "apps.quitWaiting": "{name} 還沒結束，可能在 Mac 上等你確認，例如是否儲存。",
+  "apps.quitRefused": "{name} 沒有接受結束要求。",
+  "apps.quitPending": "等 Mac 上確認"
 }

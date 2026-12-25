@@ -822,7 +822,7 @@ function startViewer() {
   if (touchViewer) {
     installPwaViewport({
       element: $('viewer'),
-      keyboardOpen: () => !$('keyBar').hidden || zoom.keyboardInset > 0,
+      keyboardOpen: () => zoom.keyboardOpen,
       onFixed: () => scheduleTouchFit(0),
     });
   }
@@ -887,7 +887,7 @@ function startViewer() {
     if (!host || !display?.isVirtual) return;
     // The soft keyboard shrinks the stage; do not resize the host for it.
     // (The key bar is shown, or collapsed, whenever the keyboard is open.)
-    if (zoom.keyboardInset > 0 || !$('keyBar').hidden) return;
+    if (zoom.keyboardOpen) return;
     const target = touchFitBody();
     if (!target) return;
     const fitPrefs = readFitPrefs();

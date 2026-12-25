@@ -166,6 +166,9 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   let mic = null;
   let error = '';
   let busy = false;
+  // Apps that were asked to quit and are still running after a few seconds:
+  // most likely waiting on a question on the Mac (save changes?).
+  const quitWaiting = new Set();
   let showBackground = false;
 
   const box = el('div', null, 'appManager');
@@ -267,14 +270,51 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       }
       clearTimeout(armed);
       armed = 0;
+      b.classList.remove('armed');
+      let requested = null; // null: not sent (busy, or it failed and act said why)
       act(b, async () => {
-        await api('/api/apps/quit', 'POST', { pid: app.pid });
-        // Give it a moment, then show what's still running.
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        await loadRunning();
-      }, false);
+        const result = await api('/api/apps/quit', 'POST', { pid: app.pid });
+        requested = result?.requested !== false;
+      }, false).then(() => {
+        if (!active() || requested === null) return;
+        if (!requested) {
+          showToast?.(t('apps.quitRefused', { name: app.name }), 4000);
+          return;
+        }
+        quitWaiting.delete(app.pid);
+        showToast?.(t('apps.quitting', { name: app.name }), 2500);
+        watchQuit(app);
+      });
     };
     return b;
+  }
+
+  // After a quit request: look for up to about five seconds whether the app
+  // is gone. Gone: say so. Still there: it is most likely asking something on
+  // the Mac (save changes?), so say that, and mark it in the list until it
+  // goes away. The list is not blocked meanwhile.
+  async function watchQuit(app) {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (!active()) return;
+      let apps;
+      try {
+        apps = (await api('/api/windows')).apps || [];
+      } catch {
+        continue;
+      }
+      if (!apps.some((a) => a.pid === app.pid)) {
+        quitWaiting.delete(app.pid);
+        showToast?.(t('apps.quitDone', { name: app.name }), 2500);
+        await loadRunning();
+        return;
+      }
+    }
+    if (!active()) return;
+    quitWaiting.add(app.pid);
+    showToast?.(t('apps.quitWaiting', { name: app.name }), 6000);
+    await loadRunning();
   }
   const openHere = (bundleID) => (b) => act(b, () =>
     api('/api/apps/open', 'POST', { bundleID, display: displayId(), fill: fill(), fontSteps: fontSteps() }));
@@ -296,7 +336,8 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       const card = el('div', null, 'appCard');
       const head = el('div', null, 'appHead');
       head.append(iconImg(app.bundleID), el('span', app.name, 'appName'));
-      if (app.responding === false) head.append(el('span', t('apps.notResponding'), 'appMeta'));
+      if (quitWaiting.has(app.pid)) head.append(el('span', t('apps.quitPending'), 'appMeta appWaiting'));
+      else if (app.responding === false) head.append(el('span', t('apps.notResponding'), 'appMeta'));
       head.append(quitButton(app));
       card.append(head);
       const windows = app.windows || [];
@@ -567,6 +608,8 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       const result = await api('/api/windows');
       if (!active()) return;
       running = result.apps || [];
+      // An app that was waiting and has since quit: drop the mark.
+      for (const pid of quitWaiting) if (!running.some((a) => a.pid === pid)) quitWaiting.delete(pid);
       follow = result.follow ?? null;
       virtualId = result.virtualDisplay ?? null;
       autoMain = Boolean(result.autoMainDisplay?.enabled);

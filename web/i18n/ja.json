@@ -158,5 +158,10 @@
   "update.reconnectingTitle": "ホストを v{version} に更新中…",
   "update.reconnectingSub": "ホストの再起動後、自動的に再接続します。",
   "update.completedToast": "ホストを v{version} に更新しました",
-  "update.failed": "ホストの更新に失敗しました。"
+  "update.failed": "ホストの更新に失敗しました。",
+  "apps.quitting": "{name} を終了しています…",
+  "apps.quitDone": "{name} を終了しました。",
+  "apps.quitWaiting": "{name} はまだ終了していません。Mac で保存するかどうかなどを確認しているかもしれません。",
+  "apps.quitRefused": "{name} は終了の要求を受け付けませんでした。",
+  "apps.quitPending": "Mac で確認待ち"
 }
