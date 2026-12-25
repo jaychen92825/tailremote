@@ -1315,19 +1315,32 @@ body.dock-strip #stage {
 #dockBarSlots:empty {
   display: none;
 }
-/* Thin dividers between the dock buttons, the toolbar and the bar's own tools. */
-#dockBar #toolbar,
+/* Layout: the three everyday buttons (keyboard, Apps, hold key) always sit
+   in the middle; input mode and display go on the left, More, the update
+   button and the bar's own tools on the right. The toolbar element stays
+   whole (display: contents) so its buttons can be placed on both sides. */
+#dockBar {
+  justify-content: flex-start;
+}
+#dockBarSlots {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+#dockBar #toolbar #mouseButton { order: 1; }
+#dockBar #toolbar #displayButton { order: 2; }
+#dockBar #toolbar #moreWrap { order: 10; margin-left: auto; }
+#dockBar #toolbar #updateButton { order: 11; }
 #dockBar .dockTools {
+  order: 12;
   border-left: 1px solid rgba(255, 255, 255, 0.1);
   padding-left: 4px;
-}
-#dockBarSlots:empty + #toolbar {
-  border-left: 0;
-  padding-left: 0;
 }
 /* The toolbar inside the bar: a plain row, always shown (the bar itself
    folds away), with More opening upwards. */
 #dockBar #toolbar {
+  display: contents;
   position: static;
   transform: none !important;
   opacity: 1 !important;

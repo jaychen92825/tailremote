@@ -95,6 +95,9 @@ export function installDockLayout({
         button.style.removeProperty('--fy');
       }
     }
+    // Keep the bar's buttons in their usual order (keyboard, Apps, hold key),
+    // also after one is dragged out and back.
+    for (const button of managed) if (button.parentNode === slots) slots.append(button);
     if (toolbar) {
       if (active && toolbar.parentNode !== bar) {
         bar.insertBefore(toolbar, tools);

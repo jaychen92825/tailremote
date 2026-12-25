@@ -756,6 +756,13 @@ modes keep the toolbar at the top.
 - Mouse and direct modes use the same bar; in mouse mode the mouse buttons
   sit on top of it. The touch fit still applies to touch screen mode only.
 
+### 2.4.43: the everyday buttons in the middle of the bar
+
+Keyboard, Apps and the hold key are centered in the bar whatever else is
+there; input mode and display sit on the left, More, the update button and
+the fold or Done button on the right. The toolbar element stays whole in
+the bar (`display: contents`), so its buttons are placed with `order`.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.
