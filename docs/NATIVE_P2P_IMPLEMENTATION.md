@@ -244,10 +244,11 @@ success rates (Phase 5).
       time, RTT, loss, reconnect), long runs (5/15/30 min), Wi-Fi <-> 4G
       switch, video over the P2P path. Needs the user's phone.
 - [ ] File upload/download over the tunnel (streaming).
-- [ ] ICE restart / automatic reconnect after network change (today: page
-      shows "connection ended", tap Connect again).
+- [x] Automatic reconnect after a drop or network change (full reconnect
+      through signaling, not ICE restart).
 - [ ] Public signaling deployment (needs the user's account; see section 5).
-- [ ] Cloudflare Workers + Durable Objects adapter over `signaling/core.mjs`.
+- [x] Cloudflare Workers + Durable Objects adapter over `signaling/core.mjs`
+      (`signaling/cloudflare/`; deploy is the user's step).
 - [ ] Phase 4: connection status / diagnostics view in the viewer.
 - [ ] Phase 5: test matrix (NAT types, enterprise / hotel Wi-Fi, IPv6, other
       carriers, CN <-> overseas) and relay decision.
@@ -845,6 +846,33 @@ to the home screen stays the user's swipe.
   leaving an empty black strip above the key bar. Now the bar and its room
   go (`body.dock-kb`) and come back when the keyboard closes.
 - Stream mode buttons (Maxxing, Data Saver) get icons.
+
+### Reconnect on its own; signaling on Cloudflare (after 2.4.56)
+
+Report (Jay): connected at home over Wi-Fi with Tailscale on; after turning
+Tailscale off the phone couldn't connect again. Cause: the bootstrap page
+and the signaling service were only reachable at the Mac's Tailscale Serve
+address (`ts.net`), and the page didn't reconnect by itself. Path choice
+was never the problem: once signaling is reachable, ICE picks the LAN path
+on the same network and a direct (hole-punched) path elsewhere.
+
+- Bootstrap (`web-remote/_tr/app.js`): after a drop (connection failed or
+  closed; "disconnected" for more than 4 s; a network change while the link
+  isn't connected) it connects again on its own, waiting 1, 2, 4, 8, 15, 30,
+  30, 30 s between tries, at once when the phone comes back online or the
+  page back to the front; "Reconnect now" skips the wait. Not after the
+  Disconnect button, and not for errors a retry can't fix (no longer paired,
+  an answer not signed by the pinned Mac key: `error.permanent`).
+- `signaling/cloudflare/`: the same hub (`core.mjs`) in a Durable Object,
+  WebSocket at `/v1/ws`, `/healthz`, and the bootstrap page as static assets
+  with the Node server's headers. No HTTPS long polling there. Deployed by
+  the user with their own account (`npx wrangler login`, `npx wrangler
+  deploy`); then the Mac's Signaling Server setting gets the workers.dev
+  address and the phone pairs again. Tests:
+  `signaling/test/cloudflare.test.mjs` (fake sockets on the real hub).
+- No change to the Mac app or its build; the bootstrap files are served by
+  the signaling host, so the reconnect takes effect where that host reads
+  `web-remote/` (git pull) or after the Cloudflare deploy.
 
 ### 2.4.56: quit feedback; one keyboard state
 

@@ -1,0 +1,22 @@
+# TailRemote signaling on Cloudflare (your own account). See README.md here.
+name = "tailremote-signal"
+main = "worker.mjs"
+compatibility_date = "2025-09-01"
+
+# The remote bootstrap page, served by the worker (which adds its headers).
+[assets]
+directory = "../../web-remote"
+binding = "ASSETS"
+run_worker_first = true
+
+[[durable_objects.bindings]]
+name = "SIGNAL_HUB"
+class_name = "SignalHub"
+
+# SQLite-backed class: available on the Workers Free plan.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SignalHub"]
+
+[vars]
+TR_SIGNAL_DEBUG = "0"

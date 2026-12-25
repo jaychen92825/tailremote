@@ -218,12 +218,15 @@ export async function connect(mac, onStatus = () => {}, log = () => {}) {
     log('answer', reply.k === 'answer' ? 'ok' : 'failed', { kind: reply.k, serverCode: reply.code });
     if (reply.k !== 'answer') {
       const reasons = { 'not-paired': tr('This phone is not paired with the Mac any more. Pair it again.', '这台手机已不在 Mac 的配对列表里，请重新配对。'), busy: tr('The Mac has too many remote connections', 'Mac 的远程连接太多了') };
-      throw new Error(reasons[reply.code] || tr('The Mac refused the connection', 'Mac 拒绝了连接'));
+      // Not paired any more: trying again won't help (no automatic retries).
+      throw Object.assign(new Error(reasons[reply.code] || tr('The Mac refused the connection', 'Mac 拒绝了连接')),
+        { permanent: reply.code === 'not-paired' });
     }
     // The answer carries the Mac's DTLS fingerprint; it must be signed by the
     // Mac key pinned at pairing, or the signaling server could sit in between.
     if (!await verify(mac.pub, reply.sig, msg.answer(mac.macId, key.id, n, await sha256B64(reply.sdp)))) {
-      throw new Error(tr('The answer was not signed by your Mac. Not connecting.', '回复不是你的 Mac 签的，已停止连接。'));
+      // Someone may be in between: never retry this on its own.
+      throw Object.assign(new Error(tr('The answer was not signed by your Mac. Not connecting.', '回复不是你的 Mac 签的，已停止连接。')), { permanent: true });
     }
     await pc.setRemoteDescription({ type: 'answer', sdp: reply.sdp });
     onStatus(tr('Finding a direct path…', '正在寻找直连路径…'));

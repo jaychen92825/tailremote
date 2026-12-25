@@ -2,8 +2,60 @@ import { $, connect, deviceKeyNotice, pair, pathInfo, readPairingLink, startBrid
 import { DiagLog, copyText, label } from './diag.js';
 
 let live = null;
+let starting = false;
 let diag = new DiagLog((d) => d.render($('diag')));
 let retryAction = null;
+
+// Automatic reconnect: after the connection to the Mac drops (network
+// change, Tailscale switched off, Wi-Fi to mobile data, the page coming back
+// from the background), connect again on its own with growing waits; a new
+// connection picks whatever path works now (same network, or a direct path
+// across the internet). Not after the Disconnect button, and not for errors
+// that a retry can't fix (no longer paired, an answer not signed by the Mac).
+const RETRY_WAITS_MS = [1000, 2000, 4000, 8000, 15000, 30000, 30000, 30000];
+let auto = null; // { mac, attempt, timer }
+
+function nextRetryWait(attempt) {
+  return attempt < RETRY_WAITS_MS.length ? RETRY_WAITS_MS[attempt] : null;
+}
+
+function stopAuto() {
+  if (auto?.timer) clearTimeout(auto.timer);
+  auto = null;
+}
+
+function scheduleReconnect(mac) {
+  if (!auto || auto.mac.macId !== mac.macId) auto = { mac, attempt: 0, timer: 0 };
+  if (auto.timer) return;
+  const wait = nextRetryWait(auto.attempt);
+  if (wait == null) {
+    stopAuto();
+    status(tr('Could not reconnect to the Mac. Check the network, then tap Connect.', '没能重新连上 Mac。检查一下网络，再点连接。'), true);
+    showRetry(tr('Try again', '重试'), () => start(mac));
+    return;
+  }
+  auto.attempt += 1;
+  status(tr(`Connection lost. Reconnecting (try ${auto.attempt})…`, `连接断开，正在重新连接（第 ${auto.attempt} 次）…`));
+  showRetry(tr('Reconnect now', '立即重连'), reconnectNow);
+  auto.timer = setTimeout(() => {
+    if (!auto) return;
+    auto.timer = 0;
+    start(auto.mac, { auto: true });
+  }, wait);
+}
+
+function reconnectNow() {
+  if (!auto || live) return;
+  if (auto.timer) clearTimeout(auto.timer);
+  auto.timer = 0;
+  start(auto.mac, { auto: true });
+}
+
+// Back online, or the page back in front: don't wait out the timer.
+window.addEventListener('online', () => { if (auto?.timer) reconnectNow(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && auto?.timer) reconnectNow();
+});
 
 function status(text, bad = false) {
   $('status').textContent = text;
@@ -58,8 +110,10 @@ async function render() {
       '还没有配对的 Mac。在 Mac 上：TailRemote 菜单 > 免 Tailscale 远程访问 > 配对手机，然后扫码。');
 }
 
-async function start(mac) {
-  if (live) return;
+async function start(mac, { auto: automatic = false } = {}) {
+  if (live || starting) return;
+  if (!automatic) stopAuto();
+  starting = true;
   freshDiag();
   showRetry('', null);
   const log = (step, st, detail) => diag.log(step, st, detail);
@@ -74,19 +128,60 @@ async function start(mac) {
     // page has really loaded in the frame.
     await loadViewer();
     live = { ...conn, stopBridge, mac };
+    stopAuto();
     status('');
     revealViewer(info, conn.setupMs);
-    conn.pc.addEventListener('connectionstatechange', () => {
-      if (conn.pc.connectionState === 'failed' || conn.pc.connectionState === 'closed') disconnected(tr('The connection to the Mac ended.', '和 Mac 的连接断开了。'));
-    });
+    watchConnection(live);
   } catch (error) {
     resetViewer();
     stopBridge?.();
     conn?.pc?.close();
-    failed(error);
-    showRetry(tr('Try again', '重试'), () => start(mac));
-    if (deviceKeyNotice()) status(deviceKeyNotice(), true);
+    if (automatic && !error.permanent && !deviceKeyNotice()) {
+      diag.log('reconnect', 'failed', { error: error.message || String(error) });
+      scheduleReconnect(mac);
+    } else {
+      stopAuto();
+      failed(error);
+      showRetry(tr('Try again', '重试'), () => start(mac));
+      if (deviceKeyNotice()) status(deviceKeyNotice(), true);
+    }
+  } finally {
+    starting = false;
   }
+}
+
+// Drops: "failed" or "closed" right away; "disconnected" may come back by
+// itself (a short gap), so give it a few seconds. A network change (VPN off,
+// Wi-Fi to mobile data) while the link looks unwell: reconnect at once.
+function watchConnection(session) {
+  const pc = session.pc;
+  let graceTimer = 0;
+  const lost = () => {
+    clearTimeout(graceTimer);
+    if (live !== session) return;
+    const mac = session.mac;
+    disconnected(tr('The connection to the Mac ended.', '和 Mac 的连接断开了。'));
+    scheduleReconnect(mac);
+  };
+  pc.addEventListener('connectionstatechange', () => {
+    const st = pc.connectionState;
+    if (st === 'failed' || st === 'closed') lost();
+    else if (st === 'disconnected') { clearTimeout(graceTimer); graceTimer = setTimeout(() => { if (pc.connectionState !== 'connected') lost(); }, 4000); }
+    else if (st === 'connected') clearTimeout(graceTimer);
+  });
+  const onNetwork = () => {
+    if (live !== session) return;
+    setTimeout(() => {
+      if (live === session && pc.connectionState !== 'connected') lost();
+    }, 1500);
+  };
+  window.addEventListener('online', onNetwork);
+  navigator.connection?.addEventListener?.('change', onNetwork);
+  session.unwatch = () => {
+    clearTimeout(graceTimer);
+    window.removeEventListener('online', onNetwork);
+    navigator.connection?.removeEventListener?.('change', onNetwork);
+  };
 }
 
 /**
@@ -161,6 +256,7 @@ function resetViewer() {
 
 function disconnected(message, bad = true) {
   if (!live) return;
+  live.unwatch?.();
   live.stopBridge();
   live.pc.close();
   live = null;
@@ -173,7 +269,10 @@ function disconnected(message, bad = true) {
 // direct link and go back to the list of Macs.
 window.addEventListener('message', (event) => {
   if (event.origin !== location.origin || event.source !== $('viewer').contentWindow) return;
-  if (event.data?.type === 'tr-disconnect') disconnected(tr('Disconnected. The Mac has its screen back.', '已断开连接，Mac 的显示已恢复。'), false);
+  if (event.data?.type === 'tr-disconnect') {
+    stopAuto();
+    disconnected(tr('Disconnected. The Mac has its screen back.', '已断开连接，Mac 的显示已恢复。'), false);
+  }
 });
 
 async function runPairing(link) {
