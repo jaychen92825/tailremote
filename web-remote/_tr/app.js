@@ -104,10 +104,81 @@ async function render() {
     row.append(name, go, forget);
     list.append(row);
   }
+  // Each browser keeps its own pairing: an app installed from this browser
+  // shares it, a separate app (another browser, an app that wraps web pages)
+  // starts with none and pairs once on its own.
   $('hint').textContent = macs.length
     ? ''
-    : tr('No Mac paired yet. On the Mac: TailRemote menu > Remote Access Without Tailscale > Pair a Phone, then scan the code.',
-      '还没有配对的 Mac。在 Mac 上：TailRemote 菜单 > 免 Tailscale 远程访问 > 配对手机，然后扫码。');
+    : tr('No Mac is paired in this app yet. On the Mac: TailRemote menu > Remote Access Without Tailscale > Pair a Phone, then scan the code. Each browser or app keeps its own pairing; the app you install from this browser keeps this one.',
+      '这个应用里还没有配对的 Mac。在 Mac 上：TailRemote 菜单 > 免 Tailscale 远程访问 > 配对手机，然后扫码。每个浏览器或应用各自保存配对；从这个浏览器安装到桌面的应用会沿用这里的配对。');
+  if (macs.length) keepStorage();
+}
+
+/**
+ * Asks the browser to keep this site's storage (the device key and the
+ * paired Macs) when the phone runs low on space. An installed app usually
+ * gets this on its own; a page in a tab may be refused, which is logged
+ * and otherwise harmless.
+ */
+let storageAsked = false;
+async function keepStorage() {
+  if (storageAsked || !navigator.storage?.persist) return;
+  storageAsked = true;
+  try {
+    const already = await navigator.storage.persisted?.();
+    const kept = already || await navigator.storage.persist();
+    diag.log('storage-persist', kept ? 'ok' : 'info', { value: kept ? 'kept' : 'may be cleared when space runs low' });
+  } catch (e) {
+    diag.log('storage-persist', 'info', { error: e.message || String(e) });
+  }
+}
+
+// Install to the home screen: a button where the browser offers it
+// (Chrome on Android), a one-line hint elsewhere, nothing once installed.
+const standalone = () => matchMedia('(display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui)').matches ||
+  navigator.standalone === true;
+let installPrompt = null;
+function setupInstall() {
+  const button = $('install');
+  const hint = $('installHint');
+  if (standalone()) return;
+  button.textContent = tr('Install TailRemote on this phone', '把 TailRemote 安装到手机桌面');
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    installPrompt = event;
+    button.hidden = false;
+    hint.hidden = true;
+  });
+  window.addEventListener('appinstalled', () => {
+    installPrompt = null;
+    button.hidden = true;
+    hint.hidden = true;
+  });
+  button.onclick = async () => {
+    if (!installPrompt) return;
+    const prompt = installPrompt;
+    installPrompt = null;
+    button.hidden = true;
+    try { await prompt.prompt(); } catch {}
+  };
+  // No offer from the browser after a moment (Safari, Firefox, or Chrome
+  // still deciding): how to do it by hand.
+  setTimeout(() => {
+    if (installPrompt || standalone()) return;
+    hint.textContent = /iPhone|iPad/.test(navigator.userAgent)
+      ? tr('To put TailRemote on the home screen: Share, then Add to Home Screen.', '要放到主屏幕：点「分享」，再点「添加到主屏幕」。')
+      : tr('To put TailRemote on the home screen: open the browser menu, then Install app or Add to Home screen.', '要放到桌面：打开浏览器菜单，选「安装应用」或「添加到主屏幕」。');
+    hint.hidden = false;
+  }, 4000);
+}
+
+// The viewer's service worker, registered when the page opens (not only on
+// Connect), so the browser sees an installable app with its worker in place.
+// Same script and scope as the one Connect uses.
+function registerWorker() {
+  navigator.serviceWorker?.register('/sw.js', { scope: '/', updateViaCache: 'none' })
+    .then(() => diag.log('sw-register', 'ok', {}))
+    .catch((e) => diag.log('sw-register', 'info', { error: e.message || String(e) }));
 }
 
 async function start(mac, { auto: automatic = false } = {}) {
@@ -282,6 +353,7 @@ async function runPairing(link) {
     const name = (navigator.userAgentData?.platform || navigator.platform || 'Phone') + ' · ' + new Date().toLocaleDateString();
     const mac = await pair(link, name, { log: (step, st, detail) => diag.log(step, st, detail), onPhase: (s) => status(s) });
     status(tr(`Paired with ${mac.name}. Tap Connect.`, `已和 ${mac.name} 配对。点连接。`));
+    keepStorage();
   } catch (error) {
     failed(error);
     const expired = link.e && Date.now() / 1000 > link.e;
@@ -300,6 +372,10 @@ async function main() {
     setTimeout(() => { $('copyDiag').textContent = tr('Copy diagnostics', '复制诊断信息'); }, 2000);
   };
   $('retry').onclick = () => retryAction?.();
+  if (window.isSecureContext) {
+    registerWorker();
+    setupInstall();
+  }
   const link = readPairingLink();
   if (link) {
     // The pairing secret stays in memory only; drop it from the address bar.

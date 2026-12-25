@@ -1,10 +1,18 @@
 {
+  "id": "/_tr/",
   "name": "TailRemote",
   "short_name": "TailRemote",
+  "description": "Use your Mac from this phone, with or without Tailscale.",
   "start_url": "/_tr/",
   "scope": "/",
   "display": "standalone",
+  "launch_handler": { "client_mode": "focus-existing" },
   "background_color": "#111111",
   "theme_color": "#111111",
-  "icons": []
+  "icons": [
+    { "src": "/_tr/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/_tr/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/_tr/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/_tr/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
 }

@@ -847,6 +847,54 @@ to the home screen stays the user's swipe.
   go (`body.dock-kb`) and come back when the keyboard closes.
 - Stream mode buttons (Maxxing, Data Saver) get icons.
 
+### Remote page as an installable app; pairing kept (after 2.4.58)
+
+Report (Jay): the Native P2P page on the Cloudflare address offered no
+"Install app" in Android Chrome, while the Tailscale page did; a web-view
+wrapper app opening the same address asked to pair again.
+
+Differences found (Tailscale viewer `web/viewer.webmanifest` vs remote
+`web-remote/_tr/manifest.webmanifest`):
+- Icons: the viewer lists `/icon.svg` (any, maskable) and `/icon-180.png`;
+  the remote manifest had `"icons": []`. Chrome won't offer install without
+  a usable icon (a 192 px and a 512 px one, or an SVG "any"). This is the
+  cause. No `id`, no `launch_handler`, no icon links in the page either.
+- Service worker: the viewer has none; the remote page registered its
+  viewer worker (`/sw.js`, scope `/`) only on Connect. Not needed for
+  install in current Chrome, but it is now registered when the page opens
+  (same script and scope), so the installed app starts with it in place.
+- Served files: checked under `wrangler dev`: the manifest is
+  `application/manifest+json`, icons `image/png` / `image/svg+xml`, all
+  with the page headers (no-cache, nosniff, no-referrer, COOP same-origin);
+  `/v1/ws` answers `challenge`. No CSP on either page.
+
+Fix:
+- `web-remote/_tr/icons/`: the TailRemote icon as 192 and 512 PNG, a
+  maskable 512 PNG (full-bleed background, icon inside the safe zone), the
+  SVG and the 180 px apple-touch icon. All under `/_tr/`, which the viewer
+  worker never forwards to the Mac.
+- Manifest: `id` and `start_url` `/_tr/` (no pairing data: the QR's secret
+  is in the hash and dropped from the address bar before anything else),
+  scope `/`, standalone, `launch_handler` focus-existing, the icons.
+- Page: icon links; an "Install TailRemote on this phone" button when the
+  browser offers install (`beforeinstallprompt`), a one-line manual hint
+  otherwise, nothing when already installed.
+- Pairing kept: the device key and paired Macs are in IndexedDB on the
+  Cloudflare origin. An app installed from Chrome shares Chrome's storage
+  for that origin, so it keeps the pairing. A separate app (another
+  browser, a web-view wrapper) has its own storage and pairs once on its
+  own; that is expected and keeps the key non-exportable. The page now
+  asks the browser to keep this storage (`navigator.storage.persist()`)
+  once a Mac is paired, logs the answer, and the empty list says that each
+  browser or app keeps its own pairing.
+- Existing error texts already tell apart: no IndexedDB, storage blocked
+  (private mode), a key that couldn't be used (pair again), the Mac
+  removed this phone (`not-paired`, no automatic retries), and signaling
+  failures by stage.
+- Tests: `tests/remote-pwa.test.mjs` (manifest fields, icon files and PNG
+  sizes, links, the worker leaving `/_tr/` alone).
+- No change to the Mac app for this; deploy the worker again.
+
 ### 2.4.58: taking the Mac back with the key combo brings the windows home
 
 Report (Jay, 2.4.57): after Control-Option-Command-Escape at the covered

@@ -7,6 +7,9 @@
 <meta name="theme-color" content="#111">
 <title>TailRemote</title>
 <link rel="manifest" href="/_tr/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/_tr/icons/icon-192.png">
+<link rel="icon" type="image/svg+xml" href="/_tr/icons/icon.svg">
+<link rel="apple-touch-icon" href="/_tr/icons/icon-180.png">
 <style>
   html, body { margin: 0; height: 100%; background: #111; color: #eee; font: 16px/1.45 -apple-system, system-ui, sans-serif; }
   #home { max-width: 520px; margin: 0 auto; padding: max(24px, env(safe-area-inset-top)) 20px 24px; }
@@ -21,6 +24,8 @@
   #badge { position: fixed; top: max(6px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); font-size: 11px; padding: 2px 8px; border-radius: 9px; background: rgba(0,0,0,.55); color: #9fe0a8; display: none; z-index: 2; pointer-events: none; }
   .hint { color: #888; font-size: 14px; }
   #retry { display: none; margin: 4px 0 12px; }
+  #install { margin: 4px 0 12px; }
+  [hidden] { display: none !important; }
   details#diag { margin-top: 18px; background: #18181b; border-radius: 12px; padding: 10px 12px; font-size: 13px; }
   details#diag summary { cursor: pointer; color: #bbb; }
   .diag-list { margin: 8px 0; font: 12px/1.5 ui-monospace, Menlo, monospace; max-height: 50vh; overflow: auto; }
@@ -36,6 +41,8 @@
   <div id="status"></div>
   <button id="retry" class="plain"></button>
   <p class="hint" id="hint"></p>
+  <button id="install" class="plain" hidden></button>
+  <p class="hint" id="installHint" hidden></p>
   <details id="diag">
     <summary id="diagTitle">Connection diagnostics</summary>
     <div class="diag-list"></div>
