@@ -706,6 +706,18 @@ left, and after reconnecting some apps were no longer filled.
   it over (opened there, dragged there) was "put back" onto the virtual
   display. It now goes to the middle of the Mac's main screen.
 
+### 2.4.38 and 2.4.39: two-finger right click, a strip for the dock buttons
+
+- Touch screen mode: a two-finger tap anywhere right-clicks where the last
+  one-finger tap left the cursor (it used to click under the fingers). For
+  the first 180 ms after the second finger lands, a pair needs 32 px of
+  movement (instead of 12) to become a scroll or pinch, so quick taps that
+  spread a little as they land still count.
+- Touch screen mode: the stage ends above a strip at the bottom
+  (`body.dock-strip`) holding the keyboard, Apps and hold-key buttons, so
+  they never cover the picture. The screen fit sizes the Mac's virtual
+  display for the smaller stage; switching mode refits.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

@@ -1260,6 +1260,19 @@ body.view-mode {
 #dockHold[hidden] {
   display: none;
 }
+/* Touch screen mode: a strip at the bottom for the dock buttons; the
+   picture (and the Mac display fitted to it) ends above it. */
+body.dock-strip {
+  --dock-strip-pad: max(6px, env(safe-area-inset-bottom));
+}
+body.dock-strip #stage {
+  bottom: calc(var(--dock-strip-pad) + 46px + 12px);
+}
+body.dock-strip #dockKeyboard,
+body.dock-strip #dockApps,
+body.dock-strip #dockHold {
+  bottom: calc(var(--dock-strip-pad) + 6px);
+}
 #dockKeyboard .tempMouseIcon,
 #dockKeyboard.temp-mouse .kbIcon {
   display: none;

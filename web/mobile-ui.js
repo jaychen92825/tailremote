@@ -86,8 +86,21 @@ export function installMobileUI({
 
   let draggingCount = 0;
 
+  // Touch screen mode: the Mac's picture ends above a strip at the bottom
+  // that holds the keyboard, Apps and hold-key buttons, so they never cover
+  // what's on screen and are always one tap away. The screen fit then sizes
+  // the Mac's display for the smaller stage.
+  function setDockStrip(on) {
+    const body = document.body;
+    if (!body?.classList || body.classList.contains('dock-strip') === on) return;
+    setClass(body, 'dock-strip', on);
+    // Same as a text-size change: forget the locked fit and fit again.
+    globalThis.dispatchEvent?.(new Event('tailremote:fitprefs'));
+  }
+
   function refreshTouchMode(syncPointer = true) {
     if (!touchViewer) {
+      setDockStrip(false);
       mouseDock.hidden = true;
       if (dockKeyboard) dockKeyboard.hidden = true;
       if (dockApps) dockApps.hidden = true;
@@ -97,6 +110,7 @@ export function installMobileUI({
     const prefs = getPrefs();
     if (!prefs) return;
     const mode = ['mouse', 'touchscreen', 'direct'].includes(prefs.touch) ? prefs.touch : 'mouse';
+    setDockStrip(mode === 'touchscreen');
     if (mode === 'mouse') tempMouse.on = false;
     const mouseOn = mode === 'mouse' || tempMouse.on;
     const kbOpen = !keyBar.hidden;
