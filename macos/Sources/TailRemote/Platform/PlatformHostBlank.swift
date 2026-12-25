@@ -61,6 +61,10 @@ final class PlatformHostBlank {
     private var savedKeyboard: KeyboardBacklight.State?
     private let keyboard = KeyboardBacklight()
     private var screenObserver: NSObjectProtocol?
+    /// Watches the Mac's own keyboard and mouse buttons while covered.
+    private var localInputMonitor: Any?
+    private var hintTask: Task<Void, Never>?
+    private static let hintID = NSUserInterfaceItemIdentifier("tailremote.cover.hint")
 
     static var pictureURL: URL {
         SettingsStore.defaultURL.deletingLastPathComponent().appending(path: "blank-cover.jpg")
@@ -147,6 +151,69 @@ final class PlatformHostBlank {
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.apply() }
+        }
+        // Someone at the Mac pressed a key or clicked: tell them on the cover
+        // how to take the Mac back. A touch by accident ends nothing; only the
+        // key combination (Control-Option-Command-Escape) does.
+        if localInputMonitor == nil {
+            localInputMonitor = NSEvent.addGlobalMonitorForEvents(
+                matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+            ) { [weak self] event in
+                guard Self.isFromThisMac(event) else { return }
+                MainActor.assumeIsolated { self?.showHint() }
+            }
+        }
+    }
+
+    /// False for the events TailRemote itself posts for a remote viewer
+    /// (their source is this process); true for everything else, such as the
+    /// Mac's own keyboard, trackpad or mouse. Kept this loose on purpose, so
+    /// the take-back key never stops working.
+    nonisolated static func isFromThisMac(_ event: NSEvent) -> Bool {
+        guard let cg = event.cgEvent else { return true }
+        return cg.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid())
+    }
+
+    static let hintText = """
+    This Mac is being used remotely.
+    To end the remote session and get this Mac back, press Control + Option + Command + Esc.
+
+    这台 Mac 正在被远程使用。
+    要断开远程并恢复这台 Mac，请按 Control + Option + Command + Esc。
+    """
+
+    /// Shows the take-back hint on every cover for a few seconds. The covers
+    /// are left out of the stream, so the remote viewer never sees it.
+    func showHint() {
+        guard active else { return }
+        for window in covers.values {
+            guard let content = window.contentView else { continue }
+            let label: NSTextField
+            if let existing = content.subviews.first(where: { $0.identifier == Self.hintID }) as? NSTextField {
+                label = existing
+            } else {
+                label = NSTextField(wrappingLabelWithString: Self.hintText)
+                label.identifier = Self.hintID
+                label.alignment = .center
+                label.textColor = NSColor(white: 1, alpha: 0.9)
+                label.font = .systemFont(ofSize: 20, weight: .medium)
+                label.translatesAutoresizingMaskIntoConstraints = false
+                content.addSubview(label)
+                NSLayoutConstraint.activate([
+                    label.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+                    label.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+                    label.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, multiplier: 0.8),
+                ])
+            }
+            label.isHidden = false
+        }
+        hintTask?.cancel()
+        hintTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard let self, !Task.isCancelled else { return }
+            for window in self.covers.values {
+                window.contentView?.subviews.first(where: { $0.identifier == Self.hintID })?.isHidden = true
+            }
         }
     }
 
@@ -282,6 +349,10 @@ final class PlatformHostBlank {
         timer = nil
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
+        if let localInputMonitor { NSEvent.removeMonitor(localInputMonitor) }
+        localInputMonitor = nil
+        hintTask?.cancel()
+        hintTask = nil
         revealTask?.cancel()
         revealTask = nil
         guard active else { return }

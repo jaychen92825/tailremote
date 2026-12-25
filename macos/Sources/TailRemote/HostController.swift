@@ -79,6 +79,27 @@ final class HostController {
         mainDisplay.revertNow()
         hostBlank.releaseNow()
     }
+
+    /// Control-Option-Command-Escape on the Mac's own keyboard: the person at
+    /// the Mac takes it back. Viewers are told (so they don't reconnect by
+    /// themselves) and disconnected, and everything is put back now: cover,
+    /// keyboard light, main display, display modes (the virtual display's
+    /// too) and windows moved by the app manager.
+    func takeBackFromMacKeyboard() {
+        media.broadcast("local-takeover")
+        escapeFromMacKeyboard()
+        Task { @MainActor [weak self] in
+            // Give the notice a moment to leave before the sessions close.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let self else { return }
+            self.media.closeAll()
+            self.windows.setFollow(nil)
+            self.windows.setAutoFit(displayKey: nil)
+            await self.waitForCancelledDisplayRestore()
+            await self.displays.restoreMatchedModes()
+            _ = await self.windows.restoreAll()
+        }
+    }
     lazy var pasteAtAction: @MainActor (_ normX: Double, _ normY: Double, _ displayID: CGDirectDisplayID) async -> Bool = { [weak self] normX, normY, displayID in
         guard let self else { return false }
         return await self.dropProbe.pasteAt(normX: normX, normY: normY, displayID: displayID)

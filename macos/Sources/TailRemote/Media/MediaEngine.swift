@@ -363,6 +363,11 @@ final class MediaEngine {
         }
     }
 
+    /// Ends every viewer's session (the person at the Mac took it back).
+    func closeAll() {
+        for id in Array(sessions.keys) { close(sessionID: id) }
+    }
+
     func broadcastBinary(_ data: Data) {
         for session in sessions.values {
             session.sendBinary(data)

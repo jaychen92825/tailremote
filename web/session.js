@@ -432,6 +432,9 @@ export function initSession({
           return;
         }
         if (data === 'direction-switched' || data === 'session-replaced') directionSwitched(data === 'session-replaced' ? t('conn.lost') : t('conn.directionSwitched'));
+        // Someone at the Mac took it back (Control-Option-Command-Escape): stay
+        // disconnected until a Reconnect here.
+        if (data === 'local-takeover') directionSwitched(t('conn.localTakeover'));
       };
       const stream = new MediaStream();
       let firstFrameReady = false;

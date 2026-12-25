@@ -34,6 +34,7 @@
   "toolbar.pipFailed": "這個瀏覽器無法開啟小視窗。",
   "toolbar.disconnectTitle": "中斷連線，並把螢幕還給 Mac",
   "conn.disconnected": "已中斷連線，Mac 的顯示已恢復。",
+  "conn.localTakeover": "Mac 前的人已收回這台電腦，遠端連線已結束。",
   "conn.cancel": "取消",
   "conn.reconnect": "重新連線",
   "conn.failed": "無法連線到遠端桌面。",

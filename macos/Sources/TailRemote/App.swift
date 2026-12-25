@@ -96,14 +96,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // A new passkey unlock device waits until someone at the Mac allows it.
         host.unlock.onApprovalNeeded = { [weak self] device in self?.askToAllowUnlockDevice(device) }
         host.unlock.askForWaitingDevices()
-        // Control-Option-Command-Escape on the Mac's own keyboard gives the
-        // screen back (cover off, main display back) if a viewer left without
-        // the Mac noticing.
+        // Control-Option-Command-Escape on the Mac's own keyboard takes the
+        // Mac back: viewers are disconnected and the screen, keyboard light,
+        // display modes and windows are put back (the cover shows this key
+        // when someone at the Mac types or clicks).
         let escapeKeys: NSEvent.ModifierFlags = [.control, .option, .command]
         let onKey: (NSEvent) -> Void = { [weak self] event in
             guard event.keyCode == 53,
-                  event.modifierFlags.intersection(.deviceIndependentFlagsMask).isSuperset(of: escapeKeys) else { return }
-            Task { @MainActor in self?.host.escapeFromMacKeyboard() }
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask).isSuperset(of: escapeKeys),
+                  PlatformHostBlank.isFromThisMac(event) else { return }
+            Task { @MainActor in self?.host.takeBackFromMacKeyboard() }
         }
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: onKey)
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { onKey($0); return $0 }

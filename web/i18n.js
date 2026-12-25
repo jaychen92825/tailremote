@@ -48,6 +48,7 @@ const EN_DICT = {
   "conn.badToken": "Incorrect passcode.",
   "conn.switchDirection": "Disconnect and switch",
   "conn.disconnected": "Disconnected. The Mac has its screen back.",
+  "conn.localTakeover": "Someone at the Mac took it back, so this session ended.",
   "conn.cancel": "Cancel",
   "conn.reconnect": "Reconnect",
   "conn.failed": "Couldn’t connect to the remote desktop.",

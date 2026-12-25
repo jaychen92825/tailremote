@@ -611,6 +611,27 @@ picture-in-picture (standard API on Android Chrome, presentation mode on iOS
 Safari). While it plays the page is not frozen, so the session stays up.
 Automatic entry on leaving is desktop Chrome only (Chrome 134, top frame).
 
+### Taking the Mac back at the Mac (2.4.33)
+
+While the cover is up, a key press or click from the Mac's own keyboard,
+trackpad or mouse (any event not posted by TailRemote itself) shows a
+message on the cover for 8 s: press Control-Option-Command-Esc to end the
+remote session and get the Mac back. The cover is left out of the stream,
+so the viewer doesn't see it. A touch by accident ends nothing.
+
+The key combination (from the Mac itself, not from a viewer) now takes the
+Mac back fully: viewers get `local-takeover` (they stop and show Reconnect
+instead of reconnecting by themselves), sessions close, and the cover,
+keyboard light, main display, display modes (the virtual display's too)
+and windows moved by the app manager are put back. Before, it only took
+the cover off and the main display back. The virtual display itself is not
+removed: removing it deletes its saved setup.
+
+Keyboard light: it is turned off with the cover and put back when the
+cover is released. When a phone left without the Mac noticing, the cover
+and the light stayed until the session timed out. Disconnect and the key
+combination now release both at once.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.
