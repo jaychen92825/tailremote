@@ -654,14 +654,47 @@ export function installMobileUI({
   const moreButton = $('moreButton');
   const moreMenu = $('moreMenu');
   if (touchViewer && moreWrap && moreButton && moreMenu) {
-    for (const id of ['sound', 'micButton', 'keyBarToggle', 'unlockButton', 'pipButton', 'disconnectButton']) {
-      const item = $(id);
-      if (!item) continue;
-      item.setAttribute('role', 'menuitem');
-      moreMenu.append(item);
+    // Grouped: picture and sound, input, the Mac, then Disconnect on its own.
+    // The bar keeps input mode, display, More and full screen; Apps has its
+    // own button at the bottom.
+    const groups = [
+      { label: 'toolbar.group.view', ids: ['qualityButton', 'sound', 'pipButton'] },
+      { label: 'toolbar.group.input', ids: ['keyBarToggle', 'micButton', 'uploadButton'] },
+      { label: 'toolbar.group.mac', ids: ['unlockButton', 'pinBarButton'] },
+      { label: '', ids: ['disconnectButton'], className: 'moreDanger' },
+    ];
+    const sections = [];
+    for (const group of groups) {
+      const items = group.ids.map((id) => $(id)).filter(Boolean);
+      if (!items.length) continue;
+      const section = document.createElement('div');
+      section.className = 'moreGroup' + (group.className ? ' ' + group.className : '');
+      section.setAttribute('role', 'group');
+      if (group.label) {
+        const heading = document.createElement('div');
+        heading.className = 'moreGroupLabel';
+        heading.dataset.i18n = group.label;
+        heading.textContent = t(group.label);
+        section.setAttribute('aria-label', t(group.label));
+        section.append(heading);
+      }
+      for (const item of items) {
+        item.setAttribute('role', 'menuitem');
+        section.append(item);
+      }
+      moreMenu.append(section);
+      sections.push({ section, items });
     }
+    // The Apps button in the bar repeats the one at the bottom.
+    const appsButton = $('appsButton');
+    if (appsButton && dockApps) appsButton.remove();
     moreWrap.hidden = false;
+    // A group whose buttons are all hidden (unlock not offered, say) goes too.
+    const refreshGroups = () => {
+      for (const { section, items } of sections) section.hidden = items.every((item) => item.hidden);
+    };
     const setOpen = (open) => {
+      if (open) refreshGroups();
       moreMenu.hidden = !open;
       moreButton.setAttribute('aria-expanded', String(open));
     };

@@ -2248,6 +2248,31 @@ body.touch-mode #toolbar .touch-only:not([hidden]) {
 #toolbar #moreMenu button[aria-pressed='true'] {
   color: #93c5fd;
 }
+/* The pin button's label shows only when it sits in the More menu. */
+#toolbar > button .menuOnlyLabel {
+  display: none;
+}
+#toolbar #moreMenu .moreGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+#toolbar #moreMenu .moreGroup[hidden] {
+  display: none;
+}
+#toolbar #moreMenu .moreGroup:not([hidden]) ~ .moreGroup:not([hidden]) {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+#toolbar #moreMenu .moreGroupLabel {
+  padding: 2px 12px 2px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.5);
+}
+#toolbar #moreMenu .moreDanger button {
+  color: #fca5a5;
+}
 body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transferStack {
   left: 50%;
   right: auto;
