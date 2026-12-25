@@ -532,6 +532,7 @@ final class PlatformDisplays {
             "pixelWidth": swap ? mode.pixelHeight : mode.pixelWidth,
             "pixelHeight": swap ? mode.pixelWidth : mode.pixelHeight, "refreshRate": mode.refreshRate,
             "primary": id == CGMainDisplayID(), "isVirtual": virtual,
+            "builtIn": CGDisplayIsBuiltin(id) != 0,
             "canRestore": settings.originalModes?[key].map { !$0.matches(mode) } ?? false,
         ]
         if !virtual, let cgMode {

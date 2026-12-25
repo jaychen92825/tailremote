@@ -68,6 +68,8 @@
   "kb.viewPush": "上推",
   "pip.playing": "Mac 画面正在小窗中显示。",
   "pip.back": "回到全屏",
+  "apps.quit": "退出 {name}",
+  "apps.quitConfirm": "再点一次 × 退出 {name}。",
   "dock.bar": "按钮栏",
   "dock.arrange": "整理按钮",
   "dock.arrangeTitle": "把按钮拖到屏幕上常驻，或拖回底栏",

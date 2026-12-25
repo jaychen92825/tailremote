@@ -286,6 +286,9 @@ export function installDockLayout({
       }
     },
     setKeyboardOpen(open) {
+      // The keyboard and the key bar take the bottom: the bar goes away with
+      // its room (not just its buttons), so no empty black strip is left.
+      setClass(body, 'dock-kb', open);
       setClass(bar, 'dock-hidden', open);
       if (openButton) setClass(openButton, 'dock-hidden', open);
       if (open) setArranging(false);

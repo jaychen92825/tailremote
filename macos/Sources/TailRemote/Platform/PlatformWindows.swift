@@ -883,9 +883,13 @@ final class PlatformWindows {
         guard let focused = found?.id else { return }
         let key = Self.key(pid: pid, window: focused)
         if placements[key] == nil, let auto = autoFit, let target = resolveDisplay(auto.key), isVirtualDisplay(target),
-           let frame = found?.frame, CGDisplayBounds(target).contains(CGPoint(x: frame.midX, y: frame.midY)), !fitBusy {
-            // A window on the virtual display that was never placed: take it
-            // over and fill it (Put back returns it to where it was).
+           found?.frame != nil, !fitBusy {
+            // A window in front that was never placed: take it over and fill
+            // it on the virtual display. That covers one already there and
+            // one on the Mac's own screen that was brought to the front from
+            // the Dock (on the virtual display) or with Command-Tab: the phone
+            // is the one in use, so it comes to the phone. It goes back to
+            // where it was when the phone leaves.
             _ = try? await move(pid: pid, window: focused, to: target, displayKey: auto.key, fill: true,
                                 fontSteps: auto.fontSteps)
             return

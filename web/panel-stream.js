@@ -87,6 +87,17 @@ export function renderStreamPanel({
     (value) => setDataSaver(value === 'saver'),
   );
   const modeButtons = [...modeRow.querySelectorAll('.segmented button')];
+  // Icons for the two modes: a bolt for Maxxing (everything at full), a leaf
+  // for Data Saver.
+  const MODE_ICONS = [
+    '<path d="M9 1.75 3.75 9h4l-1 5.25L12.25 7h-4l.75-5.25Z"/>',
+    '<path d="M3 13c0-6 4-9.25 10-9.25 0 6-3.5 9.25-8 9.25H3Zm0 0 5.5-5.5"/>',
+  ];
+  modeButtons.forEach((button, i) => {
+    if (!MODE_ICONS[i] || button.querySelector('svg')) return;
+    button.insertAdjacentHTML('afterbegin', '<svg class="modeIcon" viewBox="0 0 16 16" fill="none" stroke="currentColor" ' +
+      'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + MODE_ICONS[i] + '</svg>');
+  });
   const syncDataSaverUi = (isSaver) => {
     if (modeButtons[0]) modeButtons[0].setAttribute('aria-pressed', String(!isSaver));
     if (modeButtons[1]) modeButtons[1].setAttribute('aria-pressed', String(Boolean(isSaver)));

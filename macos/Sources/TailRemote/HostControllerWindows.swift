@@ -164,6 +164,19 @@ extension HostController {
                 try hostBlank.setPicture(nil)
             }
             return try .json(hostBlank.statusPayload)
+        case ("POST", "/api/apps/quit"):
+            // The app manager's × on an app: asks the app to quit the normal
+            // way, so an app with unsaved work shows its own dialog.
+            let body = try JSONObject.decode(req.body)
+            guard let pid = try JSONObject.optInt(body, "pid"), pid > 0 else {
+                throw PlatformError("Supply pid.", status: 400)
+            }
+            guard Int32(pid) != ProcessInfo.processInfo.processIdentifier,
+                  let app = NSRunningApplication(processIdentifier: Int32(pid)),
+                  app.activationPolicy == .regular else {
+                throw PlatformError("That app can't be quit from here.", status: 400)
+            }
+            return try .json(["requested": app.terminate()])
         case ("POST", "/api/apps/open"):
             let body = try JSONObject.decode(req.body)
             guard let bundleID = try JSONObject.optString(body, "bundleID"), !bundleID.isEmpty, bundleID.count <= 255 else {

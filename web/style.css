@@ -2773,3 +2773,36 @@ body.in-pip #statsHud {
   color: #fff;
   font: inherit;
 }
+
+/* The display button's icon tells which kind of screen is shown. */
+#displayButton .dispBuiltinIcon,
+#displayButton .dispVirtualIcon {
+  display: none;
+}
+#displayButton[data-display-kind='builtin'] .dispExternalIcon,
+#displayButton[data-display-kind='virtual'] .dispExternalIcon {
+  display: none;
+}
+#displayButton[data-display-kind='builtin'] .dispBuiltinIcon,
+#displayButton[data-display-kind='virtual'] .dispVirtualIcon {
+  display: block;
+}
+/* App manager: tabs and a small round close at the bottom; an × to quit each app. */
+.appManagerFoot { margin-top: 2px; }
+.appManagerFoot .appClose { width: 34px; height: 34px; }
+.appManagerFoot .appClose .appActionIcon { width: 15px; height: 15px; }
+.appHead .appName { flex: 1; }
+.appQuit { flex: none; width: 28px; height: 28px; padding: 0; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.06); color: var(--faint); display: grid; place-items: center; }
+.appQuit .appActionIcon { width: 13px; height: 13px; }
+.appQuit.armed { background: rgba(239, 68, 68, 0.5); border-color: rgba(252, 165, 165, 0.8); color: #fff; }
+/* Stream mode buttons (Maxxing, Data Saver): a small icon before the name. */
+.segmented button .modeIcon { width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; flex: none; }
+
+/* Keyboard up: the bottom bar and the room it keeps are given back. */
+body.dock-kb #stage {
+  bottom: 0 !important;
+}
+body.dock-kb #dockBar,
+body.dock-kb #dockOpen {
+  display: none !important;
+}

@@ -437,6 +437,9 @@ function startViewer() {
         : host.name + ' · TailRemote';
     if (!touchViewer) zoom.setViewMode(prefs.view);
     setLabel('displayButton', display.name);
+    // Which kind of screen: the icon shows it (virtual, the Mac's built-in
+    // screen, or another monitor).
+    $('displayButton').dataset.displayKind = display.isVirtual ? 'virtual' : (display.builtIn ? 'builtin' : 'external');
     $('displayButton').title = t('toolbar.displayTitle');
     displaySwitcher?.refresh();
     refreshBadges();

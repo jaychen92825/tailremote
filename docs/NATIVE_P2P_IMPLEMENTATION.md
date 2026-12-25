@@ -825,6 +825,27 @@ the browser keeps feeding the mini window) and hides the bar and other
 controls. A web page can't send the browser to the background, so going
 to the home screen stays the user's swipe.
 
+### 2.4.50: Dock to the phone, quit from the app manager, display icons
+
+- Touch mode on the virtual display: a window brought to the front that
+  was never placed is taken over and filled on the virtual display even
+  when it is on the Mac's own screen, so clicking an open app in the Dock
+  (on the virtual display) or Command-Tab brings it to the phone. It goes
+  back with everything else when the phone leaves.
+- App manager: no Put back buttons (windows go back when the phone
+  leaves). Each app has a small ×: first tap arms it, second asks the app
+  to quit normally (`POST /api/apps/quit`, NSRunningApplication.terminate;
+  the app shows its own dialog for unsaved work). The tabs and a small
+  round close moved to the bottom; the top row and the full-width close
+  are gone.
+- The display button's icon: a dashed screen with a V for the virtual
+  display, a laptop for the Mac's built-in screen (`builtIn` in the
+  display list), a monitor otherwise.
+- Keyboard up: the bar used to hide only its buttons and keep its room,
+  leaving an empty black strip above the key bar. Now the bar and its room
+  go (`body.dock-kb`) and come back when the keyboard closes.
+- Stream mode buttons (Maxxing, Data Saver) get icons.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

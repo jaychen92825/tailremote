@@ -202,22 +202,17 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     render();
   };
   const list = el('div', null, 'appList');
-  // Two ways to close: an × in the top-right corner, and a button at the
-  // bottom where the thumb is.
-  const head = el('div', null, 'appManagerHead');
-  const closeTop = el('button', null, 'appClose');
-  closeTop.innerHTML = iconSvg('close');
-  closeTop.type = 'button';
-  closeTop.setAttribute('aria-label', t('apps.close'));
-  closeTop.title = t('apps.close');
-  closeTop.onclick = () => onDone?.();
-  head.append(tabs, closeTop);
-  const closeBottom = el('button', null, 'appCloseBottom');
-  closeBottom.innerHTML = iconSvg('close');
-  closeBottom.append(el('span', t('apps.close')));
-  closeBottom.type = 'button';
-  closeBottom.onclick = () => onDone?.();
-  box.append(head, search, list, closeBottom);
+  // The tabs and a small round × sit at the bottom, where the thumb is; the
+  // list gets the rest of the panel.
+  const foot = el('div', null, 'appManagerHead appManagerFoot');
+  const close = el('button', null, 'appClose');
+  close.innerHTML = iconSvg('close');
+  close.type = 'button';
+  close.setAttribute('aria-label', t('apps.close'));
+  close.title = t('apps.close');
+  close.onclick = () => onDone?.();
+  foot.append(tabs, close);
+  box.append(search, list, foot);
   content.append(box);
 
   const displayId = () => getDisplay()?.id;
@@ -254,8 +249,35 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     api('/api/windows/move', 'POST', { pid: app.pid, window: win.id, display: displayId(), fill: fill(), fontSteps: fontSteps() }));
   const focus = (app, win) => (b) => act(b, () =>
     api('/api/windows/focus', 'POST', { pid: app.pid, window: win.id }));
-  const putBack = (app, win) => (b) => act(b, () =>
-    api('/api/windows/restore', 'POST', { pid: app.pid, window: win.id }));
+  // × on an app: a first tap arms it (it turns red), a second within three
+  // seconds asks the app to quit the normal way (it shows its own dialog if
+  // there is unsaved work).
+  function quitButton(app) {
+    const b = el('button', null, 'appQuit');
+    b.type = 'button';
+    b.innerHTML = iconSvg('close');
+    b.setAttribute('aria-label', t('apps.quit', { name: app.name }));
+    b.title = t('apps.quit', { name: app.name });
+    let armed = 0;
+    b.onclick = (e) => {
+      e.stopPropagation();
+      if (!armed) {
+        b.classList.add('armed');
+        showToast?.(t('apps.quitConfirm', { name: app.name }), 3000);
+        armed = setTimeout(() => { armed = 0; b.classList.remove('armed'); }, 3000);
+        return;
+      }
+      clearTimeout(armed);
+      armed = 0;
+      act(b, async () => {
+        await api('/api/apps/quit', 'POST', { pid: app.pid });
+        // Give it a moment, then show what's still running.
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        await loadRunning();
+      }, false);
+    };
+    return b;
+  }
   const openHere = (bundleID) => (b) => act(b, () =>
     api('/api/apps/open', 'POST', { bundleID, display: displayId(), fill: fill(), fontSteps: fontSteps() }));
 
@@ -277,6 +299,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       const head = el('div', null, 'appHead');
       head.append(iconImg(app.bundleID), el('span', app.name, 'appName'));
       if (app.responding === false) head.append(el('span', t('apps.notResponding'), 'appMeta'));
+      head.append(quitButton(app));
       card.append(head);
       const windows = app.windows || [];
       if (!windows.length) {
@@ -293,7 +316,6 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
         row.append(text);
         if (place === 'here') row.append(actionButton(t('apps.switch'), focus(app, win), false, 'switch'));
         else row.append(actionButton(t('apps.moveHere'), moveHere(app, win), true, 'moveHere'));
-        if (win.placed) row.append(actionButton(t('apps.restore'), putBack(app, win), false, 'restore'));
         card.append(row);
       }
       list.append(card);
@@ -323,12 +345,6 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
         }
         list.append(grid);
       }
-    }
-    if ((running || []).some((a) => (a.windows || []).some((w) => w.placed))) {
-      const row = el('div', null, 'appListActions');
-      row.append(actionButton(t('apps.restoreAll'), (b) => act(b, () =>
-        api('/api/windows/restore', 'POST', { display: displayId() })), false, 'restore', true));
-      list.append(row);
     }
   }
 

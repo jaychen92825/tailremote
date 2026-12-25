@@ -74,6 +74,8 @@ const EN_DICT = {
   "toolbar.aria": "Desktop controls",
   "toolbar.pin": "Pin toolbar",
   "dock.bar": "Buttons",
+  "apps.quit": "Quit {name}",
+  "apps.quitConfirm": "Tap × again to quit {name}.",
   "pip.playing": "The Mac is showing in the mini window.",
   "pip.back": "Back to full screen",
   "kb.viewMode": "How the picture makes room for the keyboard",
