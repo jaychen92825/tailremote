@@ -126,23 +126,40 @@ final class MediaEngine {
         }
     }
 
-    private func updateActivity() {
-        PlatformPower.setSessionActive(!sessions.isEmpty)
-        onSessionCountChanged?(sessions.count)
-        if sessions.isEmpty {
-            stopDisplayObservers()
-            if let token = activity {
-                ProcessInfo.processInfo.endActivity(token)
-                activity = nil
-            }
-        } else {
-            startDisplayObservers()
+    /// Keeps the Mac awake with no viewer connected, while it is being held
+    /// for a phone that is expected back (see HostController's hold). A Mac
+    /// that fell asleep, or locked with its display, would not be as it was.
+    var holdAwake = false {
+        didSet { if holdAwake != oldValue { updatePower() } }
+    }
+
+    private func updatePower() {
+        let active = !sessions.isEmpty || holdAwake
+        PlatformPower.setSessionActive(active)
+        if active {
             if activity == nil {
                 activity = ProcessInfo.processInfo.beginActivity(
                     options: [.userInitiated, .latencyCritical],
                     reason: "Active TailRemote remote desktop session"
                 )
             }
+        } else if let token = activity {
+            ProcessInfo.processInfo.endActivity(token)
+            activity = nil
+        }
+    }
+
+    private func updateActivity() {
+        if sessions.isEmpty {
+            stopDisplayObservers()
+            // The host decides here whether to hold for the viewer, before the
+            // power assertions are let go.
+            onSessionCountChanged?(sessions.count)
+            updatePower()
+        } else {
+            updatePower()
+            onSessionCountChanged?(sessions.count)
+            startDisplayObservers()
         }
     }
 
@@ -365,7 +382,7 @@ final class MediaEngine {
 
     /// Ends every viewer's session (the person at the Mac took it back).
     func closeAll() {
-        for id in Array(sessions.keys) { close(sessionID: id, clean: true) }
+        for id in Array(sessions.keys) { close(sessionID: id, as: .finished) }
     }
 
     func broadcastBinary(_ data: Data) {
@@ -383,19 +400,16 @@ final class MediaEngine {
 
     func stats(sessionID: String) async -> [String: Any]? {
         guard let session = sessions[sessionID] else { return nil }
-        #if !TAILREMOTE_RELEASE_APP
-        let includeExtended = session.capture.trace != nil
-        #else
-        let includeExtended = false
-        #endif
-        var result = await session.transport.stats(includeExtended: includeExtended)
+        // The counters cost nothing to read, and without them a report from a
+        // slow connection says nothing about what the Mac did.
+        var result = await session.transport.stats(includeExtended: true)
         guard sessions[sessionID] === session else { return nil }
         if !session.direct, let viewerID = session.viewer?.ID,
            let path = TSAccess.connectionPath(for: viewerID, fallback: session.viewer?.networkPath) {
             result["networkPath"] = path
         }
         #if !TAILREMOTE_RELEASE_APP
-        if includeExtended {
+        if session.capture.trace != nil {
             result["hostMonoMs"] = FrameTrace.nowMs
             result["hostWallMs"] = Date().timeIntervalSince1970 * 1000
         }
@@ -419,30 +433,39 @@ final class MediaEngine {
         Set(sessions.values.map(\.displayID))
     }
 
-    /// Set when the last session to go had said its page went to the
-    /// background and then went silent (not closed on purpose): the phone may
-    /// only be frozen. Read once by takeBackgroundClose().
-    private var lastCloseWasBackground = false
-
-    /// Whether the session that just left was a backgrounded page that went
-    /// silent. Clears the flag, so each close is acted on once.
-    func takeBackgroundClose() -> Bool {
-        defer { lastCloseWasBackground = false }
-        return lastCloseWasBackground
+    /// How a session ended, which decides how long the Mac stays as it is.
+    enum CloseKind: Equatable {
+        /// The connection went silent, or broke.
+        case lost
+        /// It went silent while the page was in the background, or had only
+        /// just come back: the phone may only be frozen or still reconnecting.
+        case background
+        /// The viewer dropped it to make a new one (a reconnect): it is
+        /// expected back within moments.
+        case replaced
+        /// The viewer or the Mac ended it on purpose (page closed, Disconnect,
+        /// the Mac keyboard).
+        case finished
     }
 
-    /// clean: the viewer or the Mac closed it on purpose (DELETE, Disconnect,
-    /// the Mac keyboard), as opposed to a connection that went silent.
-    func close(sessionID: String, clean: Bool = false) {
+    /// The last session to go when no other was left, and how it ended.
+    private(set) var lastClose: (sessionID: String, kind: CloseKind)?
+
+    /// Closes a session. `kind` is what the caller knows; a session that was
+    /// merely lost counts as backgrounded when its page had said so.
+    /// Returns whether the session was still there.
+    @discardableResult
+    func close(sessionID: String, as kind: CloseKind = .lost) -> Bool {
         let removed = sessions.removeValue(forKey: sessionID)
         removed?.shutdown()
-        if removed != nil && sessions.isEmpty {
-            lastCloseWasBackground = !clean && (removed?.backgrounded ?? false)
+        let lastOne = removed != nil && sessions.isEmpty
+        if lastOne {
+            let backgrounded = kind == .lost && (removed?.recentlyBackgrounded ?? false)
+            lastClose = (sessionID, backgrounded ? .background : kind)
         }
         updateActivity()
-        if removed != nil && sessions.isEmpty {
-            onAllSessionsClosed?()
-        }
+        if lastOne { onAllSessionsClosed?() }
+        return removed != nil
     }
 }
 
@@ -469,7 +492,19 @@ private final class ActiveSession {
 
     private var connected = false
     /// The viewer's page said it went to the background (and not back yet).
-    private(set) var backgrounded = false
+    private var backgrounded = false
+    /// When the page last said it was back.
+    private var resumedAt: ContinuousClock.Instant?
+    /// A phone that comes back often finds its connection dead only after it
+    /// said it was back (the direct link, or the page itself, is then set up
+    /// again, which takes a while): a session lost this soon after coming back
+    /// is still a phone returning, not one that left.
+    static let resumeGrace: Duration = .seconds(30)
+    var recentlyBackgrounded: Bool {
+        if backgrounded { return true }
+        guard let resumedAt else { return false }
+        return ContinuousClock.now - resumedAt < Self.resumeGrace
+    }
     private var captureStarted = false
     private var closed = false
     private var prepareTask: Task<Void, Error>?
@@ -654,10 +689,12 @@ private final class ActiveSession {
             } else if data == Self.pictureReady {
                 self.capture.viewerHasPicture()
             } else if data == Self.requestKeyframe {
-                self.capture.requestKeyframe()
+                self.transport.requestKeyframeFromViewer()
             } else if data == Self.viewerPaused {
                 self.backgrounded = true
+                self.resumedAt = nil
             } else if data == Self.viewerResumed {
+                if self.backgrounded { self.resumedAt = .now }
                 self.backgrounded = false
             }
         }
@@ -700,10 +737,27 @@ private final class ActiveSession {
         }
     }
 
+    /// The pointer mostly changes shape as it moves over something. Looking
+    /// means reading and comparing its image on the main thread, so that is
+    /// done quickly only while it moves and for a moment after, and a few
+    /// times a second otherwise.
     private func startCursorPolling() {
         guard cursorTask == nil else { return }
         cursorTask = Task { @MainActor [weak self] in
+            var place = NSEvent.mouseLocation
+            var tick = 0
+            var movedAt = 0
             while let self, !Task.isCancelled, !self.closed {
+                defer { tick += 1 }
+                let now = NSEvent.mouseLocation
+                if now != place {
+                    place = now
+                    movedAt = tick
+                }
+                if tick - movedAt > 20, tick % 8 != 0 {
+                    try? await Task.sleep(for: .milliseconds(25))
+                    continue
+                }
                 let shape = MediaEngine.currentCursorShape()
                 if shape != self.lastCursorShape {
                     self.lastCursorShape = shape

@@ -1,5 +1,6 @@
 import { $, connect, deviceKeyNotice, pair, pathInfo, readPairingLink, startBridge, store, tr } from './remote.js';
 import { DiagLog, copyText, label } from './diag.js';
+import { StaticCache } from './static-cache.js';
 
 let live = null;
 let starting = false;
@@ -99,6 +100,7 @@ async function render() {
     forget.onclick = async () => {
       if (!confirm(tr(`Forget ${mac.name} on this phone?`, `在这台手机上忘记 ${mac.name}？`))) return;
       await store.removeMac(mac.macId);
+      await StaticCache.forget(mac.macId);
       render();
     };
     row.append(name, go, forget);
@@ -193,7 +195,7 @@ async function start(mac, { auto: automatic = false } = {}) {
   let stopBridge = null;
   try {
     conn = await connect(mac, (s) => status(s), log);
-    stopBridge = await startBridge(conn.tunnel, log);
+    stopBridge = await startBridge(conn.tunnel, log, { macId: mac.macId });
     const info = await pathInfo(conn.pc);
     status(tr('Connected. Loading the remote desktop…', '已连接，正在加载远程桌面…'));
     // The connect screen stays up, with its diagnostics, until the viewer
@@ -325,8 +327,22 @@ function loadViewer(timeoutMs = 25_000) {
     // shown or touchable until it has loaded.
     frame.style.visibility = 'hidden';
     frame.style.display = 'block';
-    frame.src = '/';
+    showInFrame('/');
   });
+}
+
+/**
+ * Loads a page in the frame without adding it to the browser's history.
+ * Setting src did add one each time, so after a reconnect the phone's back
+ * gesture went back to an empty frame with the connection still up.
+ */
+function showInFrame(url) {
+  const frame = $('viewer');
+  try {
+    frame.contentWindow.location.replace(url);
+  } catch {
+    frame.src = url;
+  }
 }
 
 /**
@@ -370,7 +386,7 @@ function resetViewer() {
   const frame = $('viewer');
   frame.style.display = 'none';
   frame.style.visibility = 'hidden';
-  frame.src = 'about:blank';
+  showInFrame('about:blank');
   $('home').style.display = '';
 }
 

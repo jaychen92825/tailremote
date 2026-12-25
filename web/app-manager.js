@@ -615,10 +615,18 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     if (!footer.childElementCount) footer.append(el('div', t('apps.empty'), 'appEmpty'));
   }
 
-  async function loadRunning() {
+  let shownWindows = '';
+  let touching = false;
+  // `quiet` (the refresh every few seconds) leaves the list alone when nothing
+  // changed, and while a finger is on it or a close button waits for its
+  // second tap: rebuilding it then would swallow the tap.
+  async function loadRunning(quiet = false) {
     try {
       const result = await api('/api/windows');
       if (!active()) return;
+      const now = JSON.stringify(result);
+      if (quiet && !error && (now === shownWindows || touching || busy || list.querySelector('.armed'))) return;
+      shownWindows = now;
       running = result.apps || [];
       // An app that was waiting and has since quit: drop the mark.
       for (const pid of quitWaiting) if (!running.some((a) => a.pid === pid)) quitWaiting.delete(pid);
@@ -627,10 +635,12 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       autoMain = Boolean(result.autoMainDisplay?.enabled);
       blankHost = result.blankHost ?? null;
       backgroundHold = result.backgroundHold ?? null;
-      mic = await api('/api/mic').catch(() => null);
+      if (!quiet || !mic) mic = await api('/api/mic').catch(() => null);
       error = '';
     } catch (err) {
       if (!active()) return;
+      // One missed refresh is no reason to take the list away.
+      if (quiet && running) return;
       error = err.status === 403 ? t('apps.needsAccess') : (err.message || String(err));
     }
     render();
@@ -638,7 +648,8 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
 
   async function loadInstalled() {
     try {
-      const result = await api('/api/apps');
+      // The first time, the Mac looks through its app folders.
+      const result = await api('/api/apps', 'GET', undefined, { timeoutMs: 30_000 });
       if (!active()) return;
       installed = result.apps || [];
     } catch (err) {
@@ -648,11 +659,16 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     render();
   }
 
+  list.addEventListener('pointerdown', () => { touching = true; });
+  for (const type of ['pointerup', 'pointercancel']) {
+    // After the click that follows.
+    document.addEventListener(type, () => setTimeout(() => { touching = false; }, 0), { signal: controller.signal });
+  }
   render();
   loadRunning();
   // Keep the running list fresh while it is open.
   const timer = setInterval(() => {
-    if (!busy && tab === 'running' && document.visibilityState === 'visible') loadRunning();
+    if (!busy && tab === 'running' && document.visibilityState === 'visible') loadRunning(true);
   }, 3000);
   controller.signal.addEventListener('abort', () => clearInterval(timer));
   return () => controller.abort();

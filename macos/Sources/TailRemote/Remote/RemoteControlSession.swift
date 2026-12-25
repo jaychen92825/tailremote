@@ -199,9 +199,26 @@ final class RemoteControlSession {
         let dispatch = self.dispatch
         Task { @MainActor [weak self] in
             let response = await dispatch(request)
+            var headers = response.headers
+            var body = response.body
+            if let packed = await Self.deflated(body, headers: headers, accept: request.headers["x-tr-accept"]) {
+                body = packed
+                headers["x-tr-encoding"] = "deflate-raw"
+            }
             guard let self, !self.closed else { return }
-            self.respond(id: id, status: response.status, headers: response.headers, body: response.body)
+            self.respond(id: id, status: response.status, headers: headers, body: body)
         }
+    }
+
+    /// Text shrinks to about a quarter, which on mobile data is most of the
+    /// wait for the viewer page. Only for pages that say they can unpack it.
+    nonisolated static func deflated(_ body: Data, headers: [String: String], accept: String?) async -> Data? {
+        guard accept == "deflate-raw", body.count >= 1024 else { return nil }
+        let type = headers.first { $0.key.lowercased() == "content-type" }?.value ?? ""
+        guard ["text/", "application/json", "application/manifest+json", "image/svg+xml"].contains(where: type.hasPrefix) else { return nil }
+        // NSData's zlib is raw DEFLATE (RFC 1951), the browser's "deflate-raw".
+        guard let packed = try? (body as NSData).compressed(using: .zlib) as Data, packed.count < body.count else { return nil }
+        return packed
     }
 
     private func respond(id: UInt32, status: Int, headers: [String: String], body: Data) {

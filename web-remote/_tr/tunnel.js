@@ -20,6 +20,17 @@ export function parseFrame(data) {
   return { type: bytes[0], id, payload: bytes.subarray(5) };
 }
 
+// Text answers can come packed ("x-tr-encoding: deflate-raw") when the request
+// says this page can unpack them. An older Mac ignores that and sends them plain.
+export const canInflate = (() => {
+  try { return Boolean(new DecompressionStream('deflate-raw')); } catch { return false; }
+})();
+
+async function inflate(bytes) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 export class TunnelClient {
   /** send(Uint8Array) may return a promise (used for backpressure). */
   constructor(send, { chunkSize = 60 * 1024, timeoutMs = 60_000 } = {}) {
@@ -69,7 +80,13 @@ export class TunnelClient {
       const body = new Uint8Array(size);
       let off = 0;
       for (const c of p.chunks) { body.set(c, off); off += c.length; }
-      p.resolve({ status: p.status || 502, headers: p.headers, body });
+      const { 'x-tr-encoding': packed, ...headers } = p.headers;
+      const status = p.status || 502;
+      if (packed !== 'deflate-raw') { p.resolve({ status, headers, body }); return; }
+      inflate(body).then(
+        (plain) => p.resolve({ status, headers, body: plain }),
+        () => p.reject(new Error('Remote response could not be unpacked')),
+      );
     }
   }
 

@@ -135,6 +135,12 @@ final class PlatformHostBlank {
         }
     }
 
+    /// Keeps the cover on when its release is still waiting (the viewer is reconnecting).
+    func cancelRelease() {
+        releaseTask?.cancel()
+        releaseTask = nil
+    }
+
     var statusPayload: [String: Any] {
         ["enabled": enabled, "active": active, "keyboard": keyboard.available, "picture": hasPicture]
     }

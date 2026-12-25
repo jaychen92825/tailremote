@@ -1,4 +1,5 @@
 import { t } from './i18n.js';
+import { noteDismissTap } from './dismiss-tap.js';
 import { installHoldKey, readHoldKeyPrefs } from './hold-key.js';
 import { installDockLayout } from './dock-layout.js';
 
@@ -654,11 +655,17 @@ export function installMobileUI({
       btn.addEventListener('mousedown', (e) => e.preventDefault());
     };
 
-    const addTap = (row, code, label) => {
+    const addTap = (row, code, label, name = '', repeats = false) => {
       const b = el('button', label);
       b.type = 'button';
+      if (name) b.setAttribute('aria-label', name);
       preventBlur(b);
-      b.onclick = () => input.keyTap(code);
+      if (repeats) {
+        // Held, it repeats, as on a keyboard (moving through text, deleting).
+        installHoldKey(b, { keyHold: () => {}, getCode: () => code, press: () => input.keyPress(code) });
+      } else {
+        b.onclick = () => input.keyTap(code);
+      }
       row.append(b);
     };
 
@@ -666,6 +673,9 @@ export function installMobileUI({
       const b = el('button', label);
       b.type = 'button';
       b.setAttribute('aria-pressed', String(input.hasModifier(code)));
+      // A symbol: say the key's name.
+      const name = { Control: 'Control', Alt: 'Option', Meta: 'Command', Shift: 'Shift' }[code.replace(/Left|Right/, '')];
+      if (name && label.length === 1) b.setAttribute('aria-label', name);
       preventBlur(b);
       b.onclick = () => input.toggleModifier(code);
       modButtons.set(code, b);
@@ -676,22 +686,23 @@ export function installMobileUI({
     addTap(topRow, 'Escape', 'Esc');
     addTap(topRow, 'Tab', 'Tab');
     const arrowGroup = el('div', null, 'keyBarArrows');
-    for (const [code, label] of [
-      ['ArrowUp', '▲'],
-      ['ArrowDown', '▼'],
-      ['ArrowLeft', '◀'],
-      ['ArrowRight', '▶'],
+    for (const [code, label, name] of [
+      ['ArrowUp', '▲', 'key.up'],
+      ['ArrowDown', '▼', 'key.down'],
+      ['ArrowLeft', '◀', 'key.left'],
+      ['ArrowRight', '▶', 'key.right'],
     ]) {
-      addTap(arrowGroup, code, label);
+      addTap(arrowGroup, code, label, t(name), true);
     }
     topRow.append(arrowGroup);
-    addTap(topRow, 'Delete', 'Del');
+    addTap(topRow, 'Delete', 'Del', t('key.delete'), true);
 
     const botRow = el('div', null, 'keyBarRow');
     for (const [code, label] of mods) addMod(botRow, code, label);
     for (const [modCode, keyCode, label] of quickCombos) {
       const b = el('button', label);
       b.type = 'button';
+      b.setAttribute('aria-label', t({ KeyC: 'key.copy', KeyV: 'key.paste', Tab: 'key.lastApp' }[keyCode]));
       preventBlur(b);
       b.onclick = () => input.keyCombo(modCode, keyCode);
       botRow.append(b);
@@ -863,7 +874,9 @@ export function installMobileUI({
     // tap elsewhere.
     moreMenu.addEventListener('click', () => setTimeout(() => setOpen(false), 0));
     document.addEventListener('pointerdown', (e) => {
-      if (!moreMenu.hidden && !moreWrap.contains(e.target)) setOpen(false);
+      if (moreMenu.hidden || moreWrap.contains(e.target)) return;
+      noteDismissTap(e);
+      setOpen(false);
     }, true);
   }
 

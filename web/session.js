@@ -17,7 +17,7 @@ import { createPresentationWatchdog } from './presentation-watchdog.js';
 // Remote access without Tailscale (native P2P): the viewer runs inside the
 // remote bootstrap page, which lends its public STUN servers so this session
 // can find a direct path too. Everywhere else: no ICE servers, as before.
-function remoteIceServers() {
+export function remoteIceServers() {
   try {
     const servers = window.parent !== window && window.parent.__trRemoteIceServers;
     if (Array.isArray(servers)) return servers.filter((s) => s && typeof s.urls === 'string' && s.urls.startsWith('stun:'));
@@ -52,6 +52,9 @@ function waitForIceGathering(pc, timeoutMs, afterPublicMs = 250) {
 
 const AUTO_RECONNECT_DELAYS = [250, 500, 1000, 2000, 3500, 5000];
 const AUTO_RECONNECT_STEADY_DELAY_MS = 5000;
+// The Mac answers an offer in a second or two; without a limit, an offer sent
+// into a dead link kept "Connecting" on screen for up to a minute.
+const OFFER_TIMEOUT_MS = 12_000;
 const AUTO_RECONNECT_MAX_MS = 120000;
 const ALLOWED_CURSOR_SHAPES = new Set([
   'default', 'none', 'text', 'pointer', 'ew-resize', 'ns-resize', 'nwse-resize',
@@ -259,7 +262,10 @@ export function initSession({
     }
   }
 
-  function retire(session, { pageExit = false, deleteRemote = true } = {}) {
+  // replace: this connection makes way for a new one (a reconnect). The Mac
+  // then keeps everything as it is for a while instead of starting to put its
+  // screen, cover and windows back.
+  function retire(session, { pageExit = false, deleteRemote = true, replace = false } = {}) {
     if (!session) return;
     session.stopJb?.();
     session.stopPresentationWatchdog?.();
@@ -274,12 +280,12 @@ export function initSession({
     }
     session.pc.close();
     if (deleteRemote && session.id) {
-      const path = '/api/sessions/' + encodeURIComponent(session.id);
+      const path = '/api/sessions/' + encodeURIComponent(session.id) + (replace ? '?reason=replace' : '');
       fetch(path, { method: 'DELETE', keepalive: pageExit }).catch(() => {});
     }
   }
 
-  function stopSession({ deleteRemote = true } = {}) {
+  function stopSession({ deleteRemote = true, replace = false } = {}) {
     ov()?.clearSlowConnect();
     clearAutoReconnect(true);
     clearFirstFrameWatchdog(current, true);
@@ -290,7 +296,7 @@ export function initSession({
     pauseResumeAttempts = 0;
     ++version;
     clearTimeout(connectOverlayTimer);
-    retire(current, { deleteRemote });
+    retire(current, { deleteRemote, replace });
     current = null;
     resetRemoteCursor();
     video.srcObject = null;
@@ -350,7 +356,7 @@ export function initSession({
     const generation = ++version;
     const hadPicture = Boolean(video.srcObject && video.videoWidth > 0 && $('connection').hidden);
     clearTimeout(connectOverlayTimer);
-    retire(current);
+    retire(current, { replace: true });
     current = null;
     lastRtcStats = null;
     resetRemoteCursor();
@@ -378,6 +384,7 @@ export function initSession({
       const channel = pc.createDataChannel('input');
       channel.binaryType = 'arraybuffer';
       const mouseChannel = pc.createDataChannel('mouse', { ordered: false, maxRetransmits: 0 });
+      let micChannel = null;
       const session = {
         pc,
         // Read by the detailed stats HUD (send queue backlog).
@@ -388,11 +395,15 @@ export function initSession({
           channel.send(text);
           return true;
         },
-        // Remote microphone blocks go on the unordered channel; drop them
-        // rather than queue when the link is slow, so the delay stays small.
+        // Remote microphone blocks go on a channel of their own, opened when
+        // the microphone is first used: on the mouse channel they kept its
+        // buffer from emptying, and pointer moves wait for that. Dropped
+        // rather than queued when the link is slow, so the delay stays small.
         sendMic: (bytes) => {
-          if (mouseChannel.readyState !== 'open' || mouseChannel.bufferedAmount > 32768) return false;
-          mouseChannel.send(bytes);
+          if (current !== session) return false;
+          micChannel ??= pc.createDataChannel('mic', { ordered: false, maxRetransmits: 0 });
+          if (micChannel.readyState !== 'open' || micChannel.bufferedAmount > 32768) return false;
+          micChannel.send(bytes);
           return true;
         },
         audio: prefs.audio,
@@ -702,10 +713,10 @@ export function initSession({
         request.maxHeight = maxSize.maxHeight;
       }
       session.offerMaxSize = maxSize ? { maxWidth: maxSize.maxWidth, maxHeight: maxSize.maxHeight } : null;
-      const answer = await api('/api/offer', 'POST', request);
+      const answer = await api('/api/offer', 'POST', request, { timeoutMs: OFFER_TIMEOUT_MS });
       session.id = answer.sessionID;
       if (generation !== version) {
-        retire(session);
+        retire(session, { replace: current !== null });
         return;
       }
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
@@ -714,7 +725,7 @@ export function initSession({
       ensureVideoPlaying();
     } catch (error) {
       if (generation !== version) return;
-      retire(current);
+      retire(current, { replace: !(error.status >= 400 && error.status < 500) });
       current = null;
       resetRemoteCursor();
       if (error.status === 401 || error.authRequired) {
@@ -789,6 +800,72 @@ export function initSession({
     onFirstFrame();
   };
 
+  /**
+   * Back in front: plays on, and only when no picture is presented within a
+   * moment binds the stream to the video element again.
+   */
+  const REBIND_AFTER_MS = 700;
+  function rebindIfFrozen(session, playVideo) {
+    const rebind = () => {
+      if (current !== session || document.visibilityState !== 'visible' || inPip(video)) return;
+      const activeStream = video.srcObject;
+      if (!activeStream) return;
+      video.srcObject = null;
+      requestAnimationFrame(() => {
+        if (current !== session || document.visibilityState !== 'visible') return;
+        if (!video.srcObject) video.srcObject = activeStream;
+        playVideo();
+        session.sendRaw('request-keyframe');
+      });
+    };
+    // Without a way to see presented frames, bind at once as before.
+    if (typeof video.requestVideoFrameCallback !== 'function') {
+      rebind();
+      return;
+    }
+    let presented = false;
+    const handle = video.requestVideoFrameCallback(() => { presented = true; });
+    playVideo();
+    setTimeout(() => {
+      if (presented) return;
+      video.cancelVideoFrameCallback?.(handle);
+      rebind();
+    }, REBIND_AFTER_MS);
+  }
+
+  /**
+   * After coming back: the picture asked for must be decoded, or the
+   * connection is made again. On a slow link the picture (a full one) can take
+   * several seconds to arrive; as long as packets keep coming it is waited
+   * for, since a new connection would only have to send it all over again.
+   */
+  const FOREGROUND_CHECK_MS = 1200;
+  const FOREGROUND_CHECKS = 5;
+  async function checkForegroundStream(session) {
+    const usable = () => current === session && document.visibilityState === 'visible' &&
+      !ov()?.hostUpdating && !suppressAutoReconnect;
+    const first = await readSessionVideoDiag(session.pc);
+    if (first?.framesDecoded == null || !usable()) return;
+    let packets = first.packetsReceived;
+    let checks = 0;
+    const next = () => {
+      foregroundWatchdog = setTimeout(async () => {
+        if (!usable()) return;
+        const now = await readSessionVideoDiag(session.pc);
+        if (now?.framesDecoded == null || !usable() || now.framesDecoded > first.framesDecoded) return;
+        checks += 1;
+        if (now.packetsReceived > packets && checks < FOREGROUND_CHECKS) {
+          packets = now.packetsReceived;
+          next();
+          return;
+        }
+        clearAutoReconnect(true);
+        connect();
+      }, FOREGROUND_CHECK_MS);
+    };
+    next();
+  }
+
   const recoverConnection = (event) => {
     if (event?.type === 'visibilitychange') current?.resetPresentationWatchdog?.();
     if (document.visibilityState !== 'visible' || ov()?.hostUpdating || suppressAutoReconnect || !getDisplay()) return;
@@ -808,32 +885,15 @@ export function initSession({
       const playVideo = () => session.resumeVideo?.();
       if (event?.type === 'visibilitychange') {
         session.sendRaw('request-keyframe');
-        // Coming back from the mini window: the same video element is still
-        // playing; resetting it here would close the window or flash black.
-        if (touchViewer && !inPip(video)) {
-          const activeStream = video.srcObject;
-          video.srcObject = null;
-          requestAnimationFrame(() => {
-            if (current !== session || document.visibilityState !== 'visible') return;
-            if (!video.srcObject) video.srcObject = activeStream;
-            playVideo();
-          });
-        } else if (video.paused) {
-          playVideo();
-        }
+        // Some phones keep a video element frozen after the page was in the
+        // background, although frames are decoded again. Binding the stream
+        // anew wakes it, but shows black until the next picture, so it is done
+        // only when the picture asked for above doesn't show up by itself.
+        // Never in the mini window: that would close it.
+        if (touchViewer && !inPip(video)) rebindIfFrozen(session, playVideo);
+        else if (video.paused) playVideo();
         clearTimeout(foregroundWatchdog);
-        readSessionVideoDiag(session.pc).then((before) => {
-          if (before?.framesDecoded == null || current !== session) return;
-          foregroundWatchdog = setTimeout(async () => {
-            if (current !== session || document.visibilityState !== 'visible' || ov()?.hostUpdating || suppressAutoReconnect) return;
-            const after = await readSessionVideoDiag(session.pc);
-            if (current !== session || document.visibilityState !== 'visible') return;
-            if (after?.framesDecoded != null && after.framesDecoded <= before.framesDecoded) {
-              clearAutoReconnect(true);
-              connect();
-            }
-          }, 1200);
-        });
+        checkForegroundStream(session);
       } else if (video.paused) {
         playVideo();
       }

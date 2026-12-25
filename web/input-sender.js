@@ -319,12 +319,20 @@ export function inputSender(channel, mouseChannel) {
     wheelView.setUint16(5, hasCoords ? toU16(event.y) : 0, true);
     wheelView.setFloat32(7, event.dx || 0, true);
     wheelView.setFloat32(11, event.dy || 0, true);
-    channel.send(wheelBuf);
+    wheelChannel(event).send(wheelBuf);
     if (hasCoords) {
       lastSentX = -1;
       lastSentY = -1;
       lastSentOnReliable = false;
     }
+  }
+  // Scrolling by finger is a stream of small steps, each soon out of date.
+  // On the reliable channel one lost packet holds back all later ones, and
+  // every tap and key after them, until it is resent: on a phone connection
+  // the page stands still and then jumps. Mouse wheels stay reliable, where
+  // one notch is a whole step.
+  function wheelChannel(event) {
+    return event.touch && event.pixel !== false && mouseChannel?.readyState === 'open' ? mouseChannel : channel;
   }
   function sendKey(event) {
     const { written } = textEncoder.encodeInto(event.code, keyBytes.subarray(4, 259));
@@ -390,7 +398,7 @@ export function inputSender(channel, mouseChannel) {
   }
   function flushWheel(force = false) {
     if (!pendingWheel || channel.readyState !== 'open') return;
-    if (!force && (channel.bufferedAmount || 0) > 0) return;
+    if (!force && (wheelChannel(pendingWheel).bufferedAmount || 0) > 0) return;
     if (wheelPaceTimer) {
       clearTimeout(wheelPaceTimer);
       wheelPaceTimer = 0;
@@ -445,6 +453,7 @@ export function inputSender(channel, mouseChannel) {
         lastSendStart = 0;
       }
       if (mouseChannel.readyState === 'open') {
+        flushWheel();
         flushMove();
         flushDeferredSettle();
       }
@@ -517,14 +526,15 @@ export function inputSender(channel, mouseChannel) {
       if (
         pendingWheel &&
         pendingWheel.modifiers === event.modifiers &&
-        (pendingWheel.pixel !== false) === (event.pixel !== false)
+        (pendingWheel.pixel !== false) === (event.pixel !== false) &&
+        Boolean(pendingWheel.touch) === Boolean(event.touch)
       ) {
         pendingWheel = { ...event, dx: pendingWheel.dx + event.dx, dy: pendingWheel.dy + event.dy };
       } else {
         flushWheel(true);
         pendingWheel = event;
       }
-      if ((channel.bufferedAmount || 0) === 0) {
+      if ((wheelChannel(event).bufferedAmount || 0) === 0) {
         flushWheel();
       } else if (!wheelPaceTimer) {
         wheelPaceTimer = setTimeout(() => {

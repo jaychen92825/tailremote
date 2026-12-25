@@ -182,10 +182,39 @@ int tailrtc_gather_srflx(tailrtc_t *rtc,
                          size_t out_ip_cap,
                          uint16_t *out_port);
 
+/* A STUN server for tailrtc_gather_srflx_any(). */
+typedef struct {
+    const char *host;
+    uint16_t port;
+} tailrtc_stun_server_t;
+
+/*
+ * The same with several servers (up to 4): the first is asked at once and the
+ * others join in shortly after while there is no answer; the first valid
+ * answer wins, so a blocked server doesn't hold up the connection.
+ * out_server (optional) gets the index of the server that answered.
+ */
+int tailrtc_gather_srflx_any(tailrtc_t *rtc,
+                             const tailrtc_stun_server_t *servers,
+                             size_t server_count,
+                             int timeout_ms,
+                             char *out_ip,
+                             size_t out_ip_cap,
+                             uint16_t *out_port,
+                             size_t *out_server);
+
 /*
  * Copies current transport statistics into *out. Thread-safe.
  */
 void tailrtc_get_stats(tailrtc_t *rtc, tailrtc_stats_t *out);
+
+/*
+ * How long the video already queued for sending needs at the current pace, in
+ * ms (an estimate; 0 while nothing waits). Any thread. A host that skips a
+ * frame while this is high, *before* encoding it, keeps the picture current
+ * without breaking the chain of frames the viewer decodes.
+ */
+uint32_t tailrtc_send_queue_ms(tailrtc_t *rtc);
 
 /*
  * Copies the active ICE peer as "ip:port" (IPv4-mapped addresses shown as

@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { noteDismissTap } from './dismiss-tap.js';
 import { displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { localizeError, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
@@ -231,6 +232,7 @@ export function installPanels({
     // Showing the toolbar over an open panel keeps the panel (the app
     // manager moves down to make room).
     if (e.target.closest?.('#revealBar')) return;
+    noteDismissTap(e);
     closePanel();
   });
   document.addEventListener('keydown', (e) => {

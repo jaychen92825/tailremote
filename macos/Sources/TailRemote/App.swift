@@ -276,6 +276,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Quitting while a phone is connected, or with windows it moved still on
+    /// the virtual display, first puts everything back. At most three seconds,
+    /// so a Mac that is shutting down isn't held up.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
+        if UITestHarness.isEnabled(CommandLine.arguments) { return .terminateNow }
+        #endif
+        if quitTimer != nil { return .terminateLater }
+        guard host.isInUse else { return .terminateNow }
+        remote?.stop()
+        let timer = Timer(timeInterval: 3, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.finishQuitting() }
+        }
+        // AppKit waits in its modal run loop mode.
+        RunLoop.main.add(timer, forMode: .common)
+        quitTimer = timer
+        Task { @MainActor [weak self] in
+            await self?.host.putBackForQuit()
+            self?.finishQuitting()
+        }
+        return .terminateLater
+    }
+
+    private var quitTimer: Timer?
+    private var quitReplied = false
+
+    private func finishQuitting() {
+        guard !quitReplied else { return }
+        quitReplied = true
+        quitTimer?.invalidate()
+        NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         AppRelaunch.markQuitOnPurpose()
         PlatformRemoteMic.shared.stop()
@@ -652,6 +685,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ? AppLanguage.t("menu.local")
             : AppLanguage.t("menu.connected", ["count": "\(host.media.sessionCount)"]))
         menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+        if startupError == nil, let status = viewerStatus() {
+            menu.addItem(withTitle: status, action: nil, keyEquivalent: "")
+        }
+        if host.isInUse {
+            let item = menu.addItem(withTitle: Self.tr("Disconnect and Give This Mac Back", "断开并交还这台 Mac"),
+                                    action: #selector(takeMacBack), keyEquivalent: "\u{1b}")
+            // Works anywhere, not only with the menu open (see onKey above).
+            item.keyEquivalentModifierMask = [.control, .option, .command]
+            item.target = self
+            item.toolTip = Self.tr("Turns the screen back on and puts windows and displays back.",
+                                   "重新点亮屏幕，窗口和显示器恢复原样。")
+        }
         menu.addItem(.separator())
         for item in makePeerItems() {
             menu.addItem(item)
@@ -682,6 +727,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
+
+    /// What a phone is doing with this Mac right now, or nil when nothing.
+    /// Also without Tailscale, where the first menu line only says "local".
+    private func viewerStatus() -> String? {
+        let count = host.media.sessionCount
+        if count > 0 {
+            return Self.tr(count == 1 ? "1 device is viewing this Mac" : "\(count) devices are viewing this Mac",
+                           "\(count) 台设备正在使用这台 Mac")
+        }
+        if host.backgroundHoldTask != nil {
+            return Self.tr("Waiting for the phone to come back", "手机暂时离开，正在等它回来")
+        }
+        return nil
+    }
+
+    @objc private func takeMacBack() { host.takeBackFromMacKeyboard() }
 
     @objc private func checkForUpdates() {
         showMainWindow(refreshPeers: false)

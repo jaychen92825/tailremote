@@ -3,6 +3,10 @@ import { canSwapCtrlCmd, isClipboardShortcut, isMetaCode, modifierBits, swapCode
 import { installTouchInput } from './input-touch.js';
 import { extractClipboardData } from './transfer-clipboard.js';
 
+// A held screen key repeats like a keyboard at its usual setting.
+const KEY_REPEAT_DELAY_MS = 420;
+const KEY_REPEAT_MS = 60;
+
 export { inputSender } from './input-sender.js';
 export { canSwapCtrlCmd };
 
@@ -292,6 +296,23 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     key('down', code, 0);
     key('up', code, 0);
     if (latched.size && !modifierBits[code]) clearLatched();
+  }
+  // Down now, repeating while held as a keyboard does; returns the release.
+  // Latched modifiers stay down until then, so Shift and a held arrow extend
+  // the selection all the way.
+  function keyPress(code) {
+    key('down', code, 0);
+    let timer = setTimeout(function again() {
+      key('down', code, 0, true);
+      timer = setTimeout(again, KEY_REPEAT_MS);
+    }, KEY_REPEAT_DELAY_MS);
+    return () => {
+      if (!timer) return;
+      clearTimeout(timer);
+      timer = 0;
+      key('up', code, 0);
+      if (latched.size && !modifierBits[code]) clearLatched();
+    };
   }
   function toggleModifier(code) {
     if (!modifierBits[code]) return;
@@ -733,6 +754,7 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       return frame.top + anchorY * frame.height;
     },
     keyTap,
+    keyPress,
     // Holds a key down until called again with down false (the screen hold key).
     keyHold(code, down) {
       key(down ? 'down' : 'up', code, 0);

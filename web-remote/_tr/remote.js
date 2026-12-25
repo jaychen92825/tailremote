@@ -5,7 +5,8 @@ import { loadDeviceKey } from './keys.js';
 import { msg } from './protocol.js';
 import { openSignal } from './signal.js';
 import { store } from './store.js';
-import { TunnelClient, T, frame } from './tunnel.js';
+import { StaticCache, cacheable } from './static-cache.js';
+import { TunnelClient, T, canInflate, frame } from './tunnel.js';
 
 export const ICE_SERVERS = [{ urls: 'stun:stun.cloudflare.com:3478' }, { urls: 'stun:stun.l.google.com:19302' }];
 window.__trRemoteIceServers = ICE_SERVERS;
@@ -217,15 +218,25 @@ export async function connect(mac, onStatus = () => {}, log = () => {}) {
   await preflight(log);
   const key = await phoneKey(log);
   onStatus(tr('Connecting to the signaling server…', '正在连接信令服务器…'));
-  const sig = await joinMac(mac.macId, key, log);
+  // The phone looks up its own addresses while the signaling server is being
+  // reached: neither needs the other, and each takes a round trip or more.
   const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  const dc = pc.createDataChannel('tunnel', { ordered: true });
+  dc.binaryType = 'arraybuffer';
+  const gatherStart = performance.now();
+  const gathering = waitGathering(pc, 3000);
+  const offered = pc.createOffer().then((o) => pc.setLocalDescription(o));
+  offered.catch(() => {}); // reported below, once signaling is up
+  let sig;
   try {
-    pc.addTransceiver('video', { direction: 'recvonly' });
-    const dc = pc.createDataChannel('tunnel', { ordered: true });
-    dc.binaryType = 'arraybuffer';
-    const gatherStart = performance.now();
-    const gathering = waitGathering(pc, 3000);
-    await pc.setLocalDescription(await pc.createOffer());
+    sig = await joinMac(mac.macId, key, log);
+  } catch (error) {
+    pc.close();
+    throw error;
+  }
+  try {
+    await offered;
     const gathered = await gathering;
     const types = (pc.localDescription.sdp.match(/ typ (\w+)/g) || []).map((t) => t.slice(5));
     log('ice-gather', 'ok', { ms: Math.round(performance.now() - gatherStart),
@@ -314,7 +325,7 @@ export async function pathInfo(pc) {
  * log(step, status, detail) gets the worker check and, for the frame's page
  * load and any failed request, what the Mac answered (path without query).
  */
-export async function startBridge(tunnel, log = () => {}) {
+export async function startBridge(tunnel, log = () => {}, { macId } = {}) {
   if (!('serviceWorker' in navigator)) throw new Error(tr('This browser can\'t run the remote viewer (no service workers)', '这个浏览器不支持远程查看（没有 Service Worker）'));
   const t0 = Date.now();
   const sw = navigator.serviceWorker;
@@ -331,13 +342,27 @@ export async function startBridge(tunnel, log = () => {}) {
   });
   if (!sw.controller || reg.installing || reg.waiting) await waitController(10_000);
 
+  const files = new StaticCache(macId);
+  const fetchFromMac = async ({ method, path, headers, body, nav }) => {
+    const keep = !nav && cacheable(method, path);
+    if (keep) {
+      const kept = await files.get(path);
+      if (kept) return kept;
+    }
+    const r = await tunnel.request({ method, path, body, headers: canInflate ? { ...headers, 'x-tr-accept': 'deflate-raw' } : headers });
+    // Before the page is handed to the frame: what it loads next is looked up here.
+    if (nav && r.status === 200) await files.use(header(r.headers, 'x-tr-web'));
+    else if (keep) void files.put(path, r);
+    return r;
+  };
+
   const onMessage = async (event) => {
     if (event.data?.type !== 'tr-request') return;
     const port = event.ports[0];
     const started = Date.now();
     const path = String(event.data.path || '').split('?')[0].slice(0, 80);
     try {
-      const r = await tunnel.request({ method: event.data.method, path: event.data.path, headers: event.data.headers, body: event.data.body });
+      const r = await fetchFromMac(event.data);
       const ok = r.status >= 200 && r.status < 400;
       if (event.data.nav || !ok) {
         log(event.data.nav ? 'viewer-request' : 'viewer-resource', ok ? 'ok' : 'failed', {

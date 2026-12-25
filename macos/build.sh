@@ -98,6 +98,10 @@ if [[ "$configuration" == "release" ]]; then
     # Served dynamically (180x180 PNG cached from TailRemote.icns) by Server.swift.
     rm -f "$app/Contents/Resources/Web/icon-180.png"
     python3 ../scripts/minify-web.py "$app/Contents/Resources/Web"
+    # The minifier leaves the language packs out (other hosts load them from
+    # the web); this app serves its own, so its own texts are in them and no
+    # other server is asked.
+    python3 ../scripts/minify-web.py --export-i18n "$app/Contents/Resources/Web/i18n" ../web
     strip -N "$app/Contents/MacOS/TailRemote"
 fi
 

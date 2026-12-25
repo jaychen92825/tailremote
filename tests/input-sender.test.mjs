@@ -542,3 +542,28 @@ test('inputSender encodes binary text (0x07) and magnify (0x08), and decodeHostM
   assert.equal(decodeHostMessage(new Uint8Array([0x16, 9, 0, 0, 0, 0])), null);
   assert.equal(decodeHostMessage(new Uint8Array([0xff])), null);
 });
+
+test('finger scrolling goes on the lossy channel, a mouse wheel on the reliable one', () => {
+  const make = () => ({ readyState: 'open', bufferedAmount: 0, frames: [], send(d) { this.frames.push(new Uint8Array(d.slice ? d.slice(0) : d)); } });
+  const channel = make(), mouse = make();
+  const send = inputSender(channel, mouse);
+  const wheels = (c) => c.frames.filter((f) => f[0] === 0x04);
+  send({ type: 'wheel', touch: true, x: 0.5, y: 0.5, dx: 0, dy: 4, modifiers: 0 });
+  assert.equal(wheels(mouse).length, 1);
+  assert.equal(wheels(channel).length, 0);
+  // Steps made while the channel is busy are added up, not lost.
+  mouse.bufferedAmount = 20;
+  send({ type: 'wheel', touch: true, x: 0.5, y: 0.5, dx: 0, dy: 3, modifiers: 0 });
+  send({ type: 'wheel', touch: true, x: 0.5, y: 0.5, dx: 0, dy: 5, modifiers: 0 });
+  assert.equal(wheels(mouse).length, 1);
+  mouse.bufferedAmount = 0;
+  mouse.onbufferedamountlow();
+  assert.equal(wheels(mouse).length, 2);
+  assert.equal(new DataView(wheels(mouse)[1].buffer).getFloat32(11, true), 8);
+  send({ type: 'wheel', x: 0.5, y: 0.5, dx: 0, dy: 1, pixel: false, modifiers: 0 });
+  assert.equal(wheels(channel).length, 1);
+  // Without the lossy channel, everything still arrives.
+  mouse.readyState = 'closed';
+  send({ type: 'wheel', touch: true, x: 0.5, y: 0.5, dx: 0, dy: 2, modifiers: 0 });
+  assert.equal(wheels(channel).length, 2);
+});

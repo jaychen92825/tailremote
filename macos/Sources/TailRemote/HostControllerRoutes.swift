@@ -45,7 +45,11 @@ extension HostController {
         case ("DELETE", let p) where p.hasPrefix("/api/sessions/"):
             let sessionID = String(p.dropFirst("/api/sessions/".count))
             try authorizeSessionAccess(req, sessionID: sessionID)
-            media.close(sessionID: sessionID, clean: true)
+            if req.query["reason"] == "replace" {
+                replaceViewer(sessionID: sessionID)
+            } else {
+                media.close(sessionID: sessionID, as: .finished)
+            }
             return [:] as [String: String]
         case ("GET", "/api/clipboard"):
             return ["text": transfer.clipboardText()]
@@ -198,6 +202,7 @@ extension HostController {
 
     @inline(never)
     func handleOffer(_ req: HostRequest) async throws -> Any {
+        guard !quitting else { throw PlatformError("TailRemote is quitting.", status: 503) }
         if req.direct && req.remotePeer == nil {
             guard directConfig.enabled, req.directToken == directConfig.token else {
                 throw PlatformError("Direct access has expired.", status: 401)
@@ -258,7 +263,7 @@ extension HostController {
     /// windows moved by the app manager back where they were. A dropped
     /// connection still waits for its grace periods instead.
     func disconnectViewer(sessionID: String) async -> [String: Any] {
-        media.close(sessionID: sessionID, clean: true)
+        media.close(sessionID: sessionID, as: .finished)
         guard media.sessionCount == 0 else {
             return ["restored": false, "viewers": media.sessionCount]
         }

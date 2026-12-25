@@ -51,14 +51,19 @@ export function holdKeyLabel(code) {
 
 /**
  * Wires the button: the key goes down when a finger lands on it and up when
- * the finger lifts, slides off the screen, or the page is hidden.
+ * the finger lifts, slides off the screen, or the page is hidden. With
+ * `press` (a function that presses the key and returns its release) that is
+ * used in place of keyHold.
  */
-export function installHoldKey(button, { keyHold, getCode, onPress = () => {} }) {
+export function installHoldKey(button, { keyHold, getCode, onPress = () => {}, press = null }) {
   let heldCode = null;
+  let releasePress = null;
   let pointerId = null;
   const release = () => {
     if (heldCode == null) return;
-    keyHold(heldCode, false);
+    if (press) releasePress?.();
+    else keyHold(heldCode, false);
+    releasePress = null;
     heldCode = null;
     pointerId = null;
     button.classList.remove('held');
@@ -71,7 +76,8 @@ export function installHoldKey(button, { keyHold, getCode, onPress = () => {} })
     heldCode = getCode();
     pointerId = e.pointerId;
     try { button.setPointerCapture?.(e.pointerId); } catch {}
-    keyHold(heldCode, true);
+    if (press) releasePress = press(heldCode);
+    else keyHold(heldCode, true);
     button.classList.add('held');
     button.setAttribute('aria-pressed', 'true');
     onPress();
@@ -82,7 +88,11 @@ export function installHoldKey(button, { keyHold, getCode, onPress = () => {} })
     });
   }
   // No click, menu or text selection from the long press.
-  button.addEventListener('click', (e) => e.stopPropagation());
+  button.addEventListener('click', (e) => {
+    e.stopPropagation();
+    // A screen reader or keyboard clicks without a pointer.
+    if (press && e.detail === 0 && heldCode == null) press(getCode())();
+  });
   button.addEventListener('contextmenu', (e) => e.preventDefault());
   globalThis.document?.addEventListener('visibilitychange', () => {
     if (globalThis.document.visibilityState === 'hidden') release();

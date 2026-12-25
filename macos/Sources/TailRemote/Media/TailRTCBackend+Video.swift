@@ -102,6 +102,20 @@ extension TailRTCSession {
         return (vtProfile, limits)
     }
 
+    /// How long the send queue may get before frames are skipped, for the
+    /// estimated bandwidth of the link.
+    ///
+    /// Measured on a simulated link (2% loss, scrolling and stopping): at
+    /// 1.5 Mbps, 80 ms is what keeps the queue from being thrown away and
+    /// key frames sent (150 ms already doesn't), and costs no frames. At
+    /// 3 Mbps and more, 80 ms made scrolling visibly choppier (half the frames
+    /// instead of three quarters), 250 ms did not.
+    static func maxSendQueueMs(availableBps: Int) -> UInt32 {
+        guard availableBps > 0 else { return 250 }  // no estimate yet
+        let share = min(1, max(0, Double(availableBps - 1_000_000) / 1_000_000))
+        return UInt32(80 + 170 * share)
+    }
+
     private func applyBitrateProperties(
         _ vtSession: VTCompressionSession,
         bps: Int,
@@ -115,6 +129,8 @@ extension TailRTCSession {
         if isFixed {
             effectiveBps = bps
         } else if isSettle && !isKeyFrame {
+            // A still picture takes more than the estimate on a slow link, to
+            // sharpen fast; skipWhileQueueIsLong keeps that from piling up.
             let floorBps: Int
             if pixels > 2560 * 1440 {
                 floorBps = 5_000_000
@@ -342,10 +358,26 @@ extension TailRTCSession {
         return lastEncoderPtsNs &+ clampedDeltaNs
     }
 
+    /// Skips a frame while the ones before it still wait to be sent. It goes
+    /// before the encoder, so the viewer misses nothing it needs to decode the
+    /// next one; the capture offers its newest picture again until it goes out.
+    /// Encoding anyway would let the queue age until it is thrown away whole,
+    /// which costs a key frame, the largest frame there is, on the slowest link.
+    private func skipWhileQueueIsLong(forceKeyFrame: Bool) -> Bool {
+        let queueMs = packetizeLock.withLock { packetizeRTC.map { tailrtc_send_queue_ms($0) } ?? 0 }
+        guard queueMs > 0,
+              queueMs > Self.maxSendQueueMs(availableBps: stateLock.withLock { $0.availableBps }) else { return false }
+        if forceKeyFrame { armKeyFrame() }
+        statsLock.withLock { $0.framesSkipped += 1 }
+        notifyFrameDropped()
+        return true
+    }
+
     func pushVideoFrame(_ pixelBuffer: CVPixelBuffer, timestampNs: Int64, forceKeyFrame: Bool) {
         let width = Int32(CVPixelBufferGetWidth(pixelBuffer))
         let height = Int32(CVPixelBufferGetHeight(pixelBuffer))
         guard width > 0, height > 0 else { return }
+        guard !skipWhileQueueIsLong(forceKeyFrame: forceKeyFrame) else { return }
         let frameWideGamut = Self.isWideGamutPixelBuffer(pixelBuffer)
 
         let (session, oldEncoder, lowLatency, shouldForceKF, vtPtsNs, frameDurationNs, expectedFpsUpdate, settleActive): (VTCompressionSession?, OwnedVTEncoder?, Bool, Bool, Int64, Int64, Int?, Bool) = encodeLock.withLock {

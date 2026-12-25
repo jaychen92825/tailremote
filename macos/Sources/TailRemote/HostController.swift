@@ -29,6 +29,7 @@ final class HostController {
         hostBlank.hideFromCapture = { [weak self] in
             await self?.media.refreshCaptureExclusions() ?? true
         }
+        windows.paused = { [weak self] in self?.media.sessionCount == 0 }
         windows.isVirtualDisplay = { [weak self] id in
             self?.displays.resolve("virtual") == id
         }
@@ -54,6 +55,7 @@ final class HostController {
     /// Mac's screens to cover (only when the blackout setting is on).
     func refreshMainDisplay() {
         let count = media.sessionCount
+        let countChanged = count != lastSessionCount
         // A new viewer connecting ends an escape from the Mac's keyboard.
         if count > lastSessionCount { localEscape = false }
         lastSessionCount = count
@@ -61,8 +63,8 @@ final class HostController {
             cancelBackgroundHold()
             dropRestoreTask?.cancel()
             dropRestoreTask = nil
-        } else if media.takeBackgroundClose(), !localEscape, BackgroundHold.enabled {
-            startBackgroundHold(minutes: BackgroundHold.minutes)
+        } else if countChanged, !localEscape, BackgroundHold.enabled, let hold = holdTime(after: media.lastClose?.kind) {
+            startBackgroundHold(for: hold)
         }
         // Holding for a backgrounded phone: cover and main display stay.
         if backgroundHoldTask != nil { return }
@@ -86,12 +88,42 @@ final class HostController {
     /// back as the Disconnect button would.
     private(set) var backgroundHoldTask: Task<Void, Never>?
 
-    private func startBackgroundHold(minutes: Int) {
+    /// How long a viewer that is reconnecting is waited for. Setting up a
+    /// direct connection again can take longer than the 15 seconds a lost
+    /// connection gets.
+    static let reconnectHold: Duration = .seconds(60)
+
+    private func holdTime(after kind: MediaEngine.CloseKind?) -> Duration? {
+        switch kind {
+        case .background: return .seconds(BackgroundHold.minutes * 60)
+        case .replaced: return Self.reconnectHold
+        case .lost, .finished, nil: return nil
+        }
+    }
+
+    /// The viewer dropped its connection to make a new one. Its old connection
+    /// may have been noticed as closed a moment before it said so; then the
+    /// restores that started are called off here.
+    func replaceViewer(sessionID: String) {
+        guard !media.close(sessionID: sessionID, as: .replaced) else { return }
+        guard media.sessionCount == 0, backgroundHoldTask == nil, dropRestoreTask != nil, !localEscape,
+              media.lastClose?.sessionID == sessionID, BackgroundHold.enabled else { return }
+        dropRestoreTask?.cancel()
+        dropRestoreTask = nil
+        cancelDisplayRestore()
+        mainDisplay.cancelRevert()
+        hostBlank.cancelRelease()
+        startBackgroundHold(for: Self.reconnectHold)
+    }
+
+    private func startBackgroundHold(for time: Duration) {
         backgroundHoldTask?.cancel()
+        media.holdAwake = true
         backgroundHoldTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(minutes * 60))
+            try? await Task.sleep(for: time)
             guard let self, !Task.isCancelled else { return }
             self.backgroundHoldTask = nil
+            self.media.holdAwake = false
             guard self.media.sessionCount == 0 else { return }
             _ = await self.giveMacBack()
         }
@@ -100,6 +132,7 @@ final class HostController {
     private func cancelBackgroundHold() {
         backgroundHoldTask?.cancel()
         backgroundHoldTask = nil
+        media.holdAwake = false
     }
 
     /// Everything back now, after the last viewer is gone: main display and
@@ -194,7 +227,37 @@ final class HostController {
         guard let self else { return false }
         return await self.dropProbe.pasteAt(normX: normX, normY: normY, displayID: displayID)
     }
-    var deviceName: String { Host.current().localizedName ?? "Mac" }
+    /// The Mac's name, looked up at most once a minute: every status request
+    /// asks for it, and `Host.current()` also collects the Mac's addresses.
+    var deviceName: String {
+        if let known = knownName, known.at.duration(to: .now) < .seconds(60) { return known.name }
+        let name = Host.current().localizedName ?? "Mac"
+        knownName = (name, .now)
+        return name
+    }
+    private var knownName: (name: String, at: ContinuousClock.Instant)?
+
+    /// Whether a viewer is connected or changed something on this Mac that
+    /// isn't back yet.
+    var isInUse: Bool {
+        media.sessionCount > 0 || backgroundHoldTask != nil || dropRestoreTask != nil
+            || mainDisplay.switchedTo != nil || !windows.placements.isEmpty
+    }
+
+    /// Set once TailRemote is quitting: a viewer that reconnects by itself
+    /// must not switch the displays again while they are put back.
+    private(set) var quitting = false
+
+    /// Quitting: everything back where it was, as when the Mac is taken back
+    /// from its own keyboard. Without this the windows moved onto the virtual
+    /// display stayed wherever macOS put them when that display went away.
+    func putBackForQuit() async {
+        quitting = true
+        let mainWasSwitched = mainDisplay.switchedTo != nil
+        escapeFromMacKeyboard()
+        media.closeAll()
+        _ = await giveMacBack(mainWasSwitched: mainWasSwitched)
+    }
     var access: TSAccess?
     var peersDiscoverer: (@Sendable ([TSAccess.Node]) async throws -> [[String: Any]])?
     var networkError: String?
@@ -213,12 +276,16 @@ final class HostController {
         engine.onAllSessionsClosed = { [weak self] in
             // A backgrounded phone that went silent: keep everything as it
             // is until it comes back or the hold runs out.
-            if self?.backgroundHoldTask != nil { return }
-            // Nobody is looking at the target display any more.
-            self?.windows.setFollow(nil)
-            self?.windows.setAutoFit(displayKey: nil)
-            self?.scheduleDisplayRestore()
-            self?.scheduleDropRestore()
+            guard let self, self.backgroundHoldTask == nil else { return }
+            // Following and fitting pause while nobody watches (see
+            // PlatformWindows.paused) and end with the restore below, so a
+            // short drop doesn't silently turn them off.
+            if self.media.lastClose?.kind == .finished {
+                self.windows.setFollow(nil)
+                self.windows.setAutoFit(displayKey: nil)
+            }
+            self.scheduleDisplayRestore()
+            self.scheduleDropRestore()
         }
         engine.onSessionCountChanged = { [weak self] count in
             if count > 0 { self?.cancelDisplayRestore() }

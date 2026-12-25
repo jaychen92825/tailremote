@@ -480,6 +480,29 @@ static void run_nack_evicted_keyframe_scenario(void)
     tailrtc_get_stats(rtc, &st);
     CHECK(st.retransmitted_packets_sent == 0u);
 
+    /* The send queue is measured as the time it takes to leave: something
+       right after a large frame, nothing once the pacer has sent it. */
+    CHECK(tailrtc_send_queue_ms(NULL) == 0u);
+    enum { BIG = 200000 };
+    uint8_t *big = malloc(4 + BIG);
+    CHECK(big != NULL);
+    big[0] = 0; big[1] = (uint8_t)(BIG >> 16); big[2] = (uint8_t)(BIG >> 8); big[3] = (uint8_t)BIG;
+    big[4] = 0x41;
+    memset(big + 5, 0xCD, BIG - 1);
+    tailrtc_video_frame_t bf = pf;
+    bf.data = big;
+    bf.len = 4 + BIG;
+    bf.rtp_timestamp_90khz = 90000u * 100u;
+    CHECK(tailrtc_send_video_frame_ex(rtc, &bf) > 100);
+    uint32_t queue_ms = tailrtc_send_queue_ms(rtc);
+    CHECK(queue_ms > 0u && queue_ms < 5000u);
+    deadline = tailrtc_now_ms() + 5000ULL;
+    while (tailrtc_now_ms() < deadline && tailrtc_send_queue_ms(rtc) > 0u) {
+        test_usleep(5000);
+    }
+    CHECK(tailrtc_send_queue_ms(rtc) == 0u);
+    free(big);
+
     tailrtc_destroy(rtc);
     tailrtc_srtp_destroy(peer_srtp);
     tailrtc_dtls_destroy(peer_dtls);

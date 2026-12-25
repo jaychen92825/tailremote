@@ -380,8 +380,11 @@ final class AppUpdater {
                                         stageDir: staged.stageDir
                                     )
                                     helperLaunched = true
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
-                                        NSApp.terminate(nil)
+                                    // From a timer, not the main queue: while the app waits to put
+                                    // windows back (see applicationShouldTerminate), a main queue
+                                    // block that called terminate would keep that work from running.
+                                    Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { _ in
+                                        MainActor.assumeIsolated { NSApp.terminate(nil) }
                                     }
                                 } catch {
                                     self.state = .error(error.localizedDescription)

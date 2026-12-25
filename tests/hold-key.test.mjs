@@ -46,3 +46,26 @@ test('the button holds the key from finger down to finger up', () => {
   assert.equal(sent.length, 2);
   assert.ok(!classes.has('held'));
 });
+
+test('with press, the button uses that key press and lets go of it on lift', () => {
+  const handlers = {};
+  const button = {
+    addEventListener: (type, fn) => { (handlers[type] ||= []).push(fn); },
+    setAttribute() {},
+    classList: { add() {}, remove() {} },
+  };
+  const log = [];
+  installHoldKey(button, {
+    keyHold: () => log.push('hold'),
+    getCode: () => 'ArrowUp',
+    press: (code) => { log.push('down ' + code); return () => log.push('up'); },
+  });
+  const fire = (type, e = {}) => handlers[type].forEach((fn) => fn({ pointerId: 1, detail: 1, preventDefault() {}, stopPropagation() {}, ...e }));
+  fire('pointerdown');
+  fire('pointerup');
+  fire('click');
+  assert.deepEqual(log, ['down ArrowUp', 'up']);
+  // A screen reader's click, with no pointer.
+  fire('click', { detail: 0 });
+  assert.deepEqual(log, ['down ArrowUp', 'up', 'down ArrowUp', 'up']);
+});

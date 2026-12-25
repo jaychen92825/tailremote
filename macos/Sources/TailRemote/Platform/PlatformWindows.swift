@@ -866,6 +866,11 @@ final class PlatformWindows {
         if autoFit != nil { ensureFitWatch() }
     }
 
+    /// True while no viewer is connected: windows are left alone then, so
+    /// someone at the Mac doesn't have theirs pulled onto the phone's screen
+    /// while it is being held for a phone that is away.
+    var paused: () -> Bool = { false }
+
     private func fitTick() async {
         guard autoFit != nil || placements.values.contains(where: { $0.filled == true }) else {
             fitTimer?.invalidate()
@@ -875,7 +880,7 @@ final class PlatformWindows {
         }
         // Never TailRemote's own windows (its window or panel can be in front
         // on the virtual display after a display change).
-        guard !fitBusy, !followBusy, AXIsProcessTrusted(),
+        guard !paused(), !fitBusy, !followBusy, AXIsProcessTrusted(),
               let front = NSWorkspace.shared.frontmostApplication,
               !WindowAX.isOwnProcess(front.processIdentifier) else { return }
         let pid = front.processIdentifier
@@ -1191,7 +1196,7 @@ final class PlatformWindows {
     /// seen before, which takes focus right after a window of the same app
     /// that sits on the target display, follows it there.
     private func followTick() async {
-        guard let target = follow, !followBusy, AXIsProcessTrusted(),
+        guard let target = follow, !paused(), !followBusy, AXIsProcessTrusted(),
               let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
         followBusy = true

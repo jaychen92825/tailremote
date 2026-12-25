@@ -98,6 +98,7 @@ final class TailRTCSession {
         var width: Int = 0
         var height: Int = 0
         var framesEncoded: Int = 0
+        var framesSkipped: Int = 0
         var totalEncodeNs: UInt64 = 0
         var firstFrameUptimeNs: UInt64 = 0
         var lastFrameUptimeNs: UInt64 = 0
@@ -111,6 +112,8 @@ final class TailRTCSession {
         var pendingKeyFrame = false
         var keyFrameDropCount: Int = 0
         var cachedRttMs: Double = 0
+        /// What the bandwidth estimate last said the link can carry; 0 before the first one.
+        var availableBps = 0
         var targetBitrateBps: Int = 4_000_000
         var maxBitrateCapBps: Int = 25_000_000
         var fixedBenchmarkBitrateBps: Int?
@@ -306,13 +309,14 @@ final class TailRTCSession {
 
     private func refreshCachedRttFromIOThread() {
         // Invoked from on_target_bitrate on io_thread.
-        let rttMs: Double = packetizeLock.withLock {
-            guard let activeRTC = self.packetizeRTC else { return 0.0 }
+        let (rttMs, availableBps): (Double, Int) = packetizeLock.withLock {
+            guard let activeRTC = self.packetizeRTC else { return (0.0, 0) }
             var st = tailrtc_stats_t()
             tailrtc_get_stats(activeRTC, &st)
-            return st.rtt_ms
+            return (st.rtt_ms, Int(st.available_outgoing_bitrate_bps))
         }
         updateCachedRttMs(rttMs)
+        if availableBps > 0 { stateLock.withLock { $0.availableBps = availableBps } }
     }
 
     @MainActor
@@ -321,6 +325,13 @@ final class TailRTCSession {
         if now > lastInboundActivityNs {
             lastInboundActivityNs = now
         }
+    }
+
+    /// A key frame the viewer asked for over the data channel goes through the
+    /// same limit as the ones RTCP asks for: several at once on a slow link
+    /// only fill the queue they are meant to clear.
+    func requestKeyframeFromViewer() {
+        handleKeyframeRequestFromC()
     }
 
     private func handleKeyframeRequestFromC() {
@@ -758,6 +769,7 @@ final class TailRTCSession {
         ]
         if includeExtended {
             result["framesSent"] = Int(st.frames_sent)
+            result["framesSkipped"] = statsLock.withLock { $0.framesSkipped }
             result["keyFramesEncoded"] = Int(st.keyframes_sent)
             result["packetsSent"] = Int(st.packets_sent)
             result["bytesSent"] = Int(st.bytes_sent)

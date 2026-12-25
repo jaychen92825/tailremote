@@ -1,5 +1,6 @@
 import CTailRTC
 import Foundation
+import os
 
 /// Settings for remote access without Tailscale (native P2P). Off by default;
 /// the existing Tailscale, Direct Network and local paths don't use any of it.
@@ -40,7 +41,7 @@ enum RemoteSettings {
         return comps.url?.absoluteString
     }
 
-    /// Public STUN servers, tried in order. Free public servers have no SLA,
+    /// Public STUN servers, asked in this order (the later ones a moment after). Free public servers have no SLA,
     /// so the list is a setting ("host:port" strings).
     static var stunServers: [(host: String, port: UInt16)] {
         let raw = UserDefaults.standard.stringArray(forKey: stunKey) ?? ["stun.cloudflare.com:3478", "stun.l.google.com:19302"]
@@ -58,22 +59,28 @@ enum RemoteSettings {
 enum RemoteSTUN {
     private struct RTCRef: @unchecked Sendable { let rtc: OpaquePointer }
 
-    static func gatherPublicCandidate(_ rtc: OpaquePointer, timeoutMs: Int32 = 1500) async -> String? {
+    /// The server that answered last: asked first the next time, so a network
+    /// where one of them is blocked pays for finding out only once.
+    private static let lastGood = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+    static func gatherPublicCandidate(_ rtc: OpaquePointer, timeoutMs: Int32 = 2000) async -> String? {
         let ref = RTCRef(rtc: rtc)
-        let servers = RemoteSettings.stunServers
+        let known = lastGood.withLock { $0 }
+        let all = RemoteSettings.stunServers
+        let servers = all.filter { $0.host == known } + all.filter { $0.host != known }
         return await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
             DispatchQueue.global(qos: .userInitiated).async {
-                for server in servers {
-                    let capacity = 64
-                    var ip = [CChar](repeating: 0, count: capacity)
-                    var port: UInt16 = 0
-                    let rc = tailrtc_gather_srflx(ref.rtc, server.host, server.port, timeoutMs, &ip, capacity, &port)
-                    if rc == 0 {
-                        cont.resume(returning: String(cString: ip) + ":" + String(port))
-                        return
-                    }
-                }
-                cont.resume(returning: nil)
+                let capacity = 64
+                var ip = [CChar](repeating: 0, count: capacity)
+                var port: UInt16 = 0
+                var answered = 0
+                let names = servers.map { strdup($0.host) }
+                defer { names.forEach { free($0) } }
+                let list = zip(names, servers).map { tailrtc_stun_server_t(host: $0, port: $1.port) }
+                let rc = tailrtc_gather_srflx_any(ref.rtc, list, list.count, timeoutMs, &ip, capacity, &port, &answered)
+                guard rc == 0 else { return cont.resume(returning: nil) }
+                lastGood.withLock { $0 = servers[answered].host }
+                cont.resume(returning: String(cString: ip) + ":" + String(port))
             }
         }
     }

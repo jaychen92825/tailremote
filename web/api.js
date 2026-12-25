@@ -40,7 +40,38 @@ export function getClientId(storage) {
   return id;
 }
 
-export async function api(path, method = 'GET', body, { signal } = {}) {
+// A request that never answers (a link that died without closing) must not
+// leave the page waiting on it: reads give up after this long. Actions wait as
+// long as they need unless the caller sets a limit, since some take time on
+// the Mac (opening an app, installing the microphone with a password).
+const READ_TIMEOUT_MS = 12_000;
+
+/** Runs task(signal), giving up after ms; a caller's own abort passes through. */
+async function withTimeout(ms, signal, task) {
+  if (!ms) return task(signal);
+  const controller = new AbortController();
+  const forward = () => controller.abort(signal.reason);
+  if (signal?.aborted) forward();
+  else signal?.addEventListener('abort', forward, { once: true });
+  let timer;
+  const expired = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error(t('conn.lost'));
+      error.detail = `No answer in ${Math.round(ms / 1000)} s`;
+      error.timeout = true;
+      reject(error);
+      controller.abort(error);
+    }, ms);
+  });
+  try {
+    return await Promise.race([task(controller.signal), expired]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', forward);
+  }
+}
+
+export async function api(path, method = 'GET', body, { signal, timeoutMs = method === 'GET' ? READ_TIMEOUT_MS : 0 } = {}) {
   if (method === 'GET' && path === '/api/status' && body === undefined && window.__trInitialStatus) {
     const initial = window.__trInitialStatus;
     window.__trInitialStatus = null;
@@ -49,20 +80,22 @@ export async function api(path, method = 'GET', body, { signal } = {}) {
   let response;
   let text;
   try {
-    if (method === 'GET' && path === '/api/status' && body === undefined && window.__trStatusFetch) {
-      const prefetched = window.__trStatusFetch;
-      window.__trStatusFetch = null;
-      response = await prefetched;
-    } else {
-      response = await fetch(path, {
-        method,
-        cache: 'no-store',
-        headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal,
-      });
-    }
-    text = await response.text();
+    await withTimeout(timeoutMs, signal, async (requestSignal) => {
+      if (method === 'GET' && path === '/api/status' && body === undefined && window.__trStatusFetch) {
+        const prefetched = window.__trStatusFetch;
+        window.__trStatusFetch = null;
+        response = await prefetched;
+      } else {
+        response = await fetch(path, {
+          method,
+          cache: 'no-store',
+          headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: requestSignal,
+        });
+      }
+      text = await response.text();
+    });
   } catch (err) {
     if (err instanceof TypeError) {
       const error = new Error(t('conn.lost'));

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { installTouchInput } from '../web/input-touch.js';
 import { inputSender } from '../web/input-sender.js';
+import { noteDismissTap } from '../web/dismiss-tap.js';
 
 function target() {
   const listeners = new Map();
@@ -336,4 +337,27 @@ test('three fingers still move the picture when zoomed in, with the keyboard up,
     assert.deepEqual(f.keys, [], JSON.stringify(opts));
     assert.ok(f.pans.length > 0, JSON.stringify(opts));
   }
+});
+
+test('a touch that closed a menu does nothing on the Mac, second finger included', (t) => {
+  const f = fixture(t);
+  noteDismissTap({ pointerType: 'touch' });
+  f.start([100, 100]);
+  f.start([100, 100], [140, 100]);
+  f.move([100, 60], [140, 60]);
+  f.end([100, 60]);
+  f.end();
+  f.advance(1000);
+  assert.deepEqual(f.events, []);
+  // The next touch is an ordinary tap again.
+  f.start([100, 100]); f.end();
+  assert.deepEqual(buttons(f), [['down', 0], ['up', 0]]);
+});
+
+test('a menu closed by a tap elsewhere, not on the picture, leaves the next tap alone', (t) => {
+  const f = fixture(t);
+  noteDismissTap({ pointerType: 'touch' });
+  f.advance(400);
+  f.start([100, 100]); f.end();
+  assert.deepEqual(buttons(f), [['down', 0], ['up', 0]]);
 });

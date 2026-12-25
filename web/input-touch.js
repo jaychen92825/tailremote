@@ -1,3 +1,4 @@
+import { takeDismissTap } from './dismiss-tap.js';
 import { clearPendingWheel } from './input-sender.js';
 import { installSoftKeyboard } from './input-soft-keyboard.js';
 
@@ -363,7 +364,7 @@ export function installTouchInput({
       const stepY = inertiaVy * scale;
       if (inertiaKind === 'scroll') {
         if (Math.hypot(stepX, stepY) >= 0.05) {
-          send({ type: 'wheel', x: inertiaScrollX, y: inertiaScrollY, dx: -stepX * inertiaScrollScale, dy: -stepY * inertiaScrollScale, modifiers: modifiers() });
+          send({ type: 'wheel', touch: true, x: inertiaScrollX, y: inertiaScrollY, dx: -stepX * inertiaScrollScale, dy: -stepY * inertiaScrollScale, modifiers: modifiers() });
         }
       } else {
         const prevLeft = beforeFrame.left;
@@ -605,7 +606,7 @@ export function installTouchInput({
       } else if (g.kind === 'pinch' && g.pinchStartSpan > 0) {
         zoom.zoomAt(g.pinchStartScale * distance / g.pinchStartSpan, g.last, p, true);
       } else if (g.kind === 'scroll') {
-        send({ type: 'wheel', ...g.target, dx: -dx * g.scrollScale, dy: -dy * g.scrollScale, modifiers: modifiers() });
+        send({ type: 'wheel', touch: true, ...g.target, dx: -dx * g.scrollScale, dy: -dy * g.scrollScale, modifiers: modifiers() });
         trackVelocity(g, dx, dy);
       } else if (g.kind === 'pan') {
         zoom.panBy(dx, dy);
@@ -629,7 +630,7 @@ export function installTouchInput({
         }
       }
       if (g.kind === 'scroll') {
-        send({ type: 'wheel', ...g.target, dx: -dx * g.scrollScale, dy: -dy * g.scrollScale, modifiers: modifiers() });
+        send({ type: 'wheel', touch: true, ...g.target, dx: -dx * g.scrollScale, dy: -dy * g.scrollScale, modifiers: modifiers() });
         trackVelocity(g, dx, dy);
       } else if (g.kind === 'touchDrag') {
         const next = pointAt(p.x, p.y, true);
@@ -675,6 +676,7 @@ export function installTouchInput({
     gesture = null;
   }
 
+  let ignoring = false;
   stage.addEventListener(
     'touchstart',
     (event) => {
@@ -684,6 +686,10 @@ export function installTouchInput({
         renderCursor();
       }
       if (event.cancelable) event.preventDefault();
+      // This touch closed a menu or a panel: that is all it does, until every
+      // finger is up again.
+      if (takeDismissTap()) ignoring = true;
+      if (ignoring) return;
       // A touch on a fling that is still visibly moving only stops it (no
       // click). On its slow tail (under INERTIA_CATCH_SPEED, about the last
       // 0.4 s) the touch is a normal tap again: the remote picture lags, so
@@ -825,7 +831,7 @@ export function installTouchInput({
             clampCursorToViewport();
           }
         } else {
-          send({ type: 'wheel', ...state.pos, dx: -dx, dy: -dy, modifiers: modifiers() });
+          send({ type: 'wheel', touch: true, ...state.pos, dx: -dx, dy: -dy, modifiers: modifiers() });
           trackVelocity(g, dx, dy);
         }
         g.span = distance;
@@ -888,6 +894,7 @@ export function installTouchInput({
   stage.addEventListener(
     'touchend',
     (event) => {
+      if (!event.targetTouches.length) ignoring = false;
       if (!gesture) return;
       if (event.cancelable) event.preventDefault();
       stopEdgeAutoPan();
@@ -959,6 +966,7 @@ export function installTouchInput({
   );
 
   stage.addEventListener('touchcancel', () => {
+    ignoring = false;
     clearPendingTap();
     stopPanInertia();
     zoom.settle?.();

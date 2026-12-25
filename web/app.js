@@ -11,11 +11,12 @@ import { installTransfer } from './transfer.js';
 import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
 import { $, initOverlay } from './overlay.js';
-import { codecName, initSession } from './session.js';
+import { codecName, initSession, remoteIceServers } from './session.js';
 import { createWakeLock } from './wake-lock.js';
 import { installUnlock } from './unlock.js';
 import { installPwaViewport } from './pwa-viewport.js';
 import { createRemoteMic } from './mic.js';
+import { BACK_AGAIN_MS, createBackGuard, needsBackGuard } from './back-guard.js';
 
 function measureViewerHz() {
   return new Promise((resolve) => {
@@ -124,11 +125,19 @@ function startViewer() {
     };
   }
 
+  // Measuring takes up to 0.4 s and the answer hardly ever changes for a
+  // device: start with last time's, and measure again beside the connection.
+  const HZ_KEY = 'tailremote.viewerHz';
+  let knownHz = 0;
+  try { knownHz = Number(localStorage.getItem(HZ_KEY)); } catch {}
+  if ([60, 90, 120].includes(knownHz)) viewerHz = knownHz;
+  else knownHz = 0;
   const viewerHzReady = measureViewerHz().then((hz) => {
+    try { localStorage.setItem(HZ_KEY, String(hz)); } catch {}
     viewerHz = hz;
     if (display && prefs && !prefs.dataSaver) {
       const nextFps = streamMode(prefs).fps;
-      if (nextFps > prefs.fps) {
+      if (nextFps !== prefs.fps) {
         prefs.fps = nextFps;
         refreshBadges();
         const cur = getCurrent();
@@ -337,7 +346,7 @@ function startViewer() {
   async function load() {
     const generation = beginSelection();
     panels?.closePanel();
-    session.stopSession();
+    session.stopSession({ replace: true });
     display = null;
     syncCursorBaked();
     displaySwitcher?.refresh();
@@ -374,7 +383,7 @@ function startViewer() {
         return;
       }
       if (fellBackFromRoute) {
-        history.replaceState(null, '', '/display/' + encodeURIComponent(next.id));
+        history.replaceState(history.state, '', '/display/' + encodeURIComponent(next.id));
       }
       await selectDisplay(next, false, generation);
     } catch (error) {
@@ -391,7 +400,7 @@ function startViewer() {
 
   async function selectDisplay(next, push, generation = beginSelection(), matchViewer = true) {
     if (!isSelectionCurrent(generation)) return;
-    await viewerHzReady;
+    if (!knownHz) await viewerHzReady;
     if (!isSelectionCurrent(generation)) return;
     if (next.isVirtual && matchViewer && !phoneViewer) {
       const isWin = host.platform === 'windows';
@@ -433,8 +442,10 @@ function startViewer() {
     if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';
     localStorage.setItem('tailremote.lastDisplay', display.id);
     const path = '/display/' + encodeURIComponent(display.id);
-    if (push) history.pushState(null, '', path);
-    else if (location.pathname !== path) history.replaceState(null, '', path);
+    // Going back to the display before is for computers; on a phone or tablet
+    // back means leave (see back-guard.js), so no entry is added there.
+    if (push && !touchViewer) history.pushState(null, '', path);
+    else if (location.pathname !== path) history.replaceState(history.state, '', path);
     document.title =
       host.displays.length > 1
         ? host.name + ' · ' + display.name + ' · TailRemote'
@@ -490,7 +501,7 @@ function startViewer() {
         if (!isSelectionCurrent(generation)) return;
       }
     }
-    session.stopSession();
+    session.stopSession({ replace: true });
     // Touch mode on the virtual display: size it for this screen before the
     // stream starts. Started in parallel, a size change after connecting
     // meant a second connection and every window on the Mac laid out twice.
@@ -516,7 +527,7 @@ function startViewer() {
         } else {
           const fallback = status.displays.find((d) => d.primary) || status.displays[0];
           if (fallback) {
-            history.replaceState(null, '', '/display/' + encodeURIComponent(fallback.id));
+            history.replaceState(history.state, '', '/display/' + encodeURIComponent(fallback.id));
             await selectDisplay(fallback, false, beginSelection(), false);
           } else {
             panels?.closePanel();
@@ -699,6 +710,9 @@ function startViewer() {
     if (!getCurrent()) return;
     void session.disconnect();
   };
+  // Files can't go over the direct (no Tailscale) connection yet: no button
+  // that only leads to an error.
+  if (remoteIceServers().length) $('uploadButton').hidden = true;
   $('uploadButton').onclick = () => {
     if (!getCurrent()) return;
     $('uploadInput').click();
@@ -921,7 +935,18 @@ function startViewer() {
     }
   }
 
-  window.addEventListener('popstate', load);
+  const backGuard = needsBackGuard(touchViewer) ? createBackGuard({
+    isActive: () => Boolean(getCurrent()),
+    onFirstBack: () => {
+      if (display) history.replaceState(null, '', '/display/' + encodeURIComponent(display.id));
+      transfer?.showToast(t('nav.backAgain'), BACK_AGAIN_MS);
+    },
+  }) : null;
+  if (backGuard) document.addEventListener('pointerup', () => backGuard.arm(), { capture: true, passive: true });
+  window.addEventListener('popstate', (event) => {
+    if (backGuard?.onPopState(event)) return;
+    load();
+  });
   window.addEventListener('pagehide', () => {
     beginSelection();
     session.retireOnPageHide();

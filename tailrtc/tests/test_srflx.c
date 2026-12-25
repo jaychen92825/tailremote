@@ -5,6 +5,7 @@
 
 #include <pthread.h>
 #include <string.h>
+#include <time.h>
 
 static int g_server_sock = -1;
 static uint16_t g_server_port = 0;
@@ -121,6 +122,35 @@ int main(void)
     char peer[80] = "x";
     tailrtc_get_selected_peer(rtc, peer, sizeof(peer));
     CHECK(peer[0] == '\0');
+    /* Several servers: one that never answers (bound, but nobody reads it)
+     * and one that can't be looked up don't stop the one that does, and don't
+     * cost their full timeout. */
+    int silent = socket(AF_INET, SOCK_DGRAM, 0);
+    CHECK(silent >= 0);
+    struct sockaddr_in quiet;
+    memset(&quiet, 0, sizeof(quiet));
+    quiet.sin_family = AF_INET;
+    quiet.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    CHECK(bind(silent, (struct sockaddr *)&quiet, sizeof(quiet)) == 0);
+    len = sizeof(quiet);
+    CHECK(getsockname(silent, (struct sockaddr *)&quiet, &len) == 0);
+    CHECK(pthread_create(&thread, NULL, fake_stun, NULL) == 0);
+    tailrtc_stun_server_t servers[] = {
+        {"", 3478}, {"127.0.0.1", ntohs(quiet.sin_port)}, {"127.0.0.1", g_server_port}};
+    size_t answered = 99;
+    memset(ip, 0, sizeof(ip));
+    struct timespec before, after;
+    clock_gettime(CLOCK_MONOTONIC, &before);
+    CHECK(tailrtc_gather_srflx_any(rtc, servers, 3, 3000, ip, sizeof(ip), &port, &answered) == 0);
+    clock_gettime(CLOCK_MONOTONIC, &after);
+    CHECK(answered == 2);
+    CHECK(strcmp(ip, "203.0.113.7") == 0);
+    CHECK((after.tv_sec - before.tv_sec) * 1000 + (after.tv_nsec - before.tv_nsec) / 1000000 < 1500);
+    pthread_join(thread, NULL);
+    /* None answers: gives up at the time limit. */
+    CHECK(tailrtc_gather_srflx_any(rtc, &servers[1], 1, 200, NULL, 0, NULL, NULL) < 0);
+    CHECK(tailrtc_gather_srflx_any(rtc, NULL, 0, 200, NULL, 0, NULL, NULL) < 0);
+    close(silent);
     /* Bad input fails without touching the network. */
     CHECK(tailrtc_gather_srflx(rtc, "", 3478, 100, NULL, 0, NULL) < 0);
     tailrtc_destroy(rtc);

@@ -318,11 +318,16 @@ export function initOverlay({
     updatePollTimer = setTimeout(poll, 400);
   };
 
+  // Amber or red while the connection is slow or lost: on the handle at the
+  // top, or on the bar at the bottom (and its button when folded) where that
+  // has taken the handle's place.
   function setRevealNetState(state) {
-    const bar = $('revealBar');
-    if (!bar) return;
-    if (!state || state === 'ok') delete bar.dataset.net;
-    else bar.dataset.net = state;
+    for (const id of ['revealBar', 'dockBar', 'dockOpen']) {
+      const bar = $(id);
+      if (!bar) continue;
+      if (!state || state === 'ok') delete bar.dataset.net;
+      else bar.dataset.net = state;
+    }
   }
 
   function setRevealRelayState(path) {
@@ -343,6 +348,15 @@ export function initOverlay({
     weakNetSession = getCurrent() || null;
   };
 
+  // How often to ask the Mac for its side of the numbers. With the readout
+  // off they only say whether the path goes through a relay, which rarely
+  // changes.
+  const hostStatsEvery = () => {
+    const prefs = getPrefs();
+    if (!prefs?.hud) return 30000;
+    return prefs.hudDetail ? 2000 : 5000;
+  };
+
   const refreshHud = () => {
     clearInterval(hudTimer);
     hudPrev = null;
@@ -354,6 +368,7 @@ export function initOverlay({
       $('statsHudText').textContent = t('hud.connecting');
       $('statsHudDot').className = 'hudDot';
     }
+    let barLevel = 0;
     const sampleHud = async () => {
       if (document.visibilityState !== 'visible') return;
       const curSession = getCurrent();
@@ -393,7 +408,7 @@ export function initOverlay({
       }
       if (curSession.id) {
         const nowMs = Date.now();
-        if (hudPathSession !== curSession || nowMs - hudPathFetchedAt >= (getPrefs()?.hudDetail ? 2000 : 5000)) {
+        if (hudPathSession !== curSession || nowMs - hudPathFetchedAt >= hostStatsEvery()) {
           hudPathSession = curSession;
           hudPathFetchedAt = nowMs;
           api('/api/sessions/' + encodeURIComponent(curSession.id) + '/stats')
@@ -466,7 +481,12 @@ export function initOverlay({
             : (rtt !== null && rtt >= 120) || lossPct >= 1
               ? 'warn'
               : 'ok';
-        setRevealNetState(barState);
+        // The better of the last two readings: one lost packet in a second is
+        // ordinary on a phone connection and shouldn't flash the bar.
+        const levels = ['ok', 'warn', 'err'];
+        const level = levels.indexOf(barState);
+        setRevealNetState(levels[Math.min(level, barLevel)]);
+        barLevel = level;
         if (hasDelta && curSession.pc.connectionState === 'connected') {
           const prefs = getPrefs();
           const transfer = getTransfer?.();

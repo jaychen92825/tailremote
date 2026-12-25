@@ -88,8 +88,10 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     #endif
     private static let settleIntervalsMs = [28, 35, 45, 55, 65, 80, 95, 110, 120]
     private static let initialDropRetryDelayMs = 30
-    private static let postStopDropRetryDelayMs = 4
-    private static let maxDropRetries = 96
+    // About one try per frame, for up to four seconds: a skipped frame costs
+    // nothing to offer again, and the last picture must arrive in the end.
+    private static let postStopDropRetryDelayMs = 16
+    private static let maxDropRetries = 250
     private var awaitingFirstPicture = true
     private var forceNextKeyframe = false
     private var firstPictureBuffer: CVPixelBuffer?

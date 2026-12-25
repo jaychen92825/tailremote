@@ -174,6 +174,7 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
   let fastUntil = 0;
   let hideUntil = 0;
   const FRESH = 60000;
+  const IDLE_AFTER = 30000;
 
   function render() {
     const supported = getHost()?.platform === 'macos' && unlockSupported();
@@ -219,11 +220,20 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
       poll();
       // Every few seconds; every second for a while after an unlock, so the
       // button comes back quickly if the password didn't take.
+      // Rarely while nobody touches the screen: only watching needs no button.
       let tick = 0;
+      let touchedAt = Date.now();
+      globalThis.document?.addEventListener?.('pointerdown', () => {
+        // Back after a pause: look at once.
+        if (Date.now() - touchedAt > IDLE_AFTER) tick = -1;
+        touchedAt = Date.now();
+      }, { capture: true, passive: true });
       timer = setInterval(() => {
         tick += 1;
-        const fast = Date.now() < fastUntil;
-        if (!fast && tick % Math.max(1, Math.round(every / 1000)) !== 0) return;
+        const now = Date.now();
+        const fast = now < fastUntil;
+        const gap = now - touchedAt > IDLE_AFTER && !status?.locked && !status?.prompt ? every * 4 : every;
+        if (!fast && tick % Math.max(1, Math.round(gap / 1000)) !== 0) return;
         if (document.visibilityState === 'visible' && !busy) poll();
       }, 1000);
     } else if (!supported && timer) {

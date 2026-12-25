@@ -391,6 +391,20 @@ void tailrtc_handle_rtcp_packet(tailrtc_t *rtc, uint8_t *rx_buf, size_t len)
     }
 }
 
+uint32_t tailrtc_send_queue_ms(tailrtc_t *rtc)
+{
+    if (!rtc || !atomic_load_explicit(&rtc->connected, memory_order_acquire)) {
+        return 0;
+    }
+    uint32_t queued = tailrtc_slab_used(&rtc->tx_slab);
+    unsigned pacing_bps = atomic_load_explicit(&rtc->pacing_bps_now, memory_order_relaxed);
+    if (queued == 0 || pacing_bps == 0) {
+        return 0;
+    }
+    /* All packets of a frame but the last are full-sized. */
+    return (uint32_t)((uint64_t)queued * rtc->rtp_sender.max_payload * 8000ULL / pacing_bps);
+}
+
 /* Priority audio drain on io_thread before video pacing. */
 void tailrtc_drain_audio_ring(tailrtc_t *rtc)
 {
@@ -527,6 +541,7 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
     double pacing_bps = 2500000.0;
     double max_burst_bytes = 65536.0;
     refill_pacer_tokens(rtc, &pacing_bps, &max_burst_bytes);
+    atomic_store_explicit(&rtc->pacing_bps_now, (unsigned)pacing_bps, memory_order_relaxed);
     uint64_t now_us = tailrtc_now_us();
     int in_overuse = (rtc->bwe.bw_state == TAILRTC_BW_OVERUSE || rtc->bwe.rate_state == 2);
     if (is_path_actively_impaired(rtc)) {

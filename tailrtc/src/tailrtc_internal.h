@@ -606,6 +606,7 @@ struct tailrtc_s {
     _Atomic uint64_t last_kf_req_ms;
     _Atomic int slab_kf_pending;
     _Atomic int slab_oversized_stepdown;
+    atomic_uint pacing_bps_now; /* published by the IO thread for tailrtc_send_queue_ms */
 
     tailrtc_mutex_t stats_lock;
     uint64_t packets_sent;

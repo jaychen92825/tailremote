@@ -316,12 +316,44 @@ const EN_DICT = {
   "update.reconnectingSub": "Reconnecting automatically once the host restarts.",
   "update.completedToast": "Host updated to v{version}",
   "update.failed": "Host update failed.",
+  "key.up": "Up arrow",
+  "key.down": "Down arrow",
+  "key.left": "Left arrow",
+  "key.right": "Right arrow",
+  "key.delete": "Delete",
+  "key.copy": "Copy",
+  "key.paste": "Paste",
+  "key.lastApp": "Previous app",
+  "nav.backAgain": "Go back once more to leave.",
+  "error.vddMissing": "Virtual display isn't installed yet. Add it in TailRemote on Windows.",
+  "error.reverseControl": "Another device is already controlling this host.",
+  "error.request": "Request failed. Please try again.",
+  "error.upload": "File upload failed.",
+  "error.verify": "Could not verify the downloaded file. Please try again.",
+  "error.host": "The host could not complete the request. Please try again.",
+  "error.unexpected": "Host returned an unexpected response.",
 };
 
 // The upstream CDN doesn't yet carry these fork-only strings. Keep a small
 // built-in fallback so the mode selector is localized even with a cached pack.
 const TOUCH_MODE_DICT = {
   'zh-Hans': {
+    'key.up': '上方向键',
+    'key.down': '下方向键',
+    'key.left': '左方向键',
+    'key.right': '右方向键',
+    'key.delete': '向后删除',
+    'key.copy': '拷贝',
+    'key.paste': '粘贴',
+    'key.lastApp': '上一个 App',
+    'nav.backAgain': "再返回一次就离开",
+    'error.vddMissing': "还没有安装虚拟显示器，请在 Windows 上的 TailRemote 里添加。",
+    'error.reverseControl': "另一台设备正在控制这台电脑。",
+    'error.request': "请求没有成功，请再试一次。",
+    'error.upload': "文件上传失败。",
+    'error.verify': "下载的文件没有通过校验，请再试一次。",
+    'error.host': "对方电脑没能完成这个操作，请再试一次。",
+    'error.unexpected': "对方电脑返回了无法识别的内容。",
     'toolbar.touchMode': '触屏', 'toolbar.directMode': '直连', 'toolbar.inputModeAria': '输入模式：{mode}。轻点切换。',
     'apps.button': '应用', 'apps.title': '应用', 'apps.running': '运行中', 'apps.all': '全部',
     'toolbar.more': '更多', 'toolbar.upload': '传文件', 'toolbar.mic': '麦克风', 'toolbar.micTitle': '把这台设备的麦克风当作 Mac 的麦克风',
@@ -383,6 +415,22 @@ const TOUCH_MODE_DICT = {
     'apps.needsAccess': '请在 Mac 上为 TailRemote 打开辅助功能权限，才能移动窗口。',
   },
   'zh-Hant': {
+    'key.up': '上方向鍵',
+    'key.down': '下方向鍵',
+    'key.left': '左方向鍵',
+    'key.right': '右方向鍵',
+    'key.delete': '向後刪除',
+    'key.copy': '拷貝',
+    'key.paste': '貼上',
+    'key.lastApp': '上一個 App',
+    'nav.backAgain': "再返回一次就離開",
+    'error.vddMissing': "還沒有安裝虛擬顯示器，請在 Windows 上的 TailRemote 裡新增。",
+    'error.reverseControl': "另一台裝置正在控制這台電腦。",
+    'error.request': "請求沒有成功，請再試一次。",
+    'error.upload': "檔案上傳失敗。",
+    'error.verify': "下載的檔案沒有通過驗證，請再試一次。",
+    'error.host': "對方電腦沒能完成這個操作，請再試一次。",
+    'error.unexpected': "對方電腦傳回了無法辨識的內容。",
     'toolbar.touchMode': '觸控', 'toolbar.directMode': '直連', 'toolbar.inputModeAria': '輸入模式：{mode}。點一下切換。',
     'apps.button': '應用程式', 'apps.title': '應用程式', 'apps.running': '執行中', 'apps.all': '全部',
     'toolbar.more': '更多', 'toolbar.upload': '傳檔案', 'toolbar.mic': '麥克風', 'toolbar.micTitle': '把這台裝置的麥克風當作 Mac 的麥克風',
@@ -508,12 +556,13 @@ function writeCachedPack(lang, pack) {
   } catch {}
 }
 
-function resolveBaseUrl() {
+/** Where to get a language pack: the Mac itself, then (for hosts that don't carry the packs) the web. */
+function resolveBaseUrls() {
   const custom = typeof globalThis !== 'undefined' ? globalThis.__TAILREMOTE_I18N_BASE__ : null;
   if (typeof custom === 'string' && custom.trim()) {
-    return custom.trim().replace(/\/+$/, '');
+    return [custom.trim().replace(/\/+$/, '')];
   }
-  return DEFAULT_CDN_BASE;
+  return ['/i18n', DEFAULT_CDN_BASE];
 }
 
 function resolveTimeoutMs() {
@@ -525,10 +574,10 @@ function fetchPack(lang) {
   if (typeof fetch !== 'function') return Promise.resolve(null);
   const existing = inFlight.get(lang);
   if (existing) return existing;
-  const url = resolveBaseUrl() + '/' + encodeURIComponent(lang) + '.json?v=' + encodeURIComponent(I18N_VERSION);
-  const controller = typeof AbortController === 'function' ? new AbortController() : null;
-  let timer = null;
-  const promise = (async () => {
+  const fetchFrom = async (base) => {
+    const url = base + '/' + encodeURIComponent(lang) + '.json?v=' + encodeURIComponent(I18N_VERSION);
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
     try {
       if (controller) {
         timer = setTimeout(() => controller.abort(), resolveTimeoutMs());
@@ -540,6 +589,16 @@ function fetchPack(lang) {
       return null;
     } finally {
       if (timer !== null) clearTimeout(timer);
+    }
+  };
+  const promise = (async () => {
+    try {
+      for (const base of resolveBaseUrls()) {
+        const pack = await fetchFrom(base);
+        if (pack) return pack;
+      }
+      return null;
+    } finally {
       inFlight.delete(lang);
     }
   })();
@@ -704,24 +763,24 @@ export function initLanguage() {
 
 export function localizeError(raw, code, status) {
   if (code === 'vdd-not-installed') {
-    return "Virtual display isn't installed yet. Add it in TailRemote on Windows.";
+    return t('error.vddMissing');
   }
   if (code === 'reverse-control') {
-    return 'Another device is already controlling this host.';
+    return t('error.reverseControl');
   }
   if (code === 'session-locked') {
     return t('conn.sessionLocked');
   }
   const msg = typeof raw === 'string' ? raw.trim() : '';
-  if (!msg) return status ? 'Request failed. Please try again.' : 'File upload failed.';
+  if (!msg) return t(status ? 'error.request' : 'error.upload');
   if (/\bsha-?256\b/i.test(msg) || /\b[0-9a-f]{64}\b/i.test(msg)) {
-    return 'Could not verify the downloaded file. Please try again.';
+    return t('error.verify');
   }
   if (
     /\bhttp(?:\s+status(?:\s+code)?)?\s+\d{3}\b/i.test(msg) ||
     /\bstatus(?:\s+code)?\s*[:=]?\s*\d{3}\b/i.test(msg)
   ) {
-    return 'The host could not complete the request. Please try again.';
+    return t('error.host');
   }
   const cleaned = msg
     .replace(/\s*\(\s*(?:-?\d+|0x[0-9a-f]+)\s*\)/gi, '')
@@ -732,11 +791,11 @@ export function localizeError(raw, code, status) {
     /\b(?:coregraphics|cgerror|kcgerror|osstatus|hresult|nserror|nscocoaerrordomain|errno)\b/i.test(cleaned) ||
     /\b0x[0-9a-f]{4,}\b/i.test(cleaned)
   ) {
-    return 'The host could not complete the request. Please try again.';
+    return t('error.host');
   }
   return cleaned;
 }
 
 export function localizeUnexpectedResponse() {
-  return 'Host returned an unexpected response.';
+  return t('error.unexpected');
 }

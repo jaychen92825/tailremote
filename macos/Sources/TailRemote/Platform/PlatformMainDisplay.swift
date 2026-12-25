@@ -69,6 +69,12 @@ final class PlatformMainDisplay {
         }
     }
 
+    /// Calls off a switch back that is still waiting (the viewer is reconnecting).
+    func cancelRevert() {
+        revertTask?.cancel()
+        revertTask = nil
+    }
+
     private static func displays() -> [CGDirectDisplayID] {
         var count: UInt32 = 0
         guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }

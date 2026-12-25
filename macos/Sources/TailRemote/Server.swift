@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Darwin
 import Foundation
 import ImageIO
@@ -449,7 +450,15 @@ actor HostHTTPServer {
         if path == "/" || path.hasPrefix("/display/") {
             return ("index.html", "text/html; charset=utf-8")
         }
-        // The bundle ships flat, read-only web assets.
+        // The bundle ships flat, read-only web assets, plus the language packs
+        // in their own folder (/i18n/zh-Hans.json).
+        if path.hasPrefix("/i18n/") {
+            let pack = path.dropFirst("/i18n/".count)
+            let name = pack.dropLast(".json".count)
+            guard pack.hasSuffix(".json"), !name.isEmpty,
+                  name.allSatisfy({ $0 == "-" || ($0.isASCII && $0.isLetter) }) else { return nil }
+            return ("i18n/" + pack, "application/json")
+        }
         let file = String(path.dropFirst())
         guard !file.contains("/") else { return nil }
         switch (file as NSString).pathExtension {
@@ -461,6 +470,23 @@ actor HostHTTPServer {
         case "webp": return (file, "image/webp")
         default: return nil
         }
+    }
+
+    /// Names the web files this Mac serves right now: it changes whenever one
+    /// of them does (a new build). The remote page keeps the files it got
+    /// under this name and doesn't ask for them again on the next connect.
+    private nonisolated static func webVersion(at root: URL) -> String? {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
+        guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys)) else { return nil }
+        var lines: [String] = []
+        for case let file as URL in files {
+            guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+            let changed = values.contentModificationDate?.timeIntervalSince1970 ?? 0
+            lines.append("\(file.path.dropFirst(root.path.count)):\(values.fileSize ?? 0):\(changed)")
+        }
+        guard !lines.isEmpty else { return nil }
+        let digest = SHA256.hash(data: Data(lines.sorted().joined(separator: "\n").utf8))
+        return digest.prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
     private static func inlineStatusHTML(_ body: Data, statusJSON: Data) -> Data? {
@@ -536,7 +562,10 @@ actor HostHTTPServer {
            )),
            statusResp.status == 200,
            let inlined = Self.inlineStatusHTML(body, statusJSON: statusResp.body) {
-            return HostResponse(status: 200, type: resource.mime, body: inlined, extraHeaders: ["Cache-Control": "no-store"])
+            var headers = ["Cache-Control": "no-store"]
+            let root = webRoot
+            if let version = try? await HTTPFileIO.run({ Self.webVersion(at: root) }) { headers["X-TR-Web"] = version }
+            return HostResponse(status: 200, type: resource.mime, body: inlined, extraHeaders: headers)
         }
         return HostResponse(status: 200, type: resource.mime, body: body, extraHeaders: ["Cache-Control": "no-cache"])
     }
