@@ -420,6 +420,48 @@ export function installMobileUI({
       };
       kbView.append(b);
     }
+    // Long press on the switch: a readout of the numbers push up works from,
+    // so one screenshot shows where it goes wrong. Press again to hide.
+    let debugBox = null, debugTimer = 0, pressTimer = 0;
+    const pushNumbers = () => {
+      const vv = window.visualViewport;
+      const bar = keyBar.getBoundingClientRect?.();
+      const z = zoom?.pushDebug?.() || {};
+      const n = (v) => (v == null ? '-' : Math.round(v));
+      return [
+        'push: ' + z.result + '  mode ' + readKbView(),
+        'inner ' + n(window.innerWidth) + 'x' + n(window.innerHeight) + '  dpr ' + window.devicePixelRatio,
+        'vv h ' + n(vv?.height) + ' top ' + n(vv?.offsetTop) + ' scale ' + (vv?.scale ?? '-'),
+        'scrollY ' + n(window.scrollY) + '  keyBar ' + n(bar?.top) + '-' + n(bar?.bottom) + (keyBar.hidden ? ' hidden' : ''),
+        'stage ' + z.stage + '  fitLock ' + z.fitLock,
+        'frame ' + z.frameTop + '..' + z.frameBottom + ' (h ' + z.frameHeight + ')  target ' + z.pushBottom,
+        'inset ' + z.keyboardInset + ' margin ' + z.keyboardMargin + '  scale ' + z.scale + (z.userPanned ? '  moved' : ''),
+        'video ' + z.video + '  body ' + document.body.className,
+      ].join('\n');
+    };
+    const toggleDebug = () => {
+      if (debugBox) {
+        clearInterval(debugTimer);
+        debugBox.remove();
+        debugBox = null;
+        return;
+      }
+      debugBox = document.createElement('pre');
+      debugBox.id = 'kbDebug';
+      document.body.append(debugBox);
+      const tick = () => { if (debugBox) debugBox.textContent = pushNumbers(); };
+      tick();
+      debugTimer = setInterval(tick, 400);
+    };
+    kbView.addEventListener('pointerdown', () => {
+      clearTimeout(pressTimer);
+      pressTimer = setTimeout(toggleDebug, 700);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+      kbView.addEventListener(type, () => clearTimeout(pressTimer));
+    }
+    // Also from a computer over USB (Chrome DevTools console).
+    window.__tailremotePushNumbers = pushNumbers;
     $('viewer')?.append(kbView);
   }
   function syncKbView() {

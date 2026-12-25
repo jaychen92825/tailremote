@@ -254,7 +254,9 @@ function startViewer() {
       (window.innerWidth >= screen.width - 2 && window.innerHeight >= screen.availHeight - 2));
   const syncFullscreenButton = () => {
     const active = Boolean(document.fullscreenElement);
-    const hideFull = !document.fullscreenEnabled || isMacStandalone() || (!active && isOsFullscreen());
+    // Phones and tablets never showed it (the bottom bar's button style made
+    // it show again on 2.4.42+); the page there runs full screen as an app.
+    const hideFull = touchViewer || !document.fullscreenEnabled || isMacStandalone() || (!active && isOsFullscreen());
     setLabel('full', active ? t('toolbar.exitFullscreen') : t('toolbar.fullscreen'));
     $('full').dataset.fullscreen = String(active);
     $('full').hidden = hideFull;

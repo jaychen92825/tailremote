@@ -2877,3 +2877,25 @@ dialog .winRow.winTap:active { background: rgba(255, 255, 255, 0.08); }
 #dockBar #dockHold .holdKeyLabel {
   line-height: 1;
 }
+/* Browser full-screen button: not on phones and tablets (it slipped into the
+   bottom bar, whose button rule outranked the old hiding rule). */
+body.touch-mode #full,
+#dockBar #toolbar > #full {
+  display: none !important;
+}
+/* Push up readout (long press on the keyboard view switch). */
+#kbDebug {
+  position: fixed;
+  z-index: 50;
+  left: 6px;
+  top: max(6px, env(safe-area-inset-top));
+  max-width: calc(100vw - 12px);
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.78);
+  color: #a7f3d0;
+  font: 11px/1.35 ui-monospace, Menlo, monospace;
+  white-space: pre-wrap;
+  pointer-events: none;
+}

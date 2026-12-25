@@ -411,17 +411,24 @@ export function createZoom(stage, video) {
   // by exactly the room the keyboard (and the key bar) took, so what was at
   // its bottom edge now sits right on the keyboard's top edge and only the
   // top goes off the screen. Not after the user moved the picture.
+  let lastPush = 'never';
   function alignPushed() {
-    if (!fitLock || keyboardInset <= 0 || kbUserPanned || !frame || !viewport || scale > 1) return;
+    lastPush = !fitLock ? 'not push mode' : keyboardInset <= 0 ? 'no keyboard' : kbUserPanned ? 'moved by hand'
+      : !frame || !viewport ? 'no picture' : scale > 1 ? 'zoomed in' : '';
+    if (lastPush) return;
     // The key bar's (or keyboard's) real top edge when the page measured it;
     // the inset sum is only a fallback, since it missed bar parts it doesn't
     // count (the folded key bar, the safe area).
     const bottom = Number.isFinite(pushBottom) && pushBottom > viewport.top
       ? pushBottom : viewport.top + viewport.height - keyboardInset;
     const y = bottom - viewport.top - frame.height;
-    if (y >= 0) return;
+    if (y >= 0) {
+      lastPush = 'fits already';
+      return;
+    }
     autoKbShiftY = 0;
     place(scale, 0, 0, frame.left, viewport.top + y);
+    lastPush = Math.abs(frame.top + frame.height - bottom) < 1 ? 'aligned' : 'clamped';
   }
 
   function zoomAt(requested, anchor, target = anchor, elastic = false) {
@@ -505,6 +512,23 @@ export function createZoom(stage, video) {
     },
     zoomAt,
     setKeyboardInset,
+    // Numbers for the push-up readout (no user data in them).
+    pushDebug() {
+      return {
+        result: lastPush,
+        pushBottom,
+        keyboardInset: Math.round(keyboardInset),
+        keyboardMargin: Math.round(keyboardMargin),
+        fitLock: fitLock ? fitLock.width + 'x' + fitLock.height : null,
+        stage: viewport ? Math.round(viewport.top) + '+' + Math.round(viewport.height) + ' w' + Math.round(viewport.width) : null,
+        frameTop: frame ? Math.round(frame.top) : null,
+        frameBottom: frame ? Math.round(frame.top + frame.height) : null,
+        frameHeight: frame ? Math.round(frame.height) : null,
+        video: sourceWidth + 'x' + sourceHeight,
+        scale: Math.round(scale * 1000) / 1000,
+        userPanned: kbUserPanned,
+      };
+    },
     setPushBottom(clientY) {
       const next = Number.isFinite(clientY) ? Math.round(clientY) : null;
       if (next === pushBottom) return;

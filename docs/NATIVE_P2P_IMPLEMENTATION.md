@@ -846,6 +846,20 @@ to the home screen stays the user's swipe.
   go (`body.dock-kb`) and come back when the keyboard closes.
 - Stream mode buttons (Maxxing, Data Saver) get icons.
 
+### 2.4.53: browser full screen button; push up readout
+
+- The browser's full screen button (#full) showed at the left of the
+  bottom bar on phones: it was always hidden on touch screens by a plain
+  rule, which the bar's button rule (display: grid !important) outranked
+  from 2.4.42 on. It is hidden on touch screens again, in the page script
+  and with a stronger rule. It is not part of the bottom bar's design.
+- Push up readout: a long press on the keyboard view switch shows the
+  numbers push up works from (window and visual viewport sizes, key bar
+  edges, stage, picture top and bottom, target, and why it did or didn't
+  move: aligned / clamped / fits already / moved by hand / zoomed in).
+  `window.__tailremotePushNumbers()` gives the same text from a computer
+  over USB. No user data in it.
+
 ### 2.4.52: fixes from trying 2.4.51
 
 - Pin button showed in the bottom bar: 2.4.51 took it out of More, and the
