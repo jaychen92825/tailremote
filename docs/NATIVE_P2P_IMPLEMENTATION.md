@@ -847,6 +847,23 @@ to the home screen stays the user's swipe.
   go (`body.dock-kb`) and come back when the keyboard closes.
 - Stream mode buttons (Maxxing, Data Saver) get icons.
 
+### 2.4.58: taking the Mac back with the key combo brings the windows home
+
+Report (Jay, 2.4.57): after Control-Option-Command-Escape at the covered
+Mac, apps on the virtual display stayed there instead of coming to the
+MacBook's own screen. Two causes:
+- The key combo switches the main display back first (escape), then calls
+  `giveMacBack`, which only waited for macOS to settle the screens when the
+  main display was still switched, so on this path it didn't wait and
+  macOS's own rearranging undid the window moves. The combo now notes
+  whether the main display was switched before the escape and passes it in.
+- `restoreAll` only knows windows TailRemote moved. Windows an app opened
+  on the virtual display while it was the main display had no record and
+  stayed on a screen nobody sees. `giveMacBack` now also moves every regular
+  app window still on a virtual display into the middle of the main screen
+  (`evacuateVirtualDisplays`, made to fit, looked at twice), on every way of
+  giving the Mac back (key combo, Disconnect, a drop, the hold running out).
+
 ### 2.4.57: three-finger swipes; one-tap copy and paste
 
 - Three fingers on a Mac host, like the trackpad: swipe left or right

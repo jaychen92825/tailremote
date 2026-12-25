@@ -110,11 +110,14 @@ final class HostController {
     /// The virtual display keeps the size the phone fitted: only TailRemote
     /// shows it, and keeping it means the same phone connecting again needs
     /// no resize (nothing on it re-laid out) and its picture starts at once.
-    func giveMacBack() async -> Int {
+    /// `mainWasSwitched`: whether the main display was on the virtual display
+    /// before this, when a caller already switched it back (the key combo on
+    /// the Mac does that first); nil means look now.
+    func giveMacBack(mainWasSwitched: Bool? = nil) async -> Int {
         cancelBackgroundHold()
         dropRestoreTask?.cancel()
         dropRestoreTask = nil
-        let mainWasSwitched = mainDisplay.switchedTo != nil
+        let switched = mainWasSwitched ?? (mainDisplay.switchedTo != nil)
         escapeFromMacKeyboard()
         windows.setFollow(nil)
         windows.setAutoFit(displayKey: nil)
@@ -123,8 +126,17 @@ final class HostController {
         // The main display just moved back: let macOS finish rearranging the
         // screens (and the windows on them) before putting windows back, or
         // its own moves undo ours.
-        if mainWasSwitched { try? await Task.sleep(for: .milliseconds(800)) }
-        return await windows.restoreAll()
+        if switched { try? await Task.sleep(for: .milliseconds(800)) }
+        let restored = await windows.restoreAll()
+        // Windows with no record (opened on the virtual display while it was
+        // the main display, for one) would stay on a screen nobody sees.
+        var evacuated = await windows.evacuateVirtualDisplays()
+        if evacuated > 0 {
+            // macOS may still be settling the screens: look once more.
+            try? await Task.sleep(for: .milliseconds(600))
+            evacuated += await windows.evacuateVirtualDisplays()
+        }
+        return restored + evacuated
     }
 
     /// A connection that went silent without the page saying it went to the
@@ -164,13 +176,18 @@ final class HostController {
     /// moved by the app manager (see giveMacBack).
     func takeBackFromMacKeyboard() {
         media.broadcast("local-takeover")
+        // Noted before the escape switches the main display back, so
+        // giveMacBack still waits for macOS to settle the screens before it
+        // moves windows (before 2.4.58 it didn't, and macOS's own moves undid
+        // the restore).
+        let mainWasSwitched = mainDisplay.switchedTo != nil
         escapeFromMacKeyboard()
         Task { @MainActor [weak self] in
             // Give the notice a moment to leave before the sessions close.
             try? await Task.sleep(for: .milliseconds(300))
             guard let self else { return }
             self.media.closeAll()
-            _ = await self.giveMacBack()
+            _ = await self.giveMacBack(mainWasSwitched: mainWasSwitched)
         }
     }
     lazy var pasteAtAction: @MainActor (_ normX: Double, _ normY: Double, _ displayID: CGDirectDisplayID) async -> Bool = { [weak self] normX, normY, displayID in

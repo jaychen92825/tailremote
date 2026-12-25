@@ -1103,6 +1103,49 @@ final class PlatformWindows {
         return count
     }
 
+    /// Moves every app window still on a virtual display into the middle of
+    /// the Mac's main screen (made to fit), for when the phone is gone and
+    /// the Mac is taken back: windows that apps opened on the virtual display
+    /// while it was the main display, or that were never moved by TailRemote,
+    /// have no record to restore from and would otherwise stay on a screen
+    /// nobody can see. Only regular apps, never TailRemote's own windows.
+    /// Returns how many windows were moved.
+    func evacuateVirtualDisplays() async -> Int {
+        let main = CGMainDisplayID()
+        guard !isVirtualDisplay(main) else { return 0 }
+        let area = Self.usableArea(main)
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else { return 0 }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        var stranded: [(pid: pid_t, window: UInt32, frame: CGRect)] = []
+        for window in info where (window[kCGWindowLayer as String] as? Int) == 0 {
+            guard let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != ownPID,
+                  let id = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let boundsDict = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  frame.width >= 80, frame.height >= 60,
+                  let home = Self.displayID(containing: CGPoint(x: frame.midX, y: frame.midY)),
+                  isVirtualDisplay(home),
+                  NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular else { continue }
+            stranded.append((pid: pid, window: id, frame: frame))
+        }
+        var moved = 0
+        for item in stranded {
+            let size = CGSize(width: min(item.frame.width, area.width), height: min(item.frame.height, area.height))
+            let target = CGRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2,
+                                width: size.width, height: size.height).integral
+            let done: Bool = await background {
+                guard let element = WindowAX.element(pid: item.pid, window: item.window) else { return false }
+                WindowAX.setPosition(element, target.origin)
+                WindowAX.setSize(element, target.size)
+                WindowAX.setPosition(element, target.origin)
+                return true
+            }
+            if done { moved += 1 }
+        }
+        return moved
+    }
+
     /// Drops records of windows whose app has quit.
     func pruneQuitApps() {
         let alive = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
