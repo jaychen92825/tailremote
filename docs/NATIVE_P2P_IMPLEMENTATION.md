@@ -594,6 +594,23 @@ delete. On a remote page the viewer then tells the bootstrap page, which
 closes the direct link and shows the list of Macs. Dropped connections keep
 their grace periods.
 
+### Mini window and screen re-layout after coming back (2.4.32)
+
+Re-layout when the phone comes back from another app: after the page is
+frozen or its network stops, the Mac ends the session (7.5 s), then 3 s
+later put the virtual display back to its size before the phone fitted it,
+and 15 s later moved the main display (menu bar, Dock; macOS swaps the
+windows of the old and new main display) back to the Mac. On return the
+phone reconnected, fitted the virtual display again and the main display
+moved back: two resizes and two window swaps. Now a dropped connection keeps
+the virtual display's size (physical displays are still put back); the
+Disconnect button restores it. The 15 s main display grace is unchanged.
+
+Mini window: a toolbar button (More on phones) puts the picture in system
+picture-in-picture (standard API on Android Chrome, presentation mode on iOS
+Safari). While it plays the page is not frozen, so the session stays up.
+Automatic entry on leaving is desktop Chrome only (Chrome 134, top frame).
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

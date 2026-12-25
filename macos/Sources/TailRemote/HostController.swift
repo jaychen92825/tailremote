@@ -145,7 +145,13 @@ final class HostController {
             if let previous { await previous.value }
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled, self.restoreTaskID == id, self.media.sessionCount == 0 else { return }
-            await self.displays.restoreMatchedModes()
+            // A dropped connection (the phone went to another app, lost its
+            // network) puts physical displays back, but keeps the virtual
+            // display at the size the phone fitted: only TailRemote shows it,
+            // and changing it now meant resizing it twice (back, then to the
+            // phone again on return), with every window on it re-laid out.
+            // The viewer's Disconnect button restores it too.
+            self.displays.restorePhysicalModes()
         }
     }
 
