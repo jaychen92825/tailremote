@@ -742,6 +742,20 @@ buttons, as a row of icons. It is always shown there (the auto-hide no
 longer applies), More opens upwards, and it folds away with the bar. Other
 modes keep the toolbar at the top.
 
+### 2.4.42: one look for the bar, panels from the bottom, every touch mode
+
+- Everything in the bar (dock buttons, toolbar buttons, the bar's own
+  tools) is a 36 px rounded square, no border or shadow, 18 px line icon,
+  the same pressed look. The input mode button showed an empty box on
+  phones (its text label was hidden, and the phone rule hides its icon);
+  it now shows the current mode's icon. Arrange moved into More (Mac group)
+  to keep one row on small phones; a Done button shows in the bar while
+  arranging.
+- Panels (display, stream, apps, update) open upwards from the bar instead
+  of under the old top toolbar.
+- Mouse and direct modes use the same bar; in mouse mode the mouse buttons
+  sit on top of it. The touch fit still applies to touch screen mode only.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

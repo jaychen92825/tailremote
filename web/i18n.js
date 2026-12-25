@@ -74,6 +74,7 @@ const EN_DICT = {
   "toolbar.aria": "Desktop controls",
   "toolbar.pin": "Pin toolbar",
   "dock.bar": "Buttons",
+  "dock.done": "Done",
   "dock.arrange": "Arrange buttons",
   "dock.arrangeTitle": "Drag buttons out to keep them on the screen, or back into the bar",
   "dock.collapse": "Hide the button bar",

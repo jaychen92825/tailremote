@@ -1261,12 +1261,16 @@ body.view-mode {
   display: none;
 }
 /* Touch screen mode (dock-layout.js): a low bar at the bottom holds the dock
-   buttons; the picture (and the Mac display fitted to it) ends above it. The
-   bar folds away to a small handle, and buttons can be dragged out to stay on
-   the screen. */
+   buttons and the toolbar; the picture (and the Mac display fitted to it)
+   ends above it. The bar folds away to a small handle, and dock buttons can
+   be dragged out to stay on the screen.
+   Every control in the bar has the same look: a 36 px square with rounded
+   corners, no border, an 18 px line icon, and the same pressed state. */
 body {
   --dock-strip-pad: max(4px, calc(env(safe-area-inset-bottom) - 14px));
-  --dock-bar-height: 42px;
+  --dock-bar-height: 44px;
+  --dock-item: 36px;
+  --dock-icon: 18px;
 }
 body.dock-strip #stage {
   bottom: calc(var(--dock-strip-pad) + var(--dock-bar-height));
@@ -1279,11 +1283,11 @@ body.dock-strip #stage {
   bottom: 0;
   height: calc(var(--dock-strip-pad) + var(--dock-bar-height));
   box-sizing: border-box;
-  padding: 4px 84px var(--dock-strip-pad) 8px;
+  padding: 4px 8px var(--dock-strip-pad);
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   background: #0c0c0f;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   transition: opacity 0.18s ease;
@@ -1296,29 +1300,48 @@ body.dock-strip #stage {
   opacity: 0;
   pointer-events: none;
 }
-#dockBarSlots {
+#dockBar.dock-hidden *,
+#dockBar.dock-hidden #toolbar,
+#dockBar.dock-hidden #toolbar * {
+  pointer-events: none !important;
+}
+#dockBarSlots,
+#dockBar .dockTools {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 34px;
+  gap: 4px;
+  flex: none;
 }
 #dockBarSlots:empty {
   display: none;
 }
-/* The top toolbar inside the bar: a plain row of icons, always shown (the
-   bar itself folds away), with More opening upwards. */
+/* Thin dividers between the dock buttons, the toolbar and the bar's own tools. */
+#dockBar #toolbar,
+#dockBar .dockTools {
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  padding-left: 4px;
+}
+#dockBarSlots:empty + #toolbar {
+  border-left: 0;
+  padding-left: 0;
+}
+/* The toolbar inside the bar: a plain row, always shown (the bar itself
+   folds away), with More opening upwards. */
 #dockBar #toolbar {
   position: static;
   transform: none !important;
   opacity: 1 !important;
   pointer-events: auto !important;
   max-width: none;
-  padding: 0;
-  gap: 2px;
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-right: 0;
+  gap: 4px;
+  flex: none;
   background: none;
-  border: 0;
-  border-left: 1px solid rgba(255, 255, 255, 0.1);
-  padding-left: 6px;
+  border-top: 0;
+  border-right: 0;
+  border-bottom: 0;
   border-radius: 0;
   box-shadow: none;
   -webkit-backdrop-filter: none;
@@ -1327,79 +1350,117 @@ body.dock-strip #stage {
 #dockBar #toolbar > * {
   opacity: 1 !important;
 }
-#dockBar #toolbar > button,
-#dockBar #toolbar #moreButton {
-  height: 34px;
-  padding: 0 9px;
-}
+#dockBar #displaySwitcher,
+#dockBar #toolbar .divider,
 #dockBar #toolbar > button .btnLabel,
 #dockBar #toolbar #moreButton .btnLabel,
-#dockBar #displaySwitcher {
+#dockBar #toolbar .badgeDot {
   display: none !important;
 }
 #dockBar #moreMenu {
   top: auto;
   bottom: calc(100% + 10px);
 }
-#dockBar.dock-hidden #toolbar,
-#dockBar.dock-hidden #toolbar * {
-  pointer-events: none !important;
-}
 body.dock-strip #revealBar {
   display: none;
 }
-#dockBar .dockTools {
-  position: absolute;
-  top: 4px;
-  right: 8px;
-  display: flex;
-  gap: 4px;
-}
-#dockBar .dockTool,
-#dockOpen {
-  display: grid;
+/* One button style for everything in the bar. */
+#dockBar .dock-in-bar,
+#dockBar #toolbar > button,
+#dockBar #toolbar #moreButton,
+#dockBar .dockTools .dockTool {
+  position: static !important;
+  transform: none !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  flex: none;
+  display: grid !important;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.04);
-  color: rgba(244, 244, 245, 0.7);
-  touch-action: none;
+  width: var(--dock-item) !important;
+  height: var(--dock-item) !important;
+  min-width: 0;
+  padding: 0 !important;
+  margin: 0;
+  border: 0 !important;
+  border-radius: 10px !important;
+  background: transparent !important;
+  color: rgba(244, 244, 245, 0.86) !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  font: 600 12px/1 -apple-system, system-ui, sans-serif;
 }
-#dockBar .dockTool[aria-pressed='true'] {
-  background: rgba(59, 130, 246, 0.42);
-  border-color: rgba(96, 165, 250, 0.75);
-  color: #fff;
+#dockBar .dock-in-bar[hidden],
+#dockBar #toolbar > button[hidden],
+#dockBar .dockTools .dockTool[hidden] {
+  display: none !important;
+}
+#dockBar .dock-in-bar .icon,
+#dockBar #toolbar > button .icon,
+#dockBar #toolbar #moreButton .icon,
+#dockBar .dockTools .dockTool .icon {
+  width: var(--dock-icon);
+  height: var(--dock-icon);
+  opacity: 1;
+}
+/* The input mode button shows the icon of the current mode (no text). */
+#dockBar #toolbar #mouseButton .icon { display: none !important; }
+#dockBar #toolbar #mouseButton[data-input-mode='mouse'] .inputMouseIcon,
+#dockBar #toolbar #mouseButton[data-input-mode='touchscreen'] .inputTouchIcon,
+#dockBar #toolbar #mouseButton[data-input-mode='direct'] .inputDirectIcon { display: block !important; }
+/* Same pressed and active look for all. */
+#dockBar .dock-in-bar:active,
+#dockBar #toolbar > button:active,
+#dockBar #toolbar #moreButton:active,
+#dockBar .dockTools .dockTool:active,
+#dockBar #toolbar button[aria-expanded='true'] {
+  background: rgba(255, 255, 255, 0.14) !important;
+}
+#dockBar .dockTools .dockTool[aria-pressed='true'],
+#dockBar #dockKeyboard.temp-mouse,
+#dockBar #dockHold.held {
+  background: rgba(59, 130, 246, 0.4) !important;
+  color: #fff !important;
+}
+/* An update waiting: the same button, tinted green. */
+#dockBar #toolbar #updateButton {
+  color: #86efac !important;
+  background: rgba(34, 197, 94, 0.16) !important;
+}
+#dockBar #dockArrangeDone {
+  width: auto !important;
+  padding: 0 10px !important;
+  font-size: 13px;
+  color: #93c5fd !important;
 }
 #dockOpen {
   position: absolute;
   z-index: 2;
   left: 50%;
   bottom: calc(var(--dock-strip-pad) + 2px);
+  display: grid;
+  place-items: center;
   width: 48px;
   height: 22px;
+  padding: 0;
   transform: translateX(-50%);
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
   background: rgba(18, 18, 22, 0.44);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
-  border-color: rgba(255, 255, 255, 0.22);
+  color: rgba(244, 244, 245, 0.86);
+  touch-action: none;
+}
+#dockOpen .icon {
+  width: 16px;
+  height: 16px;
 }
 #dockOpen[hidden] {
   display: none;
 }
-/* A dock button inside the bar: smaller, in the row. */
-#dockBar .dock-in-bar {
-  position: static !important;
-  transform: none !important;
-  opacity: 1 !important;
-  pointer-events: auto !important;
-  width: 34px;
-  height: 34px;
-  box-shadow: none;
-}
-/* A dock button kept on the screen where it was dropped. */
+/* A dock button kept on the screen where it was dropped: the round floating
+   look it has outside the bar. */
 .dock-floating {
   position: absolute !important;
   left: var(--fx, 0px) !important;
@@ -1416,8 +1477,28 @@ body.dock-strip #revealBar {
   transition: none !important;
   z-index: 5;
 }
-#dockBar.dock-hidden .dock-in-bar {
-  pointer-events: none !important;
+/* Panels that hung under the top toolbar open upwards from the bar. */
+body.dock-strip dialog {
+  top: auto;
+  bottom: calc(var(--dock-strip-pad) + var(--dock-bar-height) + 10px);
+  max-height: calc(100dvh - var(--dock-strip-pad) - var(--dock-bar-height) - 22px - env(safe-area-inset-top));
+}
+body.dock-strip dialog[open] {
+  transform-origin: center bottom;
+}
+body.dock-strip dialog[data-kind='apps'][open],
+body.dock-strip:has(#toolbar.collapsed) dialog[data-kind='apps'][open] {
+  top: auto;
+  max-height: calc(100dvh - var(--dock-strip-pad) - var(--dock-bar-height) - 22px - env(safe-area-inset-top));
+}
+/* Mouse mode: the mouse buttons sit on top of the bar. */
+body.dock-strip #mouseDock {
+  bottom: calc(var(--dock-strip-pad) + var(--dock-bar-height));
+  height: 84px;
+  padding-bottom: 8px;
+}
+body.touch-mode.dock-strip #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transferStack {
+  bottom: calc(var(--dock-strip-pad) + var(--dock-bar-height) + 92px);
 }
 body.dock-arrange .dock-managed {
   outline: 2px dashed rgba(96, 165, 250, 0.85);

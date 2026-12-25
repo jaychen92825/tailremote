@@ -42,7 +42,7 @@ export function dropPlacement({ x, y, viewer, barTop, size = BUTTON_SIZE }) {
 }
 
 export function installDockLayout({
-  viewer, bar, slots, arrangeButton, collapseButton, openButton, buttons, toolbar,
+  viewer, bar, slots, arrangeButton, doneButton, collapseButton, openButton, buttons, toolbar,
   onStripChange = () => {}, showToast = () => {}, t = (k) => k, storage,
 }) {
   const managed = buttons.filter(Boolean);
@@ -70,6 +70,7 @@ export function installDockLayout({
   function render() {
     const collapsed = active && layout.collapsed;
     bar.hidden = !active || collapsed;
+    if (arrangeButton) arrangeButton.hidden = !active;
     if (openButton) openButton.hidden = !active || !collapsed;
     for (const button of managed) {
       setClass(button, 'dock-managed', active);
@@ -115,14 +116,18 @@ export function installDockLayout({
     arranging = on;
     setClass(body, 'dock-arrange', on);
     arrangeButton?.setAttribute('aria-pressed', String(on));
+    if (doneButton) doneButton.hidden = !on;
+    if (collapseButton) collapseButton.hidden = on;
     if (on) showToast(t('dock.arrangeHint'), 5000);
   }
 
   function save() { writeDockLayout(layout, storage); }
 
-  arrangeButton?.addEventListener('click', (e) => {
+  // (It sits in the More menu, which closes on the same click.)
+  arrangeButton?.addEventListener('click', () => setArranging(!arranging));
+  doneButton?.addEventListener('click', (e) => {
     e.stopPropagation();
-    setArranging(!arranging);
+    setArranging(false);
   });
   collapseButton?.addEventListener('click', (e) => {
     e.stopPropagation();

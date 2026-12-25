@@ -96,6 +96,7 @@ export function installMobileUI({
     bar: $('dockBar'),
     slots: $('dockBarSlots'),
     arrangeButton: $('dockArrange'),
+    doneButton: $('dockArrangeDone'),
     collapseButton: $('dockCollapse'),
     openButton: $('dockOpen'),
     buttons: [dockKeyboard, dockApps, dockHold],
@@ -118,7 +119,8 @@ export function installMobileUI({
     const prefs = getPrefs();
     if (!prefs) return;
     const mode = ['mouse', 'touchscreen', 'direct'].includes(prefs.touch) ? prefs.touch : 'mouse';
-    dock.setActive(mode === 'touchscreen');
+    // Every touch mode uses the bottom bar (mouse mode's buttons sit above it).
+    dock.setActive(true);
     if (mode === 'mouse') tempMouse.on = false;
     const mouseOn = mode === 'mouse' || tempMouse.on;
     const kbOpen = !keyBar.hidden;
@@ -683,7 +685,7 @@ export function installMobileUI({
     const groups = [
       { label: 'toolbar.group.view', ids: ['qualityButton', 'sound', 'pipButton'] },
       { label: 'toolbar.group.input', ids: ['keyBarToggle', 'micButton', 'uploadButton'] },
-      { label: 'toolbar.group.mac', ids: ['unlockButton', 'pinBarButton'] },
+      { label: 'toolbar.group.mac', ids: ['unlockButton', 'pinBarButton', 'dockArrange'] },
       { label: '', ids: ['disconnectButton'], className: 'moreDanger' },
     ];
     const sections = [];
