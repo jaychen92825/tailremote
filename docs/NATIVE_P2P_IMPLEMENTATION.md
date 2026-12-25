@@ -805,6 +805,18 @@ already replace each other (one dialog).
   goes off the screen, kept with the text cursor above the keyboard.
   Remembered in `tailremote.kbView`.
 
+### 2.4.48: switching apps on the virtual display
+
+Why an app switch still resized things: per-app widening. An app that
+won't get as narrow as the phone's screen (Claude, some Electron apps)
+gets a wider mode of the virtual display while it is in front, and the
+display goes back to the base size when another app comes to the front.
+Each switch to or from such an app is a display mode change, so the
+picture on the phone rescales and the window is fitted again. Switching
+between apps that fit changes no mode. Also, a window that already filled
+the screen was placed again (same frame) on every switch; that is skipped
+now (`fitOnDisplay`, not `prepare`).
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

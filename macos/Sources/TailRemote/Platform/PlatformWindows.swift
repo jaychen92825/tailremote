@@ -755,6 +755,21 @@ final class PlatformWindows {
             }
         }
         let firstArea = area
+        // Switching back to a window that already fills the screen (the
+        // common case on the virtual display): leave it as it is, so bringing
+        // it to the front is all that happens.
+        if !prepare, fill {
+            let current: CGRect? = await background {
+                WindowAX.element(pid: pid, window: window).flatMap { WindowAX.frame($0) }
+            }
+            if let current, WindowAX.matches(current, firstArea, tolerance: 4) {
+                if onVirtual {
+                    fittedWindow = key
+                    fitted = (key: key, area: firstArea, frame: current, at: ProcessInfo.processInfo.systemUptime, retries: 0)
+                }
+                return current
+            }
+        }
         var placed: CGRect? = await background {
             guard let element = WindowAX.element(pid: pid, window: window) else { return nil }
             if prepare {
