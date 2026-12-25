@@ -287,6 +287,8 @@ function startViewer() {
 
   let hasPlayedFirstFrame = false;
   let initialHideUntil = 0;
+  // Touch screens keep the toolbar in the bottom bar: no pin button there.
+  if (touchViewer) $('pinBarButton').hidden = true;
   let toolbarPinned = localStorage.getItem('tailremote.pinBar') === '1';
   function refreshPin() {
     const btn = $('pinBarButton');

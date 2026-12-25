@@ -527,6 +527,16 @@ export function installMobileUI({
       zoom?.setFitLock?.(null);
     }
     zoom?.setKeyboardInset?.(inset, input.getAnchorClientY?.(), rowMargin);
+    // Push up: the picture's bottom goes right onto the top edge of what
+    // covers it, measured: the key bar (open or folded), or the keyboard.
+    if (!keyBar.hidden && readKbView() === 'push') {
+      const barTop = keyBar.getBoundingClientRect?.().top;
+      const vv = window.visualViewport;
+      const kbTop = vv ? vv.offsetTop + vv.height : window.innerHeight;
+      zoom?.setPushBottom?.(barTop > 0 ? Math.min(barTop, kbTop) : kbTop);
+    } else {
+      zoom?.setPushBottom?.(null);
+    }
   }
   if (touchViewer) {
     window.addEventListener('resize', syncKeyBarPosition);

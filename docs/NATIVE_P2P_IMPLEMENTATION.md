@@ -846,6 +846,20 @@ to the home screen stays the user's swipe.
   go (`body.dock-kb`) and come back when the keyboard closes.
 - Stream mode buttons (Maxxing, Data Saver) get icons.
 
+### 2.4.52: fixes from trying 2.4.51
+
+- Pin button showed in the bottom bar: 2.4.51 took it out of More, and the
+  phone was most likely still using its old copy of style.css, which had
+  no rule to hide it. The button is now hidden by the page script on touch
+  screens, and the Mac sends the page files with `Cache-Control: no-cache`
+  so a phone checks for a new copy each time instead of mixing old and new
+  files (Server.swift, both the direct and the tunnelled path).
+- Push up: the picture's bottom goes onto the measured top edge of the key
+  bar (open or folded) or the keyboard (`setPushBottom`), not the sum of
+  insets, which missed the folded key bar.
+- Display menu rows carry the same kind icon as the display button.
+- Bottom bar: every button and group is centred on one line.
+
 ### 2.4.51: fixes from trying 2.4.50
 
 - Push up now moves the picture up by exactly the keyboard's (and key

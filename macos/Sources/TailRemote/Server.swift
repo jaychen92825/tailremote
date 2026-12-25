@@ -538,7 +538,7 @@ actor HostHTTPServer {
            let inlined = Self.inlineStatusHTML(body, statusJSON: statusResp.body) {
             return HostResponse(status: 200, type: resource.mime, body: inlined, extraHeaders: ["Cache-Control": "no-store"])
         }
-        return HostResponse(status: 200, type: resource.mime, body: body)
+        return HostResponse(status: 200, type: resource.mime, body: body, extraHeaders: ["Cache-Control": "no-cache"])
     }
 
     func response(to request: HTTPRequest, local: Bool, direct: Bool, origin: String, clientIP: String?, hostHeader: String?, inlineStatus: Bool = true) async -> HostResponse {
@@ -602,7 +602,10 @@ actor HostHTTPServer {
                let inlined = Self.inlineStatusHTML(body, statusJSON: statusResp.body) {
                 return HostResponse(status: 200, type: resource.mime, body: inlined, extraHeaders: ["Cache-Control": "no-store"])
             }
-            return HostResponse(status: 200, type: resource.mime, body: body)
+            // A new build's pages must not mix with the phone's copies of the
+            // old ones (the browser kept old style or script files): check
+            // every time.
+            return HostResponse(status: 200, type: resource.mime, body: body, extraHeaders: ["Cache-Control": "no-cache"])
         }
         if resource.file == "icon-180.png", let png = appleTouchIconProvider?() ?? Self.cachedAppleTouchIconPNG {
             return HostResponse(status: 200, type: "image/png", body: png, extraHeaders: [

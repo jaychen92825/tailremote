@@ -34,7 +34,8 @@ export function createZoom(stage, video) {
     // While the soft keyboard is up in "push up" mode: the stage size from
     // before it opened, so the picture keeps its width (its top goes off
     // the screen) instead of shrinking into the smaller stage.
-    fitLock = null;
+    fitLock = null,
+    pushBottom = null;
 
   const toolbarEl = typeof document !== 'undefined' ? document.getElementById('toolbar') : null;
   const mouseDockEl = typeof document !== 'undefined' ? document.getElementById('mouseDock') : null;
@@ -412,7 +413,12 @@ export function createZoom(stage, video) {
   // top goes off the screen. Not after the user moved the picture.
   function alignPushed() {
     if (!fitLock || keyboardInset <= 0 || kbUserPanned || !frame || !viewport || scale > 1) return;
-    const y = viewport.height - keyboardInset - frame.height;
+    // The key bar's (or keyboard's) real top edge when the page measured it;
+    // the inset sum is only a fallback, since it missed bar parts it doesn't
+    // count (the folded key bar, the safe area).
+    const bottom = Number.isFinite(pushBottom) && pushBottom > viewport.top
+      ? pushBottom : viewport.top + viewport.height - keyboardInset;
+    const y = bottom - viewport.top - frame.height;
     if (y >= 0) return;
     autoKbShiftY = 0;
     place(scale, 0, 0, frame.left, viewport.top + y);
@@ -499,6 +505,12 @@ export function createZoom(stage, video) {
     },
     zoomAt,
     setKeyboardInset,
+    setPushBottom(clientY) {
+      const next = Number.isFinite(clientY) ? Math.round(clientY) : null;
+      if (next === pushBottom) return;
+      pushBottom = next;
+      alignPushed();
+    },
     setFitLock(size) {
       const next = size && size.width > 0 && size.height > 0
         ? { width: Math.round(size.width), height: Math.round(size.height) } : null;

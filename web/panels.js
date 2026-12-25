@@ -267,6 +267,13 @@ export function installPanels({
           el('span', d.name, 'rowTitle'),
           el('span', formatDisplayMeta(d), 'rowMeta'),
         );
+        // The same icon as the display button: built-in, external or virtual.
+        const kind = d.isVirtual ? 'Virtual' : (d.builtIn ? 'Builtin' : 'External');
+        const kindIcon = $('displayButton')?.querySelector?.('.disp' + kind + 'Icon')?.cloneNode?.(true);
+        if (kindIcon) {
+          kindIcon.setAttribute('class', 'rowKindIcon');
+          main.append(kindIcon);
+        }
         main.append(info);
         main.onclick = () => {
           if (d.id === getDisplay()?.id) return;

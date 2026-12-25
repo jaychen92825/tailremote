@@ -2838,3 +2838,42 @@ dialog .appManagerFoot .appClose { width: 34px !important; height: 34px !importa
 /* App manager: a whole window row is the button. */
 dialog .winRow.winTap { width: 100%; text-align: left; padding: 0 4px; margin: 0; border-radius: 0; border-left: 0; border-right: 0; border-bottom: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 dialog .winRow.winTap:active { background: rgba(255, 255, 255, 0.08); }
+/* Display menu: each screen gets its kind's icon, like the display button. */
+.displayRowMain .rowKindIcon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-right: 10px;
+  color: rgba(244, 244, 245, 0.78);
+}
+.displayRow.active .displayRowMain .rowKindIcon { color: #93c5fd; }
+/* Bottom bar: every button, and every group of buttons, sits on one line,
+   centred in the bar's row. */
+#dockBar {
+  align-items: center;
+  padding-top: 0;
+  padding-bottom: var(--dock-strip-pad);
+}
+#dockBarSlots {
+  top: 0;
+  height: var(--dock-bar-height);
+  align-items: center;
+}
+#dockBar #moreWrap,
+#dockBar .dockTools {
+  display: flex !important;
+  align-items: center;
+  height: var(--dock-item);
+  margin-top: 0;
+  margin-bottom: 0;
+}
+#dockBar .dock-in-bar .icon,
+#dockBar #toolbar > button .icon,
+#dockBar #toolbar #moreButton .icon,
+#dockBar .dockTools .dockTool .icon {
+  margin: 0 !important;
+  vertical-align: middle;
+}
+#dockBar #dockHold .holdKeyLabel {
+  line-height: 1;
+}
