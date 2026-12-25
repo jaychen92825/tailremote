@@ -106,6 +106,7 @@ export function installDockLayout({
       }
     }
     if (!active || collapsed) setArranging(false);
+    setClass(body, 'dock-active', active);
     const nextStrip = active && !collapsed;
     setClass(body, 'dock-strip', nextStrip);
     if (nextStrip !== strip) {

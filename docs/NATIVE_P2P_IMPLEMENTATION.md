@@ -773,6 +773,13 @@ the bar (`display: contents`), so its buttons are placed with `order`.
   half a second to see its name above it; letting go then doesn't press
   it. The hold key is left out. A one-time toast tells about it.
 
+### 2.4.45: no top handle while the toolbar is in the bar
+
+With the bar folded, the old top handle (`#revealBar`) could still appear
+after the toolbar's auto-hide and a tap did nothing: it reveals the
+toolbar, which is inside the folded bar. It is now hidden whenever the
+bar is in use (`body.dock-active`), folded or not.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

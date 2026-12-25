@@ -1374,7 +1374,9 @@ body.dock-strip #stage {
   top: auto;
   bottom: calc(100% + 10px);
 }
-body.dock-strip #revealBar {
+/* The top handle that brought the old top toolbar back: the toolbar lives in
+   the bar now (folded or not), so the handle would open nothing. */
+body.dock-active #revealBar {
   display: none;
 }
 /* One button style for everything in the bar. */
