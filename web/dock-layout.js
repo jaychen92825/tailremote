@@ -191,6 +191,75 @@ export function installDockLayout({
     render();
   };
   viewer.addEventListener('pointerup', finish, true);
+
+  // Press and hold a button in the bar (or one kept on the screen) to see
+  // its name above it; letting go then doesn't press it. The hold key is
+  // left out: holding it is what it is for.
+  const tip = globalThis.document?.createElement?.('div');
+  if (tip) {
+    tip.id = 'dockTip';
+    tip.hidden = true;
+    tip.setAttribute('role', 'tooltip');
+    viewer.append(tip);
+  }
+  let tipTimer = 0;
+  let tipFor = null;
+  let swallowClick = false;
+  const nameOf = (button) => button.getAttribute('aria-label') ||
+    button.querySelector?.('.btnLabel')?.textContent?.trim() || button.title || '';
+  const tipTarget = (target) => {
+    const button = target?.closest?.('button');
+    if (!button || button.id === 'dockHold' || button.closest?.('#moreMenu')) return null;
+    if (bar.contains(button) || (managed.includes(button) && button.classList.contains('dock-floating'))) return button;
+    return null;
+  };
+  const hideTip = () => {
+    clearTimeout(tipTimer);
+    tipFor = null;
+    if (tip) tip.hidden = true;
+  };
+  viewer.addEventListener('pointerdown', (e) => {
+    if (arranging || !active || !tip) return;
+    const button = tipTarget(e.target);
+    if (!button) return;
+    swallowClick = false;
+    tipFor = { button, id: e.pointerId, x: e.clientX, y: e.clientY };
+    clearTimeout(tipTimer);
+    tipTimer = setTimeout(() => {
+      if (!tipFor || tipFor.button !== button) return;
+      const name = nameOf(button);
+      if (!name) return;
+      tip.textContent = name;
+      tip.hidden = false;
+      const view = viewer.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      const width = tip.offsetWidth || 0;
+      const left = Math.max(8, Math.min(view.width - width - 8, rect.left - view.left + rect.width / 2 - width / 2));
+      tip.style.left = `${Math.round(left)}px`;
+      tip.style.top = `${Math.round(rect.top - view.top - (tip.offsetHeight || 28) - 8)}px`;
+      swallowClick = true;
+      try { navigator.vibrate?.(8); } catch {}
+    }, 500);
+  }, true);
+  viewer.addEventListener('pointermove', (e) => {
+    if (tipFor && e.pointerId === tipFor.id && !swallowClick &&
+        Math.hypot(e.clientX - tipFor.x, e.clientY - tipFor.y) > 10) hideTip();
+  }, true);
+  const endTip = (e) => {
+    if (!tipFor || e.pointerId !== tipFor.id) return;
+    clearTimeout(tipTimer);
+    tipFor = null;
+    if (tip && !tip.hidden) setTimeout(() => { if (!tipFor) tip.hidden = true; }, 900);
+  };
+  viewer.addEventListener('pointerup', endTip, true);
+  viewer.addEventListener('pointercancel', (e) => { endTip(e); swallowClick = false; }, true);
+  viewer.addEventListener('click', (e) => {
+    if (swallowClick && tipTarget(e.target)) {
+      swallowClick = false;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
   viewer.addEventListener('pointercancel', finish, true);
   viewer.addEventListener('click', (e) => {
     if (arranging && managedFrom(e.target)) {
@@ -205,6 +274,15 @@ export function installDockLayout({
       if (active === on) return;
       active = on;
       render();
+      // Once: tell how to see what a button is.
+      if (on) {
+        let told = false;
+        try { told = storage?.getItem?.('tailremote.dockTipTold') === '1' || globalThis.localStorage?.getItem('tailremote.dockTipTold') === '1'; } catch {}
+        if (!told) {
+          showToast(t('dock.holdForName'), 5000);
+          try { (storage || globalThis.localStorage)?.setItem('tailremote.dockTipTold', '1'); } catch {}
+        }
+      }
     },
     setKeyboardOpen(open) {
       setClass(bar, 'dock-hidden', open);

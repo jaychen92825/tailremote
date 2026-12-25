@@ -22,6 +22,7 @@ export function installMobileUI({
   input,
   getHost,
   getPrefs,
+  getDisplay = () => null,
   save,
   closePanel,
   restoreStageFocus,
@@ -118,6 +119,13 @@ export function installMobileUI({
     }
     const prefs = getPrefs();
     if (!prefs) return;
+    // Direct (zoom in on the Mac's own big screen) is only offered for a
+    // physical display; on the virtual display, sized for this device, it
+    // means touch screen.
+    if (prefs.touch === 'direct' && getDisplay()?.isVirtual) {
+      prefs.touch = 'touchscreen';
+      save();
+    }
     const mode = ['mouse', 'touchscreen', 'direct'].includes(prefs.touch) ? prefs.touch : 'mouse';
     // Every touch mode uses the bottom bar (mouse mode's buttons sit above it).
     dock.setActive(true);
@@ -176,7 +184,7 @@ export function installMobileUI({
     if (!prefs) return;
     input.releaseAll();
     tempMouse.on = false;
-    const modes = ['mouse', 'touchscreen', 'direct'];
+    const modes = getDisplay()?.isVirtual ? ['mouse', 'touchscreen'] : ['mouse', 'touchscreen', 'direct'];
     prefs.touch = modes[(modes.indexOf(prefs.touch) + 1) % modes.length];
     save();
     refreshTouchMode();

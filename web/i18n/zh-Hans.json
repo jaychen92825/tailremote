@@ -62,6 +62,7 @@
   "toolbar.group.input": "输入",
   "toolbar.group.mac": "Mac",
   "dock.done": "完成",
+  "dock.holdForName": "按住底栏里的按钮，就能看到它的名字。",
   "dock.bar": "按钮栏",
   "dock.arrange": "整理按钮",
   "dock.arrangeTitle": "把按钮拖到屏幕上常驻，或拖回底栏",

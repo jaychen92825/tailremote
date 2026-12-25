@@ -763,6 +763,16 @@ there; input mode and display sit on the left, More, the update button and
 the fold or Done button on the right. The toolbar element stays whole in
 the bar (`display: contents`), so its buttons are placed with `order`.
 
+### 2.4.44: two modes on the virtual display, names on a long press
+
+- On the virtual display the input mode button switches between mouse and
+  touch screen only. Direct (zooming in on the Mac's own big screen) is
+  offered only for a physical display; a saved Direct choice becomes touch
+  screen when the virtual display is shown.
+- Press and hold a button in the bar (or one kept on the screen) for about
+  half a second to see its name above it; letting go then doesn't press
+  it. The hold key is left out. A one-time toast tells about it.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

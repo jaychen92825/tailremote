@@ -766,6 +766,7 @@ function startViewer() {
     input,
     getHost,
     getPrefs,
+    getDisplay: () => display,
     save,
     onTouchModeChange: () => scheduleTouchFit(0),
     closePanel: panels.closePanel,
