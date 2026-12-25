@@ -59,6 +59,8 @@ final class HostController {
         lastSessionCount = count
         if count > 0 {
             cancelBackgroundHold()
+            dropRestoreTask?.cancel()
+            dropRestoreTask = nil
         } else if media.takeBackgroundClose(), !localEscape, BackgroundHold.enabled {
             startBackgroundHold(minutes: BackgroundHold.minutes)
         }
@@ -110,12 +112,38 @@ final class HostController {
     /// no resize (nothing on it re-laid out) and its picture starts at once.
     func giveMacBack() async -> Int {
         cancelBackgroundHold()
+        dropRestoreTask?.cancel()
+        dropRestoreTask = nil
+        let mainWasSwitched = mainDisplay.switchedTo != nil
         escapeFromMacKeyboard()
         windows.setFollow(nil)
         windows.setAutoFit(displayKey: nil)
         await waitForCancelledDisplayRestore()
         displays.restorePhysicalModes()
+        // The main display just moved back: let macOS finish rearranging the
+        // screens (and the windows on them) before putting windows back, or
+        // its own moves undo ours.
+        if mainWasSwitched { try? await Task.sleep(for: .milliseconds(800)) }
         return await windows.restoreAll()
+    }
+
+    /// A connection that went silent without the page saying it went to the
+    /// background (network gone, browser crashed, hold turned off): after the
+    /// same wait as the main display, the phone is taken as gone and windows
+    /// moved onto the virtual display go back too. Before, they stayed there
+    /// until the next Disconnect.
+    private var dropRestoreTask: Task<Void, Never>?
+
+    func scheduleDropRestore() {
+        dropRestoreTask?.cancel()
+        let delay = mainDisplay.revertDelay
+        dropRestoreTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled else { return }
+            self.dropRestoreTask = nil
+            guard self.media.sessionCount == 0, self.backgroundHoldTask == nil else { return }
+            _ = await self.giveMacBack()
+        }
     }
     /// Set by Control-Option-Command-Escape on the Mac: whoever sits at the Mac
     /// gets the screen back (cover off, main display back) at once, until the
@@ -173,6 +201,7 @@ final class HostController {
             self?.windows.setFollow(nil)
             self?.windows.setAutoFit(displayKey: nil)
             self?.scheduleDisplayRestore()
+            self?.scheduleDropRestore()
         }
         engine.onSessionCountChanged = { [weak self] count in
             if count > 0 { self?.cancelDisplayRestore() }

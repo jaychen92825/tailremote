@@ -540,6 +540,12 @@ function startViewer() {
     refreshSound,
     scheduleHide,
     onFirstFrame: () => {
+      // A new connection: tell the Mac again to fill the front window on the
+      // virtual display. Disconnect, the hold running out or the Mac's
+      // keyboard turn that off on the Mac, while this page still thought it
+      // was on, so after a reconnect apps were no longer filled.
+      autoFitSent = null;
+      syncAutoFit();
       if (!hasPlayedFirstFrame) {
         hasPlayedFirstFrame = true;
         initialHideUntil = performance.now() + 2800;

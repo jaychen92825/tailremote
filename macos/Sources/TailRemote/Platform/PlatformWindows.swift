@@ -416,6 +416,14 @@ final class PlatformWindows {
 
     /// Usable area of a display in global top-left coordinates: the display
     /// minus the menu bar and the Dock.
+    /// The display that holds a point in global coordinates, if any.
+    static func displayID(containing point: CGPoint) -> CGDirectDisplayID? {
+        var id: CGDirectDisplayID = 0
+        var count: UInt32 = 0
+        guard CGGetDisplaysWithPoint(point, 1, &id, &count) == .success, count > 0 else { return nil }
+        return id
+    }
+
     static func usableArea(_ id: CGDirectDisplayID) -> CGRect {
         let bounds = CGDisplayBounds(id)
         guard let screen = NSScreen.screens.first(where: {
@@ -1005,7 +1013,20 @@ final class PlatformWindows {
     func restore(pid: Int32, window: UInt32) async -> Bool {
         let key = Self.key(pid: pid, window: window)
         guard let placement = placements[key] else { return false }
-        let target = placement.restoreFrame(shift: currentShift())
+        var target = placement.restoreFrame(shift: currentShift())
+        // A window that was already on the virtual display when it was taken
+        // over (opened there, dragged there, or filled by touch mode) has no
+        // place on the Mac to go back to: put it in the middle of the Mac's
+        // main screen instead of leaving it on the virtual display.
+        if let home = Self.displayID(containing: CGPoint(x: target.midX, y: target.midY)), isVirtualDisplay(home) {
+            let main = CGMainDisplayID()
+            if !isVirtualDisplay(main) {
+                let area = Self.usableArea(main)
+                let size = CGSize(width: min(target.width, area.width), height: min(target.height, area.height))
+                target = CGRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2,
+                                width: size.width, height: size.height).integral
+            }
+        }
         let zoom = placement.zoom ?? 0
         let done: Bool = await background {
             guard let element = WindowAX.element(pid: pid, window: window) else { return false }
@@ -1016,9 +1037,33 @@ final class PlatformWindows {
             WindowAX.setPosition(element, target.origin)
             WindowAX.setSize(element, target.size)
             WindowAX.setPosition(element, target.origin)
-            if placement.fullScreen { WindowAX.setFlag(element, WindowAX.fullScreenAttribute, true, seconds: 3) }
-            if placement.minimized { WindowAX.setFlag(element, kAXMinimizedAttribute, true, seconds: 3) }
             return true
+        }
+        // Right after the displays were rearranged (main display back, a
+        // mode change), macOS can still be moving windows to keep them on
+        // their screens, or the app takes its time: check the window landed
+        // where it was, and set it again if not (a few tries).
+        if done {
+            for _ in 0..<4 {
+                let frame: CGRect? = await background {
+                    WindowAX.element(pid: pid, window: window).flatMap { WindowAX.frame($0) }
+                }
+                guard let frame, !WindowAX.matches(frame, target, tolerance: 8) else { break }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                _ = await background { () -> Bool in
+                    guard let element = WindowAX.element(pid: pid, window: window) else { return false }
+                    WindowAX.setPosition(element, target.origin)
+                    WindowAX.setSize(element, target.size)
+                    WindowAX.setPosition(element, target.origin)
+                    return true
+                }
+            }
+            _ = await background { () -> Bool in
+                guard let element = WindowAX.element(pid: pid, window: window) else { return false }
+                if placement.fullScreen { WindowAX.setFlag(element, WindowAX.fullScreenAttribute, true, seconds: 3) }
+                if placement.minimized { WindowAX.setFlag(element, kAXMinimizedAttribute, true, seconds: 3) }
+                return true
+            }
         }
         // Gone windows are dropped too: there is nothing left to put back.
         placements[key] = nil

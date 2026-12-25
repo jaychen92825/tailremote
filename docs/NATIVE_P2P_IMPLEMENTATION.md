@@ -684,6 +684,28 @@ keys went into the app on the virtual display. Two causes:
   Mac back. Without Accessibility access the tap can't be made and it falls
   back to watching only.
 
+### 2.4.37: windows back after a drop, fill again after a reconnect
+
+Seen on 2.4.36: windows moved to the phone didn't go back after the phone
+left, and after reconnecting some apps were no longer filled.
+
+- A connection that went silent without `viewer-paused` (or with the hold
+  off), and a page that closed with DELETE, only put the physical displays
+  back; windows stayed on the virtual display. Now, after the main display's
+  wait (15 s), the Mac is given back fully, windows included
+  (`scheduleDropRestore`). A viewer connecting again cancels it.
+- Restoring right after the main display moved back could be undone by
+  macOS rearranging windows for the new layout. `giveMacBack` now waits
+  800 ms after a main display switch, and each restored window is checked
+  and set again (up to 4 tries, 400 ms apart) if it didn't land.
+- The viewer remembered that it had turned autofit on, so after Disconnect,
+  the hold running out or the Mac keyboard (which turn it off on the Mac),
+  a reconnect in the same page never turned it on again. Now every first
+  frame of a new connection sends it again.
+- A window that was already on the virtual display when touch mode took
+  it over (opened there, dragged there) was "put back" onto the virtual
+  display. It now goes to the middle of the Mac's main screen.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.
