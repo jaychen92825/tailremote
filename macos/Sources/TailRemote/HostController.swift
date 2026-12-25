@@ -57,6 +57,13 @@ final class HostController {
         // A new viewer connecting ends an escape from the Mac's keyboard.
         if count > lastSessionCount { localEscape = false }
         lastSessionCount = count
+        if count > 0 {
+            cancelBackgroundHold()
+        } else if media.takeBackgroundClose(), !localEscape, BackgroundHold.enabled {
+            startBackgroundHold(minutes: BackgroundHold.minutes)
+        }
+        // Holding for a backgrounded phone: cover and main display stay.
+        if backgroundHoldTask != nil { return }
         if localEscape {
             mainDisplay.update(viewedVirtual: nil)
             hostBlank.update(viewers: 0, viewed: [])
@@ -69,12 +76,54 @@ final class HostController {
     }
 
     private var lastSessionCount = 0
+
+    /// Running while the last viewer's page went to the background and then
+    /// went silent (see BackgroundHold): the phone may only be frozen by the
+    /// system, so nothing on the Mac changes until it comes back. When the
+    /// time runs out the page was most likely killed, and the Mac is given
+    /// back as the Disconnect button would.
+    private(set) var backgroundHoldTask: Task<Void, Never>?
+
+    private func startBackgroundHold(minutes: Int) {
+        backgroundHoldTask?.cancel()
+        backgroundHoldTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(minutes * 60))
+            guard let self, !Task.isCancelled else { return }
+            self.backgroundHoldTask = nil
+            guard self.media.sessionCount == 0 else { return }
+            _ = await self.giveMacBack()
+        }
+    }
+
+    private func cancelBackgroundHold() {
+        backgroundHoldTask?.cancel()
+        backgroundHoldTask = nil
+    }
+
+    /// Everything back now, after the last viewer is gone: main display and
+    /// cover (as the Mac keyboard escape does, until the next viewer
+    /// connects), the Mac's own displays' modes and windows moved by the app
+    /// manager. Returns how many windows were put back.
+    ///
+    /// The virtual display keeps the size the phone fitted: only TailRemote
+    /// shows it, and keeping it means the same phone connecting again needs
+    /// no resize (nothing on it re-laid out) and its picture starts at once.
+    func giveMacBack() async -> Int {
+        cancelBackgroundHold()
+        escapeFromMacKeyboard()
+        windows.setFollow(nil)
+        windows.setAutoFit(displayKey: nil)
+        await waitForCancelledDisplayRestore()
+        displays.restorePhysicalModes()
+        return await windows.restoreAll()
+    }
     /// Set by Control-Option-Command-Escape on the Mac: whoever sits at the Mac
     /// gets the screen back (cover off, main display back) at once, until the
     /// next viewer connects, even if a session that went away was never
     /// noticed as closed.
     private(set) var localEscape = false
     func escapeFromMacKeyboard() {
+        cancelBackgroundHold()
         localEscape = true
         mainDisplay.revertNow()
         hostBlank.releaseNow()
@@ -83,8 +132,8 @@ final class HostController {
     /// Control-Option-Command-Escape on the Mac's own keyboard: the person at
     /// the Mac takes it back. Viewers are told (so they don't reconnect by
     /// themselves) and disconnected, and everything is put back now: cover,
-    /// keyboard light, main display, display modes (the virtual display's
-    /// too) and windows moved by the app manager.
+    /// keyboard light, main display, the Mac's display modes and windows
+    /// moved by the app manager (see giveMacBack).
     func takeBackFromMacKeyboard() {
         media.broadcast("local-takeover")
         escapeFromMacKeyboard()
@@ -93,11 +142,7 @@ final class HostController {
             try? await Task.sleep(for: .milliseconds(300))
             guard let self else { return }
             self.media.closeAll()
-            self.windows.setFollow(nil)
-            self.windows.setAutoFit(displayKey: nil)
-            await self.waitForCancelledDisplayRestore()
-            await self.displays.restoreMatchedModes()
-            _ = await self.windows.restoreAll()
+            _ = await self.giveMacBack()
         }
     }
     lazy var pasteAtAction: @MainActor (_ normX: Double, _ normY: Double, _ displayID: CGDirectDisplayID) async -> Bool = { [weak self] normX, normY, displayID in
@@ -121,6 +166,9 @@ final class HostController {
     lazy var media: MediaEngine = {
         let engine = MediaEngine()
         engine.onAllSessionsClosed = { [weak self] in
+            // A backgrounded phone that went silent: keep everything as it
+            // is until it comes back or the hold runs out.
+            if self?.backgroundHoldTask != nil { return }
             // Nobody is looking at the target display any more.
             self?.windows.setFollow(nil)
             self?.windows.setAutoFit(displayKey: nil)

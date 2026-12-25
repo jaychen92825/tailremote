@@ -632,6 +632,41 @@ cover is released. When a phone left without the Mac noticing, the cover
 and the light stayed until the session timed out. Disconnect and the key
 combination now release both at once.
 
+### 2.4.34: keep the layout while the phone is in the background
+
+How each way of leaving reaches the Mac:
+
+- Disconnect button: the Mac is told and gives everything back at once.
+- Tab closed or page navigated away: `pagehide` sends DELETE, and a normal
+  `pc.close()` sends a DTLS close_notify that TailRTC turns into an
+  immediate disconnect.
+- Page killed (or frozen in the background, or the network gone): nothing
+  arrives. The Mac only sees silence (no RTCP or DataChannel traffic for
+  7.5 s). A killed page and a frozen one can't be told apart this way.
+
+So the viewer now sends `viewer-paused` on `visibilitychange` to hidden and
+`viewer-resumed` when visible again. If the last session goes silent after
+`viewer-paused` (and wasn't closed on purpose), the Mac holds: cover,
+keyboard light, main display, display modes, app-manager follow and
+autofit all stay, for N minutes (default 3; 1, 3, 5, 10 or 30; or off),
+set in the app manager's settings tab (`POST /api/background-hold`,
+stored as `backgroundHold` / `backgroundHoldMinutes` in settings.json).
+A viewer connecting again ends the hold with nothing changed. When the
+time runs out, the page is taken as killed and the Mac is given back as
+Disconnect does (`giveMacBack`). The Mac keyboard escape ends the hold too.
+A silent drop without `viewer-paused` (network, crash in the foreground)
+keeps the old timings.
+
+Disconnect, the hold running out and the Mac keyboard escape no longer put
+the virtual display back to its old size: only TailRemote shows it, and
+keeping the phone's size means the same phone connecting again needs no
+resize. Windows still go back to the Mac's own screens.
+
+Viewer: in touch mode on the virtual display, the fit is now sent before
+the stream connects (when the size differs). Before, the stream connected at
+the old size, the fit followed, and the Mac's `reconnectRequired` made a
+second connection and a second layout pass.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

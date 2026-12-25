@@ -365,7 +365,7 @@ final class MediaEngine {
 
     /// Ends every viewer's session (the person at the Mac took it back).
     func closeAll() {
-        for id in Array(sessions.keys) { close(sessionID: id) }
+        for id in Array(sessions.keys) { close(sessionID: id, clean: true) }
     }
 
     func broadcastBinary(_ data: Data) {
@@ -419,9 +419,26 @@ final class MediaEngine {
         Set(sessions.values.map(\.displayID))
     }
 
-    func close(sessionID: String) {
+    /// Set when the last session to go had said its page went to the
+    /// background and then went silent (not closed on purpose): the phone may
+    /// only be frozen. Read once by takeBackgroundClose().
+    private var lastCloseWasBackground = false
+
+    /// Whether the session that just left was a backgrounded page that went
+    /// silent. Clears the flag, so each close is acted on once.
+    func takeBackgroundClose() -> Bool {
+        defer { lastCloseWasBackground = false }
+        return lastCloseWasBackground
+    }
+
+    /// clean: the viewer or the Mac closed it on purpose (DELETE, Disconnect,
+    /// the Mac keyboard), as opposed to a connection that went silent.
+    func close(sessionID: String, clean: Bool = false) {
         let removed = sessions.removeValue(forKey: sessionID)
         removed?.shutdown()
+        if removed != nil && sessions.isEmpty {
+            lastCloseWasBackground = !clean && (removed?.backgrounded ?? false)
+        }
         updateActivity()
         if removed != nil && sessions.isEmpty {
             onAllSessionsClosed?()
@@ -433,6 +450,8 @@ final class MediaEngine {
 private final class ActiveSession {
     private static let pictureReady = "video-ready".data(using: .utf8)!
     private static let requestKeyframe = "request-keyframe".data(using: .utf8)!
+    private static let viewerPaused = "viewer-paused".data(using: .utf8)!
+    private static let viewerResumed = "viewer-resumed".data(using: .utf8)!
 
     let transport: TailRTCSession
     let capture: MediaCapture
@@ -449,6 +468,8 @@ private final class ActiveSession {
     var didFail: ((Error) -> Void)?
 
     private var connected = false
+    /// The viewer's page said it went to the background (and not back yet).
+    private(set) var backgrounded = false
     private var captureStarted = false
     private var closed = false
     private var prepareTask: Task<Void, Error>?
@@ -634,6 +655,10 @@ private final class ActiveSession {
                 self.capture.viewerHasPicture()
             } else if data == Self.requestKeyframe {
                 self.capture.requestKeyframe()
+            } else if data == Self.viewerPaused {
+                self.backgrounded = true
+            } else if data == Self.viewerResumed {
+                self.backgrounded = false
             }
         }
     }

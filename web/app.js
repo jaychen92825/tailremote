@@ -484,6 +484,14 @@ function startViewer() {
       }
     }
     session.stopSession();
+    // Touch mode on the virtual display: size it for this screen before the
+    // stream starts. Started in parallel, a size change after connecting
+    // meant a second connection and every window on the Mac laid out twice.
+    if (touchViewer && display?.isVirtual && touchFitBody()) {
+      clearTimeout(touchFitTimer);
+      await applyTouchFit({ reconnect: false }).catch(() => {});
+      if (!isSelectionCurrent(generation)) return;
+    }
     await session.connect();
   }
 
@@ -819,7 +827,7 @@ function startViewer() {
     resumeUntil = performance.now() + 1800;
     scheduleTouchFit(1900);
   });
-  async function applyTouchFit() {
+  async function applyTouchFit({ reconnect = true } = {}) {
     syncAutoFit();
     if (touchFitBusy) return scheduleTouchFit();
     const wait = resumeUntil - performance.now();
@@ -853,7 +861,7 @@ function startViewer() {
       lockedFit = { display: updated.id, portrait, text: fitPrefs.text };
       refreshBadges();
       const connState = getCurrent()?.pc?.connectionState;
-      if (updated.reconnectRequired || ['failed', 'disconnected', 'closed'].includes(connState)) session.connect();
+      if (reconnect && (updated.reconnectRequired || ['failed', 'disconnected', 'closed'].includes(connState))) session.connect();
     } catch {
       // Keep the current mode if the host cannot apply this geometry.
     } finally {

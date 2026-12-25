@@ -161,6 +161,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   let follow = null;
   let virtualId = null;
   let autoMain = false;
+  let backgroundHold = null;
   let blankHost = null;
   let mic = null;
   let error = '';
@@ -483,6 +484,35 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
         }
       }
     }
+    // Keep the Mac's layout while this phone is in the background.
+    if (running && backgroundHold) {
+      const label = el('label', null, 'appFollow');
+      const check = el('input');
+      check.type = 'checkbox';
+      check.checked = Boolean(backgroundHold.enabled);
+      check.onchange = () => act(null, async () => {
+        backgroundHold = await api('/api/background-hold', 'POST', { enabled: check.checked });
+      }, false);
+      label.title = t('apps.backgroundHoldHint');
+      label.append(check, el('span', t('apps.backgroundHold')));
+      footer.append(label);
+      if (backgroundHold.enabled) {
+        const row = el('div', null, 'appTextSize');
+        row.append(el('span', t('apps.backgroundHoldFor')));
+        const select = el('select', null, 'holdKeySelect');
+        for (const minutes of backgroundHold.choices || [1, 3, 5, 10, 30]) {
+          const option = el('option', t('apps.backgroundHoldMinutes', { n: minutes }));
+          option.value = String(minutes);
+          option.selected = minutes === backgroundHold.minutes;
+          select.append(option);
+        }
+        select.onchange = () => act(null, async () => {
+          backgroundHold = await api('/api/background-hold', 'POST', { minutes: Number(select.value) });
+        }, false);
+        row.append(select);
+        footer.append(row);
+      }
+    }
     // TailRemote Microphone, the Mac audio plug-in behind the remote microphone.
     if (mic?.bundled) {
       const row = el('div', null, 'appTextSize');
@@ -520,6 +550,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       virtualId = result.virtualDisplay ?? null;
       autoMain = Boolean(result.autoMainDisplay?.enabled);
       blankHost = result.blankHost ?? null;
+      backgroundHold = result.backgroundHold ?? null;
       mic = await api('/api/mic').catch(() => null);
       error = '';
     } catch (err) {

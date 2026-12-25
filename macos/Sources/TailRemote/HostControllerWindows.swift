@@ -54,6 +54,7 @@ extension HostController {
                 "follow": windows.follow?.key as Any,
                 "autoMainDisplay": mainDisplay.statusPayload,
                 "blankHost": hostBlank.statusPayload,
+                "backgroundHold": BackgroundHold.statusPayload,
             ]
             return try .json(payload)
         case ("GET", "/api/apps"):
@@ -143,6 +144,15 @@ extension HostController {
             hostBlank.setEnabled(enabled)
             refreshMainDisplay()
             return try .json(hostBlank.statusPayload)
+        case ("POST", "/api/background-hold"):
+            let body = try JSONObject.decode(req.body)
+            let enabled = try JSONObject.optBool(body, "enabled")
+            let minutes = try JSONObject.optInt(body, "minutes")
+            guard enabled != nil || minutes != nil else {
+                throw PlatformError("Supply enabled or minutes.", status: 400)
+            }
+            try BackgroundHold.set(enabled: enabled, minutes: minutes)
+            return try .json(BackgroundHold.statusPayload)
         case ("POST", "/api/host-blank/picture"):
             let body = try JSONObject.decode(req.body)
             if let encoded = try JSONObject.optString(body, "image") {

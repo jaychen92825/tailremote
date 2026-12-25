@@ -45,7 +45,7 @@ extension HostController {
         case ("DELETE", let p) where p.hasPrefix("/api/sessions/"):
             let sessionID = String(p.dropFirst("/api/sessions/".count))
             try authorizeSessionAccess(req, sessionID: sessionID)
-            media.close(sessionID: sessionID)
+            media.close(sessionID: sessionID, clean: true)
             return [:] as [String: String]
         case ("GET", "/api/clipboard"):
             return ["text": transfer.clipboardText()]
@@ -258,16 +258,11 @@ extension HostController {
     /// windows moved by the app manager back where they were. A dropped
     /// connection still waits for its grace periods instead.
     func disconnectViewer(sessionID: String) async -> [String: Any] {
-        media.close(sessionID: sessionID)
+        media.close(sessionID: sessionID, clean: true)
         guard media.sessionCount == 0 else {
             return ["restored": false, "viewers": media.sessionCount]
         }
-        escapeFromMacKeyboard()
-        windows.setFollow(nil)
-        windows.setAutoFit(displayKey: nil)
-        await waitForCancelledDisplayRestore()
-        await displays.restoreMatchedModes()
-        let windowsRestored = await windows.restoreAll()
+        let windowsRestored = await giveMacBack()
         return ["restored": true, "windows": windowsRestored]
     }
 

@@ -831,6 +831,16 @@ export function initSession({
       }
     }
   };
+  // Tell the Mac when the page goes to the background and comes back: a
+  // backgrounded page may be frozen by the phone and go silent, and the Mac
+  // then keeps its layout for a while (BackgroundHold) instead of restoring
+  // and re-laying everything out when the phone returns.
+  const notifyVisibility = () => {
+    const session = current;
+    if (!session || session.pc?.connectionState !== 'connected') return;
+    session.sendRaw(document.visibilityState === 'hidden' ? 'viewer-paused' : 'viewer-resumed');
+  };
+  document.addEventListener('visibilitychange', notifyVisibility);
   document.addEventListener('visibilitychange', recoverConnection);
   window.addEventListener('online', recoverConnection);
 
