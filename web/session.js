@@ -3,6 +3,7 @@ export { codecName, createHevcFallbackTracker, isHevcDecodeFailure };
 import { api, getClientId } from './api.js';
 import { resolveOfferMaxSize } from './display-mode.js';
 import { t } from './i18n.js';
+import { inPip } from './pip.js';
 import { inputSender } from './input.js';
 import { decodeHostMessage } from './input-sender.js';
 import {
@@ -796,7 +797,9 @@ export function initSession({
       const playVideo = () => session.resumeVideo?.();
       if (event?.type === 'visibilitychange') {
         session.sendRaw('request-keyframe');
-        if (touchViewer) {
+        // Coming back from the mini window: the same video element is still
+        // playing; resetting it here would close the window or flash black.
+        if (touchViewer && !inPip(video)) {
           const activeStream = video.srcObject;
           video.srcObject = null;
           requestAnimationFrame(() => {

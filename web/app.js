@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { inPip, pipSupported, togglePip } from './pip.js';
 import { setAudioOffer } from './codec.js';
 import { bumpDisplayModeVersion, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
 import { nearlySameFit, readFitPrefs, TEXT_SIZES, touchFitArea, touchFitTarget } from './touch-fit.js';
@@ -617,6 +618,24 @@ function startViewer() {
   if ($('micButton')) $('micButton').onclick = () => remoteMic.toggle();
   window.addEventListener('pagehide', () => remoteMic.stop());
   // Toolbar upload: pick files on this device and send them to the Mac.
+  // Mini window (system picture-in-picture), where the browser has it.
+  const pipButton = $('pipButton');
+  const syncPipButton = () => {
+    pipButton.hidden = !pipSupported(video);
+    pipButton.setAttribute('aria-pressed', String(inPip(video)));
+  };
+  pipButton.onclick = async () => {
+    try {
+      await togglePip(video);
+    } catch (err) {
+      transfer?.showToast(t('toolbar.pipFailed'), 4000);
+    }
+    syncPipButton();
+  };
+  for (const name of ['enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged', 'loadedmetadata']) {
+    video.addEventListener(name, syncPipButton);
+  }
+  syncPipButton();
   $('disconnectButton').onclick = () => {
     if (!getCurrent()) return;
     void session.disconnect();
