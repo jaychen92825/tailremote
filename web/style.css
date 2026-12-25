@@ -2699,3 +2699,35 @@ dialog[data-kind='apps'] .appList { flex: 1; min-height: 0; }
 @media (prefers-reduced-motion: reduce) {
   .tapRipple.on { animation-duration: 1ms; }
 }
+
+/* Keyboard up: how the picture makes room (shrink, or push up at full width). */
+#kbViewMode {
+  position: fixed;
+  z-index: 7;
+  right: max(8px, env(safe-area-inset-right));
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 999px;
+  background: rgba(20, 20, 24, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+#kbViewMode[hidden] {
+  display: none;
+}
+#kbViewMode button {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(244, 244, 245, 0.8);
+  font: 500 12.5px/1 -apple-system, system-ui, sans-serif;
+  touch-action: manipulation;
+}
+#kbViewMode button[aria-pressed='true'] {
+  background: rgba(59, 130, 246, 0.42);
+  color: #fff;
+}

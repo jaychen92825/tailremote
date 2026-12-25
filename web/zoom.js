@@ -30,7 +30,11 @@ export function createZoom(stage, video) {
     kbUserPanned = false,
     kbPanTimer = null,
     cachedTopSlack = null,
-    cachedBottomSlack = null;
+    cachedBottomSlack = null,
+    // While the soft keyboard is up in "push up" mode: the stage size from
+    // before it opened, so the picture keeps its width (its top goes off
+    // the screen) instead of shrinking into the smaller stage.
+    fitLock = null;
 
   const toolbarEl = typeof document !== 'undefined' ? document.getElementById('toolbar') : null;
   const mouseDockEl = typeof document !== 'undefined' ? document.getElementById('mouseDock') : null;
@@ -364,7 +368,9 @@ export function createZoom(stage, video) {
     dpr = window.devicePixelRatio;
     sourceWidth = video.videoWidth;
     sourceHeight = video.videoHeight;
-    const fit = Math.min(next.width / sourceWidth, next.height / sourceHeight);
+    const fitHeight = fitLock && Math.abs(fitLock.width - next.width) < 2 && fitLock.height > next.height
+      ? fitLock.height : next.height;
+    const fit = Math.min(next.width / sourceWidth, fitHeight / sourceHeight);
     maxScale = Math.max(5, 2 / (fit * dpr));
     baseWidth = sourceWidth * fit;
     baseHeight = sourceHeight * fit;
@@ -479,6 +485,13 @@ export function createZoom(stage, video) {
     },
     zoomAt,
     setKeyboardInset,
+    setFitLock(size) {
+      const next = size && size.width > 0 && size.height > 0
+        ? { width: Math.round(size.width), height: Math.round(size.height) } : null;
+      if (next?.width === fitLock?.width && next?.height === fitLock?.height) return;
+      fitLock = next;
+      measure();
+    },
     isOutOfBounds,
     settle,
     stopSettle,

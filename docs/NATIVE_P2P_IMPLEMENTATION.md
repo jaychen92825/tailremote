@@ -788,6 +788,23 @@ only closes on taps outside the toolbar. Opening More now closes the
 panel, and a panel opening (`tailremote:panelopen`) closes More. Panels
 already replace each other (one dialog).
 
+### 2.4.47: mini window on its own where allowed; keyboard "shrink" or "push up"
+
+- Automatic mini window: Chrome on a computer (134+) asks the page through
+  the media session action `enterpictureinpicture`, but only for audible
+  media in the top frame (so the Tailscale page with sound on; not the
+  remote page, whose viewer is in a frame). The viewer now registers that
+  handler and sets `autoPictureInPicture`. Chrome on Android has no
+  automatic mini window for this kind of page yet (a flag was being added
+  in late 2025; not on by default), so phones keep the button.
+- Keyboard up: the page resizes (`interactive-widget=resizes-content`),
+  so the picture used to shrink into the smaller stage. A switch at the
+  bottom right, shown only while the keyboard is up, picks "shrink" (as
+  before) or "push up": the zoom fits the picture to the stage size from
+  before the keyboard (`setFitLock`), so it keeps its width and the top
+  goes off the screen, kept with the text cursor above the keyboard.
+  Remembered in `tailremote.kbView`.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

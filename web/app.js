@@ -650,6 +650,20 @@ function startViewer() {
     video.addEventListener(name, syncPipButton);
   }
   syncPipButton();
+  // Mini window on its own when this page goes to the background, where the
+  // browser allows it: Chrome on a computer (134 and later) asks the page
+  // through this media session action, but only for audible media in the top
+  // frame (the Tailscale page with sound on, not the remote page's frame).
+  // Chrome on Android has no such automatic mini window yet, so phones keep
+  // the button. Both calls are no-ops where unsupported.
+  try { video.autoPictureInPicture = true; video.setAttribute('autopictureinpicture', ''); } catch {}
+  try {
+    navigator.mediaSession?.setActionHandler?.('enterpictureinpicture', async () => {
+      if (!getCurrent() || inPip(video) || !pipSupported(video)) return;
+      try { await togglePip(video); } catch {}
+      syncPipButton();
+    });
+  } catch {}
   $('disconnectButton').onclick = () => {
     if (!getCurrent()) return;
     void session.disconnect();

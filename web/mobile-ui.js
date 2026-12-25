@@ -380,7 +380,48 @@ export function installMobileUI({
     return { currentWidth, currentHeight, kbOffset };
   }
 
+  // While the soft keyboard is up, a small switch at the bottom right picks
+  // how the picture makes room: shrink to fit above the keyboard (as before),
+  // or push up at full width (its top goes off the screen). Remembered.
+  const KB_VIEW_PREF = 'tailremote.kbView';
+  const readKbView = () => {
+    try { return localStorage.getItem(KB_VIEW_PREF) === 'push' ? 'push' : 'shrink'; } catch { return 'shrink'; }
+  };
+  const kbView = touchViewer ? document.createElement('div') : null;
+  if (kbView) {
+    kbView.id = 'kbViewMode';
+    kbView.hidden = true;
+    kbView.setAttribute('role', 'group');
+    kbView.setAttribute('aria-label', t('kb.viewMode'));
+    for (const value of ['shrink', 'push']) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.kbView = value;
+      b.textContent = t(value === 'push' ? 'kb.viewPush' : 'kb.viewShrink');
+      // Keep the focus (and so the keyboard) where it is.
+      b.addEventListener('pointerdown', (e) => e.preventDefault());
+      b.addEventListener('mousedown', (e) => e.preventDefault());
+      b.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        try { localStorage.setItem(KB_VIEW_PREF, value); } catch {}
+        syncKbView();
+        syncKeyBarPosition();
+      };
+      kbView.append(b);
+    }
+    $('viewer')?.append(kbView);
+  }
+  function syncKbView() {
+    if (!kbView) return;
+    const mode = readKbView();
+    for (const b of kbView.children) b.setAttribute('aria-pressed', String(b.dataset.kbView === mode));
+  }
+  syncKbView();
+
   function resetKeyboardUi({ closeInput = false, force = true } = {}) {
+    if (kbView) kbView.hidden = true;
+    zoom?.setFitLock?.(null);
     cancelKbDismissTimer();
     hadVisibleKeyboard = false;
     kbClosedAt = performance.now();
@@ -463,6 +504,18 @@ export function installMobileUI({
     const rowHeight = keyBarEnabled ? (keyBar.firstElementChild?.offsetHeight || 32) : 4;
     const rowMargin = rowHeight + 4;
     const inset = keyBar.hidden ? 0 : kbOffset + barHeight;
+    if (kbView) {
+      kbView.hidden = keyBar.hidden;
+      kbView.style.bottom = `${kbOffset + (keyBarEnabled && !keyBar.hidden ? barHeight : 0) + 8}px`;
+    }
+    if (!keyBar.hidden && readKbView() === 'push') {
+      // The stage as it was before the keyboard took its room.
+      const rect = $('stage')?.getBoundingClientRect?.();
+      const shrink = Math.max(0, kbBaselineHeight - currentHeight);
+      zoom?.setFitLock?.(rect ? { width: rect.width, height: rect.height + shrink } : null);
+    } else {
+      zoom?.setFitLock?.(null);
+    }
     zoom?.setKeyboardInset?.(inset, input.getAnchorClientY?.(), rowMargin);
   }
   if (touchViewer) {
