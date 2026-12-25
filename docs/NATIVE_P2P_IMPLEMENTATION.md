@@ -1089,3 +1089,23 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   `resume-check`. The badge shows link and picture times for 6 s.
 - Remote page changes need a Worker redeploy; the viewer change
   (web/session.js) needs a Mac rebuild.
+
+### 2.4.60: steadier reconnects, slow links and touch
+
+- Reconnects: the viewer marks a connection it drops to make a new one
+  (`DELETE /api/sessions/<id>?reason=replace`); the Mac then waits 60 s
+  before giving its screen, cover and windows back. Requests and the offer
+  time out. The Mac asks its STUN servers together, not in turn.
+- The remote page keeps the Mac's web files per Mac and version
+  (`_tr/static-cache.js`, version from the `X-TR-Web` header) and accepts
+  compressed text answers (`x-tr-encoding: deflate-raw`).
+- Slow links: frames are skipped before the encoder while the send queue is
+  too long (`maxSendQueueMs`, 80 to 250 ms by estimated bandwidth), instead
+  of dropping the whole queue and sending a key frame.
+- Touch: a tap that closes a menu doesn't click the Mac; finger scrolling
+  uses the lossy channel; arrows and Del repeat while held; the bottom bar
+  shows a slow or lost connection; back asks once before leaving.
+- Mac: the menu shows viewers and can take the Mac back; quitting or
+  updating puts windows and displays back first (3 s at most).
+- Remote page changes need a Worker redeploy; everything else needs a Mac
+  rebuild.
