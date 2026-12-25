@@ -159,15 +159,22 @@ function resetViewer() {
   $('home').style.display = '';
 }
 
-function disconnected(message) {
+function disconnected(message, bad = true) {
   if (!live) return;
   live.stopBridge();
   live.pc.close();
   live = null;
   resetViewer();
-  status(message, true);
+  status(message, bad);
   render();
 }
+
+// The viewer's Disconnect button: it has already told the Mac; close the
+// direct link and go back to the list of Macs.
+window.addEventListener('message', (event) => {
+  if (event.origin !== location.origin || event.source !== $('viewer').contentWindow) return;
+  if (event.data?.type === 'tr-disconnect') disconnected(tr('Disconnected. The Mac has its screen back.', '已断开连接，Mac 的显示已恢复。'), false);
+});
 
 async function runPairing(link) {
   freshDiag();

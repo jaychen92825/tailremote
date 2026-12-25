@@ -617,6 +617,10 @@ function startViewer() {
   if ($('micButton')) $('micButton').onclick = () => remoteMic.toggle();
   window.addEventListener('pagehide', () => remoteMic.stop());
   // Toolbar upload: pick files on this device and send them to the Mac.
+  $('disconnectButton').onclick = () => {
+    if (!getCurrent()) return;
+    void session.disconnect();
+  };
   $('uploadButton').onclick = () => {
     if (!getCurrent()) return;
     $('uploadInput').click();

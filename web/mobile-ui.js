@@ -654,7 +654,7 @@ export function installMobileUI({
   const moreButton = $('moreButton');
   const moreMenu = $('moreMenu');
   if (touchViewer && moreWrap && moreButton && moreMenu) {
-    for (const id of ['sound', 'micButton', 'keyBarToggle', 'unlockButton']) {
+    for (const id of ['sound', 'micButton', 'keyBarToggle', 'unlockButton', 'disconnectButton']) {
       const item = $(id);
       if (!item) continue;
       item.setAttribute('role', 'menuitem');

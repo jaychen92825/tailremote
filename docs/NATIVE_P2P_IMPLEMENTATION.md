@@ -571,6 +571,29 @@ Checked, no change:
 - RTT gap of about 29 ms: carrier routing (Tailscale's DERP relay in
   Singapore was faster than the direct public path). Not addressed.
 
+### Disconnect button (2.4.31)
+
+Why a Mac could keep showing apps on the virtual display after the phone
+left:
+- A backgrounded Chrome tab keeps its WebRTC connection and RTCP going, so
+  the Mac rightly sees a viewer still connected; nothing said otherwise.
+- On a remote (native P2P) page, the viewer's session delete on page exit
+  goes through the service worker and the tunnel, which close with the page,
+  so it rarely arrives; the Mac then waits for its liveness timeout (7.5 s
+  after RTCP stops, 45 s if it never saw RTCP).
+- After a session ends without a word, the main display and cover go back
+  after 15 s, display modes after 3 s, and windows the app manager moved to
+  the virtual display stay there (restoring them was manual).
+
+Fix: a Disconnect button in the viewer toolbar (in More on phones) calls
+`POST /api/sessions/<id>/disconnect`. The Mac closes the session and, when it
+was the last one, gives the screen back at once: main display and cover (as
+the Mac keyboard escape does, until the next viewer connects), display modes,
+and the app manager's moved windows. Older Macs get the plain session
+delete. On a remote page the viewer then tells the bootstrap page, which
+closes the direct link and shows the list of Macs. Dropped connections keep
+their grace periods.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

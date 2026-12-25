@@ -309,6 +309,32 @@ export function initSession({
     };
   }
 
+  /**
+   * The Disconnect button: tells the Mac this viewer is done, so it gives the
+   * screen back now (main display, cover, display modes, windows moved here)
+   * instead of after the grace periods for a dropped connection. Inside the
+   * remote (native P2P) page it also asks that page to close the direct link.
+   */
+  async function disconnect() {
+    const sessionID = current?.id;
+    suppressAutoReconnect = true;
+    clearAutoReconnect(true);
+    let told = false;
+    if (sessionID) {
+      try {
+        await api('/api/sessions/' + encodeURIComponent(sessionID) + '/disconnect', 'POST', {});
+        told = true;
+      } catch {}
+    }
+    // An older Mac without the route still gets the plain session delete.
+    stopSession({ deleteRemote: !told });
+    ov()?.showConnection(t('conn.disconnected'), true);
+    try {
+      if (window.parent !== window) window.parent.postMessage({ type: 'tr-disconnect' }, location.origin);
+    } catch {}
+    return told;
+  }
+
   async function connect(switchDirection = false) {
     suppressAutoReconnect = false;
     clearAutoReconnect(false);
@@ -816,6 +842,7 @@ export function initSession({
     claimTab,
     stopSession,
     connect,
+    disconnect,
     retireOnPageHide,
   };
 }

@@ -251,16 +251,39 @@ extension HostController {
         }
     }
 
+    /// POST /api/sessions/<id>/disconnect: the viewer's Disconnect button.
+    /// Closes the session and, when it was the last one, gives the Mac its
+    /// screen back now: main display and cover at once (as the Mac keyboard
+    /// escape does, until the next viewer connects), display modes, and
+    /// windows moved by the app manager back where they were. A dropped
+    /// connection still waits for its grace periods instead.
+    func disconnectViewer(sessionID: String) async -> [String: Any] {
+        media.close(sessionID: sessionID)
+        guard media.sessionCount == 0 else {
+            return ["restored": false, "viewers": media.sessionCount]
+        }
+        escapeFromMacKeyboard()
+        windows.setFollow(nil)
+        windows.setAutoFit(displayKey: nil)
+        await waitForCancelledDisplayRestore()
+        await displays.restoreMatchedModes()
+        let windowsRestored = await windows.restoreAll()
+        return ["restored": true, "windows": windowsRestored]
+    }
+
     @inline(never)
     func handleSessionPost(_ req: HostRequest) async throws -> Any {
         let parts = req.path.split(separator: "/")
         guard parts.count == 4 else { throw PlatformError("Unknown endpoint.", status: 404) }
         let sessionID = String(parts[2])
         let action = parts[3]
-        guard action == "audio" || action == "stream" || action == "display" else {
+        guard action == "audio" || action == "stream" || action == "display" || action == "disconnect" else {
             throw PlatformError("Unknown endpoint.", status: 404)
         }
         try authorizeSessionAccess(req, sessionID: sessionID)
+        if action == "disconnect" {
+            return await disconnectViewer(sessionID: sessionID)
+        }
         let body = try JSONObject.decode(req.body)
         if action == "audio" {
             guard let sdp = body["sdp"] as? String else {
