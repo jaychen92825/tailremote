@@ -151,6 +151,30 @@ test('two-finger tap is a right click', (t) => {
   assert.deepEqual(buttons(f), [['down', 2], ['up', 2]]);
 });
 
+test('two-finger tap anywhere right-clicks where the last tap left the cursor', (t) => {
+  const f = fixture(t);
+  f.start([90, 120]); f.end();
+  f.start([210, 240], [250, 240]); f.end([210, 240]); f.end();
+  assert.deepEqual(buttons(f), [['down', 0], ['up', 0], ['down', 2], ['up', 2]]);
+  const right = f.events.find((e) => e.type === 'pointer' && e.action === 'down' && e.button === 2);
+  assert.equal(right.x, 0.3);
+  assert.equal(right.y, 0.4);
+});
+
+test('a quick two-finger tap that slides a little as it lands is still a right click', (t) => {
+  const f = fixture(t);
+  f.start([100, 100], [140, 100]); f.advance(40); f.move([106, 108], [156, 112]); f.advance(40); f.end([106, 108]); f.end();
+  assert.deepEqual(buttons(f), [['down', 2], ['up', 2]]);
+  assert.equal(wheels(f).length, 0);
+});
+
+test('a slower two-finger slide still scrolls, with no right click', (t) => {
+  const f = fixture(t);
+  f.start([100, 100], [140, 100]); f.advance(250); f.move([100, 80], [140, 80]); f.advance(20); f.move([100, 60], [140, 60]); f.end([100, 60]); f.end();
+  assert.ok(wheels(f).length >= 1);
+  assert.deepEqual(buttons(f), []);
+});
+
 test('long press then move becomes left drag, with release on lift', (t) => {
   const f = fixture(t);
   f.start([100, 100]); f.advance(425); f.move([130, 140]);

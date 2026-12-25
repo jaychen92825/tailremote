@@ -245,6 +245,13 @@ export function installTouchInput({
   const TOUCH_PRESS_MS = 420;
   const TOUCH_SLOP = 8;
   const TOUCH_PAIR_SLOP = 12;
+  // Right after the second finger lands, a quick two-finger tap often spreads
+  // or slides a little as the fingers land and lift; it only becomes a scroll
+  // or a pinch past this much movement in that first moment.
+  const TOUCH_PAIR_TAP_SLOP = 32;
+  const TOUCH_PAIR_TAP_MS = 180;
+  // Where the last one-finger tap was on the page (for the two-finger tap's ripple).
+  let lastTapClient = null;
   const THUMB_ZOOM_WINDOW_MS = 150;
   const THUMB_ZOOM_RADIUS = 32;
   let inertiaRaf = 0;
@@ -509,13 +516,17 @@ export function installTouchInput({
     g.target = pointAt(g.start.x, g.start.y);
     const scale = touchScrollScale();
     g.scrollScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
-    if (g.target) state.pos = g.target;
     if (g.count >= 2) {
       g.kind = 'touchPair';
       g.span = span(touches);
       g.startSpan = g.span;
+      g.pairAt = performance.now();
+      // The cursor stays where the last tap left it: a two-finger tap
+      // anywhere right-clicks there.
+      if (g.restPos) state.pos = g.restPos;
       return;
     }
+    if (g.target) state.pos = g.target;
     g.kind = 'touchPress';
     if (!g.target) return;
     holdTimer = setTimeout(() => {
@@ -537,7 +548,8 @@ export function installTouchInput({
       if (g.kind === 'touchPair') {
         const spread = Math.abs(distance - g.startSpan);
         const travel = Math.hypot(p.x - g.start.x, p.y - g.start.y);
-        if (Math.max(spread, travel) < TOUCH_PAIR_SLOP) return;
+        const slop = performance.now() - g.pairAt < TOUCH_PAIR_TAP_MS ? TOUCH_PAIR_TAP_SLOP : TOUCH_PAIR_SLOP;
+        if (Math.max(spread, travel) < slop) return;
         const pinch = spread >= travel * 0.7 && spread >= 10;
         if (pinch && g.count === 2 && g.target && remoteMagnify()) {
           g.kind = 'touchMagnify';
@@ -611,17 +623,21 @@ export function installTouchInput({
         startInertia('scroll', g.vx, g.vy, g.scrollScale);
       }
     } else if (remaining === 0 && g.target && !g.caughtInertia && g.kind === 'touchPress') {
+      lastTapClient = { x: g.start.x, y: g.start.y };
       showTapRipple(g.start.x, g.start.y);
       commitTap({ target: g.target, mods: modifiers(), button: 0 }, emitPendingTap);
     } else if (remaining === 0 && g.target && !g.caughtInertia && g.kind === 'touchHold') {
       // Long press, as on a phone: select the word under the finger (a
       // double click). Long press and drag still selects a range.
+      lastTapClient = { x: g.start.x, y: g.start.y };
       showTapRipple(g.start.x, g.start.y);
       commitTap({ target: g.target, mods: modifiers(), button: 0, clicks: 2 }, emitPendingTap);
-    } else if (g.kind === 'touchPair' && g.pairTap && !g.caughtInertia && g.target) {
-      // Two-finger tap: right click (the menu that long press used to open).
-      showTapRipple(g.start.x, g.start.y);
-      commitTap({ target: g.target, mods: modifiers(), button: 2 }, emitPendingTap);
+    } else if (g.kind === 'touchPair' && g.pairTap && !g.caughtInertia && (g.restPos || g.target)) {
+      // Two-finger tap anywhere: right click where the cursor is (where the
+      // last tap left it), so the fingers needn't cover what they open.
+      const ripple = g.restPos && g.restClient ? g.restClient : g.start;
+      showTapRipple(ripple.x, ripple.y);
+      commitTap({ target: g.restPos || g.target, mods: modifiers(), button: 2 }, emitPendingTap);
     }
     // Do not reinterpret the one finger left after a multi-touch gesture as a tap.
     gesture = null;
@@ -690,6 +706,12 @@ export function installTouchInput({
         // joined a plain press (not a drag, a hold or a scroll).
         pairTap: touchscreen && count === 2 &&
           (!prior || (prior.touchscreen && prior.kind === 'touchPress' && !prior.moved)),
+        // Where the cursor was before this gesture (a second finger joining a
+        // press keeps the first finger's record).
+        restPos: prior?.touchscreen && prior.kind === 'touchPress' && !prior.moved && count === 2
+          ? prior.restPos : (state.pos ? { ...state.pos } : null),
+        restClient: prior?.touchscreen && prior.kind === 'touchPress' && !prior.moved && count === 2
+          ? prior.restClient : lastTapClient,
       };
       if (touchscreen) {
         startTouchscreen(gesture, touches);
