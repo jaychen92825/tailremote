@@ -1109,3 +1109,20 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   updating puts windows and displays back first (3 s at most).
 - Remote page changes need a Worker redeploy; everything else needs a Mac
   rebuild.
+
+### 2.4.61: slow links, stalls, touch help
+
+- Slow links: `tailrtc_pacing_floor_bps` lets the pacer go below 1.2 Mbps
+  (to 300 kbps at least) once the queue delay is 60 ms or more and the link
+  acknowledges less than that.
+- Stalls: `web/link-watch.js` watches the packets received. The Mac sends a
+  sender report every 500 ms even on a still screen, so 1.5 s without any
+  packet is a stall: the viewer says so and drops new clicks whole.
+- Control channel: `RemoteSendQueue.swift` sends answers in turns of 16 KB,
+  urgent frames first, with 96 to 512 KB under way
+  (`tailrtc_datachannel_unacked_bytes`).
+- Touch: the gesture card (`web/gesture-card.js`) opens once and from More;
+  More has two columns when the page is at most 520 px high.
+- Mac: apps and icons are read off the main thread; a resolution left by a
+  crash is undone at start; the direct card says the LAN is not encrypted.
+- No remote page change: a Mac rebuild is enough, no Worker redeploy.
