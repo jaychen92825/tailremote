@@ -1,5 +1,6 @@
 import { t } from './i18n.js';
 import { installHoldKey, readHoldKeyPrefs } from './hold-key.js';
+import { installDockLayout } from './dock-layout.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -86,21 +87,27 @@ export function installMobileUI({
 
   let draggingCount = 0;
 
-  // Touch screen mode: the Mac's picture ends above a strip at the bottom
-  // that holds the keyboard, Apps and hold-key buttons, so they never cover
-  // what's on screen and are always one tap away. The screen fit then sizes
-  // the Mac's display for the smaller stage.
-  function setDockStrip(on) {
-    const body = document.body;
-    if (!body?.classList || body.classList.contains('dock-strip') === on) return;
-    setClass(body, 'dock-strip', on);
+  // Touch screen mode: the keyboard, Apps and hold-key buttons sit in a low
+  // bar at the bottom (the picture ends above it), which folds away, and any
+  // of them can be dragged out to stay on the screen (see dock-layout.js).
+  // The screen fit sizes the Mac's display for the stage that is left.
+  const dock = installDockLayout({
+    viewer: $('viewer'),
+    bar: $('dockBar'),
+    slots: $('dockBarSlots'),
+    arrangeButton: $('dockArrange'),
+    collapseButton: $('dockCollapse'),
+    openButton: $('dockOpen'),
+    buttons: [dockKeyboard, dockApps, dockHold],
+    showToast,
+    t,
     // Same as a text-size change: forget the locked fit and fit again.
-    globalThis.dispatchEvent?.(new Event('tailremote:fitprefs'));
-  }
+    onStripChange: () => globalThis.dispatchEvent?.(new Event('tailremote:fitprefs')),
+  });
 
   function refreshTouchMode(syncPointer = true) {
     if (!touchViewer) {
-      setDockStrip(false);
+      dock.setActive(false);
       mouseDock.hidden = true;
       if (dockKeyboard) dockKeyboard.hidden = true;
       if (dockApps) dockApps.hidden = true;
@@ -110,10 +117,11 @@ export function installMobileUI({
     const prefs = getPrefs();
     if (!prefs) return;
     const mode = ['mouse', 'touchscreen', 'direct'].includes(prefs.touch) ? prefs.touch : 'mouse';
-    setDockStrip(mode === 'touchscreen');
+    dock.setActive(mode === 'touchscreen');
     if (mode === 'mouse') tempMouse.on = false;
     const mouseOn = mode === 'mouse' || tempMouse.on;
     const kbOpen = !keyBar.hidden;
+    dock.setKeyboardOpen(kbOpen);
     if (draggingCount === 0) {
       mouseDock.style.transition = '';
       mouseDock.style.transform = '';

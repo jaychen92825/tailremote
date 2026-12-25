@@ -718,6 +718,22 @@ left, and after reconnecting some apps were no longer filled.
   they never cover the picture. The screen fit sizes the Mac's virtual
   display for the smaller stage; switching mode refits.
 
+### 2.4.40: a lower bar that folds away, buttons that stay on screen
+
+The 2.4.39 strip was too tall. Now (`web/dock-layout.js`):
+
+- The bar is 42 px plus a bottom pad that reaches into the home-indicator
+  area (`max(4px, safe-area - 14px)`), with 34 px buttons in a row.
+- A fold button hides the bar: the picture takes the room back (refit) and
+  a small handle at the bottom opens it again.
+- The arrange button turns on arranging: buttons are then dragged, not
+  used (capture-phase handlers on the viewer). Dropped on the screen, a
+  button stays there (its center in fractions of the viewer); dropped on
+  the bar, it goes back in. Kept in localStorage `tailremote.dockLayout`.
+  Outside arranging, a button on the screen works as before (dragging the
+  keyboard button still moves the mouse, the hold key still holds).
+- Other modes are unchanged: the buttons go back to their old places.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

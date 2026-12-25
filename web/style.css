@@ -1260,18 +1260,121 @@ body.view-mode {
 #dockHold[hidden] {
   display: none;
 }
-/* Touch screen mode: a strip at the bottom for the dock buttons; the
-   picture (and the Mac display fitted to it) ends above it. */
-body.dock-strip {
-  --dock-strip-pad: max(6px, env(safe-area-inset-bottom));
+/* Touch screen mode (dock-layout.js): a low bar at the bottom holds the dock
+   buttons; the picture (and the Mac display fitted to it) ends above it. The
+   bar folds away to a small handle, and buttons can be dragged out to stay on
+   the screen. */
+body {
+  --dock-strip-pad: max(4px, calc(env(safe-area-inset-bottom) - 14px));
+  --dock-bar-height: 42px;
 }
 body.dock-strip #stage {
-  bottom: calc(var(--dock-strip-pad) + 46px + 12px);
+  bottom: calc(var(--dock-strip-pad) + var(--dock-bar-height));
 }
-body.dock-strip #dockKeyboard,
-body.dock-strip #dockApps,
-body.dock-strip #dockHold {
-  bottom: calc(var(--dock-strip-pad) + 6px);
+#dockBar {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--dock-strip-pad) + var(--dock-bar-height));
+  box-sizing: border-box;
+  padding: 4px 96px var(--dock-strip-pad);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  background: #0c0c0f;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  transition: opacity 0.18s ease;
+}
+#dockBar[hidden] {
+  display: none;
+}
+#dockBar.dock-hidden,
+#dockOpen.dock-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+#dockBarSlots {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+}
+#dockBar .dockTools {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+}
+#dockBar .dockTool,
+#dockOpen {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(244, 244, 245, 0.7);
+  touch-action: none;
+}
+#dockBar .dockTool[aria-pressed='true'] {
+  background: rgba(59, 130, 246, 0.42);
+  border-color: rgba(96, 165, 250, 0.75);
+  color: #fff;
+}
+#dockOpen {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: calc(var(--dock-strip-pad) + 2px);
+  width: 48px;
+  height: 22px;
+  transform: translateX(-50%);
+  background: rgba(18, 18, 22, 0.44);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+#dockOpen[hidden] {
+  display: none;
+}
+/* A dock button inside the bar: smaller, in the row. */
+#dockBar .dock-in-bar {
+  position: static !important;
+  transform: none !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  width: 34px;
+  height: 34px;
+  box-shadow: none;
+}
+/* A dock button kept on the screen where it was dropped. */
+.dock-floating {
+  position: absolute !important;
+  left: var(--fx, 0px) !important;
+  top: var(--fy, 0px) !important;
+  bottom: auto !important;
+  transform: none !important;
+  opacity: 1 !important;
+}
+.dock-floating.dock-hidden {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+.dock-floating.dock-dragging {
+  transition: none !important;
+  z-index: 5;
+}
+#dockBar.dock-hidden .dock-in-bar {
+  pointer-events: none !important;
+}
+body.dock-arrange .dock-managed {
+  outline: 2px dashed rgba(96, 165, 250, 0.85);
+  outline-offset: 2px;
 }
 #dockKeyboard .tempMouseIcon,
 #dockKeyboard.temp-mouse .kbIcon {
