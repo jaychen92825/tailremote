@@ -667,6 +667,23 @@ the stream connects (when the size differs). Before, the stream connected at
 the old size, the fit followed, and the Mac's `reconnectRequired` made a
 second connection and a second layout pass.
 
+### 2.4.36: the cover holds the Mac's own input back
+
+Seen on 2.4.35: with the cover up, typing at the Mac showed no hint and the
+keys went into the app on the virtual display. Two causes:
+
+- The hint was drawn, but with no cover picture the built-in screen's
+  backlight is at 0, so it couldn't be seen. The screen is now lit (0.4)
+  while the hint shows, then dimmed again.
+- The cover only watched the Mac's input (a global monitor); nothing held
+  it back. Now an event tap (HID level, session level if refused) holds
+  back the Mac's own keys, clicks, pointer movement and scrolling while the
+  cover is up. Events posted for a remote viewer carry a marker in
+  eventSourceUserData (PlatformInputSession, also inside the input daemon)
+  and pass. Control-Option-Command-Esc is caught in the tap and takes the
+  Mac back. Without Accessibility access the tap can't be made and it falls
+  back to watching only.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

@@ -61,9 +61,19 @@ final class PlatformHostBlank {
     private var savedKeyboard: KeyboardBacklight.State?
     private let keyboard = KeyboardBacklight()
     private var screenObserver: NSObjectProtocol?
-    /// Watches the Mac's own keyboard and mouse buttons while covered.
+    /// Holds back the Mac's own keyboard, mouse and trackpad while covered,
+    /// so typing at the Mac doesn't land in the remote viewer's apps.
+    private var localInputTap: CFMachPort?
+    private var localInputSource: CFRunLoopSource?
+    /// Fallback when the tap can't be made: only watches, to show the hint.
     private var localInputMonitor: Any?
     private var hintTask: Task<Void, Never>?
+    /// The take-back hint is on screen: the built-in screen is lit for it.
+    private var hintShowing = false
+    static let hintBrightness: Float = 0.4
+    /// Control-Option-Command-Escape pressed at the Mac while covered (the
+    /// tap holds it back from the app's own hotkey monitor).
+    var onTakeBack: (() -> Void)?
     private static let hintID = NSUserInterfaceItemIdentifier("tailremote.cover.hint")
 
     static var pictureURL: URL {
@@ -152,26 +162,95 @@ final class PlatformHostBlank {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.apply() }
         }
-        // Someone at the Mac pressed a key or clicked: tell them on the cover
-        // how to take the Mac back. A touch by accident ends nothing; only the
-        // key combination (Control-Option-Command-Escape) does.
-        if localInputMonitor == nil {
-            localInputMonitor = NSEvent.addGlobalMonitorForEvents(
-                matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
-            ) { [weak self] event in
-                guard Self.isFromThisMac(event) else { return }
-                MainActor.assumeIsolated { self?.showHint() }
-            }
+        // Someone at the Mac pressed a key or clicked: the input goes nowhere
+        // (not into the remote viewer's apps), and the cover tells them how to
+        // take the Mac back. A touch by accident ends nothing; only the key
+        // combination (Control-Option-Command-Escape) does.
+        startLocalInputTap()
+    }
+
+    /// False for the events TailRemote posts for a remote viewer (marked by
+    /// PlatformInputSession, or posted by this process); true for everything
+    /// else, such as the Mac's own keyboard, trackpad or mouse.
+    nonisolated static func isFromThisMac(_ event: NSEvent) -> Bool {
+        guard let cg = event.cgEvent else { return true }
+        return isFromThisMac(cg)
+    }
+
+    nonisolated static func isFromThisMac(_ event: CGEvent) -> Bool {
+        if event.getIntegerValueField(.eventSourceUserData) == PlatformInputSession.remoteInputMarker { return false }
+        return event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid())
+    }
+
+    nonisolated static func isTakeBackKey(_ event: CGEvent) -> Bool {
+        let needed: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
+        return event.getIntegerValueField(.keyboardEventKeycode) == 53 && event.flags.contains(needed)
+    }
+
+    private static let localInputTypes: [CGEventType] = [
+        .keyDown, .keyUp, .flagsChanged,
+        .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp,
+        .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel,
+    ]
+
+    private func startLocalInputTap() {
+        guard localInputTap == nil, localInputMonitor == nil else { return }
+        let mask = Self.localInputTypes.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        // At the HID level first, so the Mac's own pointer doesn't move
+        // either; the session level if that's refused.
+        let made = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
+                                     eventsOfInterest: mask, callback: hostBlankLocalInputCallback, userInfo: me)
+            ?? CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+                                 eventsOfInterest: mask, callback: hostBlankLocalInputCallback, userInfo: me)
+        if let tap = made {
+            let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+            CGEvent.tapEnable(tap: tap, enable: true)
+            localInputTap = tap
+            localInputSource = source
+            return
+        }
+        // No tap (no Accessibility access): the Mac's input still reaches the
+        // apps, but the hint shows and the app's hotkey monitor still works.
+        localInputMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] event in
+            guard Self.isFromThisMac(event) else { return }
+            MainActor.assumeIsolated { self?.showHint() }
         }
     }
 
-    /// False for the events TailRemote itself posts for a remote viewer
-    /// (their source is this process); true for everything else, such as the
-    /// Mac's own keyboard, trackpad or mouse. Kept this loose on purpose, so
-    /// the take-back key never stops working.
-    nonisolated static func isFromThisMac(_ event: NSEvent) -> Bool {
-        guard let cg = event.cgEvent else { return true }
-        return cg.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid())
+    private func stopLocalInputTap() {
+        if let tap = localInputTap { CGEvent.tapEnable(tap: tap, enable: false) }
+        if let source = localInputSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let tap = localInputTap { CFMachPortInvalidate(tap) }
+        localInputTap = nil
+        localInputSource = nil
+        if let localInputMonitor { NSEvent.removeMonitor(localInputMonitor) }
+        localInputMonitor = nil
+    }
+
+    /// Called by the tap on the main run loop for one of the Mac's own
+    /// events. Returns false to hold it back.
+    fileprivate func handleLocalInput(_ type: CGEventType, _ event: CGEvent) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap = localInputTap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return true
+        }
+        guard active else { return true }
+        if type == .keyDown && Self.isTakeBackKey(event) {
+            // Not from inside the tap's own callback: taking the Mac back
+            // removes this tap.
+            let action = onTakeBack
+            Task { @MainActor in action?() }
+            return false
+        }
+        switch type {
+        case .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown: showHint()
+        default: break
+        }
+        return false
     }
 
     static let hintText = """
@@ -207,6 +286,16 @@ final class PlatformHostBlank {
             }
             label.isHidden = false
         }
+        // With no picture the built-in screen's backlight is off, so the hint
+        // would be invisible: light it while the hint shows.
+        if !hintShowing {
+            hintShowing = true
+            for id in covers.keys where CGDisplayIsBuiltin(id) != 0 {
+                if let current = DisplayBrightness.get(id), current < Self.hintBrightness {
+                    DisplayBrightness.set(id, Self.hintBrightness)
+                }
+            }
+        }
         hintTask?.cancel()
         hintTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(8))
@@ -214,6 +303,8 @@ final class PlatformHostBlank {
             for window in self.covers.values {
                 window.contentView?.subviews.first(where: { $0.identifier == Self.hintID })?.isHidden = true
             }
+            self.hintShowing = false
+            self.apply()
         }
     }
 
@@ -237,7 +328,8 @@ final class PlatformHostBlank {
             CGDisplayRestoreColorSyncSettings()
             gammaDisplays = []
         }
-        let level: Float = picture == nil ? 0 : Self.pictureBrightness
+        var level: Float = picture == nil ? 0 : Self.pictureBrightness
+        if hintShowing { level = max(level, Self.hintBrightness) }
         var added: [NSWindow] = []
         for id in displays {
             if viewed.contains(id) && !captureExclusionWorks {
@@ -349,10 +441,10 @@ final class PlatformHostBlank {
         timer = nil
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
-        if let localInputMonitor { NSEvent.removeMonitor(localInputMonitor) }
-        localInputMonitor = nil
+        stopLocalInputTap()
         hintTask?.cancel()
         hintTask = nil
+        hintShowing = false
         revealTask?.cancel()
         revealTask = nil
         guard active else { return }
@@ -520,4 +612,19 @@ final class KeyboardBacklight {
             _ = setAuto(client, NSSelectorFromString("enableAutoBrightness:forKeyboard:"), true, state.id)
         }
     }
+}
+
+
+/// Event tap callback for the cover (a plain function: a C callback can't be
+/// actor-isolated). Remote viewers' events pass; the Mac's own go to the
+/// cover, which holds them back while it is up.
+private func hostBlankLocalInputCallback(
+    proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, refcon: UnsafeMutableRawPointer?
+) -> Unmanaged<CGEvent>? {
+    guard let refcon else { return Unmanaged.passUnretained(event) }
+    let control = type == .tapDisabledByTimeout || type == .tapDisabledByUserInput
+    guard control || PlatformHostBlank.isFromThisMac(event) else { return Unmanaged.passUnretained(event) }
+    let cover = Unmanaged<PlatformHostBlank>.fromOpaque(refcon).takeUnretainedValue()
+    let keep = MainActor.assumeIsolated { cover.handleLocalInput(type, event) }
+    return keep ? Unmanaged.passUnretained(event) : nil
 }

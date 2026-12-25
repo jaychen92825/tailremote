@@ -121,7 +121,12 @@ final class PlatformInputSession: NSObject {
     init(display: CGDirectDisplayID) {
         self.display = display
         bounds = CGDisplayBounds(display)
-        postEvent = { $0.post(tap: .cghidEventTap) }
+        postEvent = { event in
+            // Marked, so the Mac's cover can tell a remote viewer's input
+            // (from this app or its input daemon) from the Mac's own keyboard.
+            event.setIntegerValueField(.eventSourceUserData, value: PlatformInputSession.remoteInputMarker)
+            event.post(tap: .cghidEventTap)
+        }
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(updateBounds),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -591,6 +596,9 @@ final class PlatformInputSession: NSObject {
         if bits & 16 != 0 { flags.insert(.maskAlphaShift) }
         return flags
     }
+
+    /// eventSourceUserData on every event posted for a remote viewer.
+    nonisolated static let remoteInputMarker: Int64 = 0x5452_6D74_496E_7074 // "TRmtInpt"
 
     private static let fnKeyCode: CGKeyCode = 0x3F
     private static let modifierKeys: ClosedRange<CGKeyCode> = 0x36...0x3F

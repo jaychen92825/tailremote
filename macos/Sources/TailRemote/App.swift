@@ -108,6 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Task { @MainActor in self?.host.takeBackFromMacKeyboard() }
         }
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: onKey)
+        // While the cover is up it holds the Mac's own keys back, this one too.
+        host.hostBlank.onTakeBack = { [weak self] in self?.host.takeBackFromMacKeyboard() }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { onKey($0); return $0 }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Self.makeStatusBarIcon()
