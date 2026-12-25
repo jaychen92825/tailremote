@@ -846,6 +846,19 @@ to the home screen stays the user's swipe.
   go (`body.dock-kb`) and come back when the keyboard closes.
 - Stream mode buttons (Maxxing, Data Saver) get icons.
 
+### 2.4.54: push up on Android with the key bar off
+
+Cause, from Jay's screenshots: the page is set to `interactive-widget=
+resizes-content`, so on Android the page itself gets shorter when the
+keyboard opens and the keyboard adds no offset; with the special key bar
+off (display: none) the inset given to the zoom was 0. Push up only lined
+up when the inset was above 0, so the picture stayed centred in the
+shorter stage, cut at the top and the bottom (input box and Dock hidden).
+Push up now runs whenever push mode is on with the keyboard up (fitLock
+set), and moving the picture by hand works there too; a hand move is
+forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
+(the no-inset case fails on 2.4.53: bottom at 625 instead of 450).
+
 ### 2.4.53: browser full screen button; push up readout
 
 - The browser's full screen button (#full) showed at the left of the

@@ -41,6 +41,12 @@ export function createZoom(stage, video) {
   const mouseDockEl = typeof document !== 'undefined' ? document.getElementById('mouseDock') : null;
   const dockKeyboardEl = typeof document !== 'undefined' ? document.getElementById('dockKeyboard') : null;
 
+  // The soft keyboard is up: an inset was given, or push up is on (which
+  // only happens with the keyboard up, inset or not).
+  function keyboardUp() {
+    return keyboardInset > 0 || fitLock !== null;
+  }
+
   function invalidateSlacks() {
     cachedTopSlack = null;
     cachedBottomSlack = null;
@@ -413,7 +419,12 @@ export function createZoom(stage, video) {
   // top goes off the screen. Not after the user moved the picture.
   let lastPush = 'never';
   function alignPushed() {
-    lastPush = !fitLock ? 'not push mode' : keyboardInset <= 0 ? 'no keyboard' : kbUserPanned ? 'moved by hand'
+    // fitLock is only set while the keyboard is up in push mode. Don't also
+    // require a keyboard inset: with the page resized for the keyboard
+    // (interactive-widget=resizes-content) and the key bar off, the inset is
+    // 0 while the keyboard is up, and the picture stayed centred, cut at
+    // both ends (2.4.53, seen on Android).
+    lastPush = !fitLock ? 'not push mode' : kbUserPanned ? 'moved by hand'
       : !frame || !viewport ? 'no picture' : scale > 1 ? 'zoomed in' : '';
     if (lastPush) return;
     // The key bar's (or keyboard's) real top edge when the page measured it;
@@ -435,7 +446,7 @@ export function createZoom(stage, video) {
     if (!frame) return;
     clearKbPan();
     autoKbShiftY = 0;
-    kbUserPanned = keyboardInset > 0;
+    kbUserPanned = keyboardUp();
     place(
       requested,
       (anchor.x - frame.left) / frame.width,
@@ -539,6 +550,12 @@ export function createZoom(stage, video) {
       const next = size && size.width > 0 && size.height > 0
         ? { width: Math.round(size.width), height: Math.round(size.height) } : null;
       if (next?.width === fitLock?.width && next?.height === fitLock?.height) return;
+      // Push up starting or ending is a fresh start: a hand move from an
+      // earlier keyboard doesn't stop the picture from lining up.
+      if (!next || !fitLock) {
+        kbUserPanned = false;
+        autoKbShiftY = 0;
+      }
       fitLock = next;
       measure();
     },
@@ -546,11 +563,11 @@ export function createZoom(stage, video) {
     settle,
     stopSettle,
     panBy(dx, dy, elastic = false) {
-      if (frame && (scale > 1 || keyboardInset > 0)) {
+      if (frame && (scale > 1 || keyboardUp())) {
         stopSettle();
         clearKbPan();
         autoKbShiftY = 0;
-        kbUserPanned = keyboardInset > 0;
+        kbUserPanned = keyboardUp();
         if (!elastic) {
           place(scale, 0, 0, frame.left + dx, frame.top + dy);
           return;
