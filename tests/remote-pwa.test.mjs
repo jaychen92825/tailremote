@@ -48,3 +48,11 @@ test('the page links the manifest and an icon; the viewer worker leaves /_tr/ al
   const sw = readFileSync(join(root, 'sw.js'), 'utf8');
   assert.match(sw, /const OWN = \['\/_tr\/'/);
 });
+
+test('the remote page lets the keyboard resize it, like the viewer page', () => {
+  const viewport = (file) => readFileSync(file, 'utf8').match(/<meta name="viewport" content="([^"]+)"/)[1];
+  const remote = viewport(join(root, '_tr/index.html'));
+  const viewer = viewport(new URL('../web/index.html', import.meta.url).pathname);
+  assert.equal(remote, viewer);
+  assert.match(remote, /interactive-widget=resizes-content/);
+});

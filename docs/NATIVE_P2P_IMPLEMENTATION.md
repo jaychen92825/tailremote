@@ -847,6 +847,19 @@ to the home screen stays the user's swipe.
   go (`body.dock-kb`) and come back when the keyboard closes.
 - Stream mode buttons (Maxxing, Data Saver) get icons.
 
+### Push up behind the keyboard again on the remote page (after 07d1f2d)
+
+Report (Jay): after installing the new build (and the remote page as an
+app), push up hid the bottom again. Cause: the viewer runs in a frame of
+the remote page, and only the top page's viewport setting decides how
+the keyboard takes room. The viewer page has `interactive-widget=
+resizes-content` (the page gets shorter, 2.4.54's case); the remote page
+didn't, so Chrome used its default (only the visual viewport shrinks): the
+frame kept its full height behind the keyboard and the viewer inside it
+never saw the keyboard's room. The remote page now has the viewer's exact
+viewport setting (also no page zoom). Test in tests/remote-pwa.test.mjs.
+Worker deploy only.
+
 ### Remote page as an installable app; pairing kept (after 2.4.58)
 
 Report (Jay): the Native P2P page on the Cloudflare address offered no

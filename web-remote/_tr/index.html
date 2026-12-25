@@ -2,7 +2,12 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Same as the viewer page (web/index.html): the viewer runs in a frame of
+     this page, and only the top page decides how the keyboard takes room.
+     resizes-content makes the page (and so the frame) shorter, which is what
+     the viewer's keyboard and push up code expect; without it the frame kept
+     its full height behind the keyboard. No page zoom, as in the viewer. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#111">
 <title>TailRemote</title>
