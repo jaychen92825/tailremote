@@ -1,4 +1,3 @@
-import { createJitterPolicy } from './jitter-policy.js';
 // H.264 level limits, in macroblocks per frame and macroblocks per second.
 const levels = [
   [0x1f, 3600, 108000], [0x20, 5120, 216000], [0x28, 8192, 245760],
@@ -374,17 +373,25 @@ export async function setViewerOffer(pc, display, fps, codec, preferHdr = false)
 }
 
 /**
- * Sets the video receiver's jitter buffer target once a second, from
- * createJitterPolicy (jitter-policy.js). getMode() gives 'auto', 'browser' or
- * a fixed number of milliseconds as text. state() is read by the stats HUD.
+ * Receive jitter buffer: left to the browser's own estimator, except on the
+ * same machine or a wired LAN (RTT under 3 ms), where it is set to 0.
+ *
+ * Chrome treats jitterBufferTarget as a floor, never a cap: a value below its
+ * own estimate changes nothing and a value above it adds delay. Phone tests
+ * (Dec 2026) showed exactly that: targets of 10 to 20 ms still gave 47 ms on
+ * a 4G path, and the 50 ms (2.4.26, from RTT) or 80 ms (2.4.27, from loss)
+ * floors became the buffer. The sender also bounds it with the playout-delay
+ * header (TailRTC). So the page no longer adds its own adaptation on top.
  */
-export function createJitterBufferController(pc, isActive, getMode = () => 'auto') {
+export function chooseJitterBufferTarget(rttMs) {
+  if (rttMs == null) return undefined; // not measured yet: leave as is
+  return rttMs < 3 ? 0 : null;
+}
+
+export function createJitterBufferController(pc, isActive) {
   let videoReceiver = null;
   let targetMs; // undefined until first set
   let timer = null;
-  let policy = createJitterPolicy();
-  let prev = null;
-  let lastReason = 'starting';
   const supported = typeof RTCRtpReceiver !== 'undefined' &&
     ('jitterBufferTarget' in RTCRtpReceiver.prototype || 'playoutDelayHint' in RTCRtpReceiver.prototype);
   const apply = (ms) => {
@@ -404,58 +411,30 @@ export function createJitterBufferController(pc, isActive, getMode = () => 'auto
     try {
       const report = await pc.getStats();
       if (!isActive()) return;
-      let pair = null;
-      let inbound = null;
       for (const r of report.values()) {
-        if (!pair && r.type === 'candidate-pair' && (r.selected || (r.nominated && r.state === 'succeeded'))) pair = r;
-        if (r.type === 'inbound-rtp' && (r.kind === 'video' || r.mediaType === 'video')) inbound = r;
+        if (r.type === 'candidate-pair' && (r.selected || (r.nominated && r.state === 'succeeded'))) {
+          apply(chooseJitterBufferTarget(Number.isFinite(r.currentRoundTripTime) ? r.currentRoundTripTime * 1000 : null));
+          return;
+        }
       }
-      const rttMs = Number.isFinite(pair?.currentRoundTripTime) ? pair.currentRoundTripTime * 1000 : null;
-      const cur = inbound ? {
-        recv: inbound.packetsReceived || 0, lost: inbound.packetsLost || 0,
-        freezes: inbound.freezeCount || 0, dropped: inbound.framesDropped || 0,
-      } : null;
-      let lossPct = 0;
-      let freezes = 0;
-      let dropped = 0;
-      if (cur && prev) {
-        const dRecv = Math.max(0, cur.recv - prev.recv);
-        const dLost = Math.max(0, cur.lost - prev.lost);
-        lossPct = dRecv + dLost > 0 ? (dLost * 100) / (dRecv + dLost) : 0;
-        freezes = Math.max(0, cur.freezes - prev.freezes);
-        dropped = Math.max(0, cur.dropped - prev.dropped);
-      }
-      prev = cur;
-      const decision = policy.next({
-        mode: String(getMode() || 'auto'),
-        rttMs,
-        jitterMs: Number.isFinite(inbound?.jitter) ? inbound.jitter * 1000 : null,
-        lossPct, freezes, dropped,
-      });
-      lastReason = decision.reason;
-      apply(decision.targetMs);
     } catch {}
   };
-  const schedule = (delayMs) => {
+  const schedule = (delayMs, step = 0) => {
     stop();
     if (!isActive() || pc.connectionState !== 'connected') return;
     timer = setTimeout(async () => {
       timer = null;
       await probe();
-      schedule(1000);
+      schedule(step === 0 ? 400 : (step === 1 ? 900 : 5000), step + 1);
     }, delayMs);
   };
   return {
     setReceiver(receiver) { videoReceiver = receiver || null; },
-    start() {
-      policy = createJitterPolicy();
-      prev = null;
-      schedule(200);
-    },
+    start() { schedule(200, 0); },
     stop,
-    /** For the stats HUD: what this controller asked the browser for. */
+    /** For the stats HUD: what this page asked the browser for (null: browser default). */
     state() {
-      return { supported, targetMs: targetMs === undefined ? null : targetMs, mode: String(getMode() || 'auto'), reason: lastReason };
+      return { supported, targetMs: targetMs === undefined ? null : targetMs, mode: 'browser' };
     },
   };
 }

@@ -266,6 +266,26 @@ export function installTouchInput({
     pendingTap = null;
   }
 
+  // Immediate local sign that a tap was sent, where the finger was. It only
+  // confirms the phone sent the click; the Mac's reaction comes with the
+  // video. Used where no cursor is shown (touchscreen mode).
+  let tapRipple = null;
+  function showTapRipple(x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (!tapRipple && !document.body?.append) return;
+    if (!tapRipple) {
+      tapRipple = document.createElement('div');
+      tapRipple.className = 'tapRipple';
+      tapRipple.setAttribute('aria-hidden', 'true');
+      document.body.append(tapRipple);
+    }
+    tapRipple.style.left = x + 'px';
+    tapRipple.style.top = y + 'px';
+    tapRipple.classList.remove('on');
+    void tapRipple.offsetWidth; // restart the animation
+    tapRipple.classList.add('on');
+  }
+
   function emitPendingTap(tap, direct = false) {
     if (!tap || !tap.target) return;
     state.pos = tap.target;
@@ -591,13 +611,16 @@ export function installTouchInput({
         startInertia('scroll', g.vx, g.vy, g.scrollScale);
       }
     } else if (remaining === 0 && g.target && !g.caughtInertia && g.kind === 'touchPress') {
+      showTapRipple(g.start.x, g.start.y);
       commitTap({ target: g.target, mods: modifiers(), button: 0 }, emitPendingTap);
     } else if (remaining === 0 && g.target && !g.caughtInertia && g.kind === 'touchHold') {
       // Long press, as on a phone: select the word under the finger (a
       // double click). Long press and drag still selects a range.
+      showTapRipple(g.start.x, g.start.y);
       commitTap({ target: g.target, mods: modifiers(), button: 0, clicks: 2 }, emitPendingTap);
     } else if (g.kind === 'touchPair' && g.pairTap && !g.caughtInertia && g.target) {
       // Two-finger tap: right click (the menu that long press used to open).
+      showTapRipple(g.start.x, g.start.y);
       commitTap({ target: g.target, mods: modifiers(), button: 2 }, emitPendingTap);
     }
     // Do not reinterpret the one finger left after a multi-touch gesture as a tap.
@@ -613,7 +636,13 @@ export function installTouchInput({
         renderCursor();
       }
       if (event.cancelable) event.preventDefault();
-      const caughtInertia = Boolean(inertiaRaf && (mode() === 'touchscreen' || Math.hypot(inertiaVx, inertiaVy) >= INERTIA_CATCH_SPEED));
+      // A touch on a fling that is still visibly moving only stops it (no
+      // click). On its slow tail (under INERTIA_CATCH_SPEED, about the last
+      // 0.4 s) the touch is a normal tap again: the remote picture lags, so
+      // the page often looks still there and a swallowed tap reads as a
+      // missed click. Touchscreen mode used to swallow taps for the whole
+      // fling (up to about 0.9 s).
+      const caughtInertia = Boolean(inertiaRaf && Math.hypot(inertiaVx, inertiaVy) >= INERTIA_CATCH_SPEED);
       stopPanInertia();
       zoom.stopSettle?.();
       const prior = gesture;

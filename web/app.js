@@ -1,6 +1,5 @@
 import { api } from './api.js';
 import { setAudioOffer } from './codec.js';
-import { JB_MODES } from './jitter-policy.js';
 import { bumpDisplayModeVersion, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
 import { nearlySameFit, readFitPrefs, TEXT_SIZES, touchFitArea, touchFitTarget } from './touch-fit.js';
 import { installDisplaySwitcher } from './display-switcher.js';
@@ -54,7 +53,6 @@ const DEFAULTS = {
   view: 'fit',
   hud: false,
   hudDetail: false,
-  jbMode: 'auto',
   hdr: false,
 };
 
@@ -425,7 +423,6 @@ function startViewer() {
     }
     if (!['mouse', 'direct', 'touchscreen'].includes(prefs.touch)) prefs.touch = DEFAULTS.touch;
     prefs.hdr = Boolean(prefs.hdr);
-    if (!JB_MODES.includes(String(prefs.jbMode))) prefs.jbMode = DEFAULTS.jbMode;
     prefs.fps = streamMode(prefs).fps;
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
     if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';

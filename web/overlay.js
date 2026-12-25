@@ -741,7 +741,6 @@ export function initOverlay({
         requestedFps: prefs.fps,
         maxBitrateMbps: prefs.dataSaver ? 3 : 'none',
         codec: prefs.codec,
-        jbMode: prefs.jbMode,
         maxSize: cur?.offerMaxSize ? cur.offerMaxSize.maxWidth + 'x' + cur.offerMaxSize.maxHeight : 'none',
         viewer: navigator.userAgent.replace(/^Mozilla\/5\.0 /, '').slice(0, 120),
       });

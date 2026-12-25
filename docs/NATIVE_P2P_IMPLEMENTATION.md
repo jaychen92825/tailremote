@@ -527,6 +527,50 @@ finger touching the glass to the change on the phone. Ten taps per mode,
 same place and settings; report median and worst. The HUD estimate leaves
 out capture and display, so it reads lower than this.
 
+### Phone tests with ADB and the fixes in 2.4.30 (2026-12-25)
+
+Two 60 s rounds per path (user, Xiaomi 15 Ultra, Singtel 4G, 60 fps
+requested). Round 2: RTT avg 43 ms Tailscale vs 72 ms P2P; jitter buffer
+79.1 vs 47.3 ms; est. video delay 115.5 vs 98.2 ms; loss 2.16% vs 0%;
+fps about 30 on both at 19 to 20 Mbps. The 80 ms jitter buffer target was
+set in 60 of 60 Tailscale samples and 0 of 60 P2P samples. Round 1:
+Tailscale went through the Singapore DERP relay and still had the lower
+RTT (37.7 vs 67.0 ms).
+
+Root causes confirmed in code and data:
+1. Jitter buffer: 2.4.27's policy raised the floor 10 ms per second of 2%
+   loss, up to 80 ms, and held it; Tailscale's lossy round pinned it at 80
+   (actual 79). On P2P its 10 to 20 ms targets left the actual at 47 ms:
+   Chrome's own estimate. A page target can only add delay. Fix: removed
+   `jitter-policy.js` and the test setting; the page leaves the target to
+   the browser (0 only under 3 ms RTT, as before 2.4.26). TailRTC's
+   playout-delay header (sender bounds) is unchanged.
+2. Missed taps after a scroll: in touchscreen mode a touch during a fling
+   only stopped it, for the whole fling (up to about 0.9 s with scroll
+   friction 5.5/s). The remote picture lags, so the page often already looks
+   still and the tap seems lost. Now only a fling still above 180 px/s (as in
+   the other modes) is caught; on the slow tail a tap clicks.
+3. No local feedback in touchscreen mode (no cursor): a ring now shows at the
+   finger when a tap is sent. It confirms sending only.
+4. Mac: inbound DataChannel messages over 256 pending items (main thread
+   busy) were all dropped, clicks and keys included. Now only moves, wheel
+   and microphone blocks are dropped; buttons, keys, text and magnify always
+   go through. Check for past drops with
+   `log show --last 1d --predicate 'eventMessage CONTAINS "pending delivery ceiling"'`.
+
+Checked, no change:
+- Input transport: buttons, keys and text go on the reliable ordered
+  `input` channel with coordinates in each button message; moves on the
+  unordered `mouse` channel. Same channels on Tailscale and P2P, no tunnel.
+  Touchscreen taps are sent at touchend with no timer (direct mode keeps its
+  150 ms thumb-zoom wait). The Mac counts a second tap within 0.48 s and
+  5 px as a double click, as macOS does.
+- Encoder: real time, no frame reordering, MaxFrameDelayCount 0; capture
+  minimum interval 0.85/fps. About 30 fps at 60 requested follows the
+  content (ScreenCaptureKit sends frames on change); no cap found.
+- RTT gap of about 29 ms: carrier routing (Tailscale's DERP relay in
+  Singapore was faster than the direct public path). Not addressed.
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

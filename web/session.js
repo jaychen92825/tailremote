@@ -546,7 +546,7 @@ export function initSession({
           }
         });
       };
-      const jb = createJitterBufferController(pc, () => current === session, () => getPrefs()?.jbMode || 'auto');
+      const jb = createJitterBufferController(pc, () => current === session);
       session.stopJb = jb.stop;
       session.jbState = jb.state;
       const presentationWatchdog = createPresentationWatchdog({

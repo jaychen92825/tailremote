@@ -212,7 +212,12 @@ final class TailRTCSession {
             guard let userData else { return }
             let box = Unmanaged<TailRTCCallbackBox>.fromOpaque(userData).takeUnretainedValue()
             guard let session = box.session else { return }
-            guard session.reserveInboundDCBudget(bytes: len) else {
+            // Clicks, key presses and text are never dropped when the main
+            // thread falls behind: losing one leaves a tap without effect or
+            // a key held down. Pointer moves, wheel and microphone blocks
+            // can be dropped; a newer one replaces them.
+            let essential = len > 0 && dataPtr.map { TailRTCSession.isEssentialInput($0[0]) } == true
+            guard session.reserveInboundDCBudget(bytes: len, force: essential) else {
                 TailRTCSession.logger.warning(
                     "Dropping inbound DataChannel message (\(len) bytes): pending delivery ceiling reached"
                 )
@@ -439,11 +444,18 @@ final class TailRTCSession {
         }
     }
 
-    private func reserveInboundDCBudget(bytes: Int) -> Bool {
+    /// Input messages whose loss changes what happens on the Mac: mouse
+    /// button down/up (0x02, 0x03), key down/up (0x05, 0x06), text (0x07)
+    /// and magnify phases (0x08). Same tags as web/input-sender.js.
+    static func isEssentialInput(_ tag: UInt8) -> Bool {
+        tag == 0x02 || tag == 0x03 || tag == 0x05 || tag == 0x06 || tag == 0x07 || tag == 0x08
+    }
+
+    private func reserveInboundDCBudget(bytes: Int, force: Bool = false) -> Bool {
         stateLock.withLock { state in
             let cost = max(bytes, 1)
-            if state.pendingInboundDCItems + 1 > Self.maxPendingInboundDCItems ||
-                state.pendingInboundDCBytes + cost > Self.maxPendingInboundDCBytes {
+            if !force && (state.pendingInboundDCItems + 1 > Self.maxPendingInboundDCItems ||
+                state.pendingInboundDCBytes + cost > Self.maxPendingInboundDCBytes) {
                 return false
             }
             state.pendingInboundDCItems += 1

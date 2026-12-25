@@ -2375,3 +2375,27 @@ dialog[data-kind='apps'] .appManager { max-height: none; min-height: 0; flex: 1;
 dialog[data-kind='apps'] .appList { flex: 1; min-height: 0; }
 .appFollow { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 13px; color: var(--ink); min-height: 34px; }
 .appFollow input { width: 18px; height: 18px; accent-color: var(--accent); }
+
+/* Local tap confirmation (input-touch.js showTapRipple). */
+.tapRipple {
+  position: fixed;
+  z-index: 3;
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  opacity: 0;
+}
+.tapRipple.on {
+  animation: tapRipple 260ms ease-out;
+}
+@keyframes tapRipple {
+  from { opacity: 0.9; transform: scale(0.55); }
+  to { opacity: 0; transform: scale(1.25); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tapRipple.on { animation-duration: 1ms; }
+}

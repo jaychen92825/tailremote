@@ -182,6 +182,19 @@ test('fast swipe has inertia and touching again catches it without clicking', (t
   assert.deepEqual(buttons(f), []);
 });
 
+test('a tap on the slow tail of a fling clicks (and stops the fling)', (t) => {
+  // The remote picture lags, so the page already looks still: swallowing this
+  // tap read as a missed click. A fast fling is still only caught (above).
+  const f = fixture(t);
+  f.start([150, 150]); f.advance(16); f.move([150, 100]); f.end();
+  for (let i = 0; i < 40; i += 1) f.frame(16); // about 0.64 s: under the catch speed
+  assert.ok(f.rafs.size > 0, 'fling still running');
+  f.start([150, 120]); f.end();
+  assert.deepEqual(buttons(f), [['down', 0], ['up', 0]]);
+  f.frame(100);
+  assert.equal(f.rafs.size, 0);
+});
+
 test('touch from outside the remote frame cannot click or scroll', (t) => {
   const f = fixture(t);
   f.start([-10, 100]); f.advance(20); f.move([50, 100]); f.end();
