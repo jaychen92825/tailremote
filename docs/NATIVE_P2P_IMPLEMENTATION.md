@@ -1072,3 +1072,20 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   a pinned hash check, or move to a native client.
 - Passkey unlock isn't offered over the remote path yet (its relying party is
   the Tailscale name).
+
+### 2.4.59: faster remote start; quicker recovery after the background
+
+- The phone no longer waits for ICE gathering to "complete" before sending
+  its offer (remote page and the viewer's media session). On mobile data,
+  gathering often completes only when a slow STUN server times out (up to
+  3 s per session); now it stops 250 ms after the first public (srflx)
+  address, still capped at 3 s.
+- Back from the background after more than 3 s, the remote page pings the
+  Mac over the tunnel. No pong within 1.5 s means the Mac already dropped
+  the link, so the page reconnects at once instead of waiting for the
+  browser's consent checks to fail (often 10 to 30 s).
+- Timings in the diagnostics: `ice-gather` (time, why it stopped, candidate
+  counts), `first-frame` (time from tapping the Mac to the first picture),
+  `resume-check`. The badge shows link and picture times for 6 s.
+- Remote page changes need a Worker redeploy; the viewer change
+  (web/session.js) needs a Mac rebuild.

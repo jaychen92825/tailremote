@@ -51,7 +51,7 @@ export class TunnelClient {
   handle(data) {
     const f = parseFrame(data);
     if (!f) return;
-    if (f.type === T.PONG) return;
+    if (f.type === T.PONG) { this.onPong?.(); return; }
     const p = this.pending.get(f.id);
     if (!p) return;
     if (f.type === T.RES_HEAD) {

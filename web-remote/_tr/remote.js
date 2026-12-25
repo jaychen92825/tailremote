@@ -179,11 +179,31 @@ function isTailscaleIp(ip) {
   return /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip || '') || /^fd7a:115c:a1e0/i.test(ip || '');
 }
 
-function waitGathering(pc, ms) {
-  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+/**
+ * Waits for the phone's own addresses. Done when gathering completes, or a
+ * short moment after the first public (STUN) address arrived: on mobile data
+ * gathering often only "completes" when a slow or unreachable STUN server
+ * times out, and one public address is all the direct path needs (the Mac
+ * also learns the phone's address from its checks). At most `ms`. Start it
+ * before setLocalDescription so no candidate event is missed.
+ */
+export function waitGathering(pc, ms, afterPublicMs = 250) {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve({ reason: 'complete' });
   return new Promise((ok) => {
-    const t = setTimeout(ok, ms);
-    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); ok(); } });
+    let settle = 0;
+    let cap = 0;
+    const finish = (reason) => {
+      clearTimeout(cap);
+      clearTimeout(settle);
+      ok({ reason });
+    };
+    cap = setTimeout(() => finish('time limit'), ms);
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') finish('complete'); });
+    pc.addEventListener('icecandidate', (e) => {
+      if (!settle && e.candidate && / typ srflx /.test(e.candidate.candidate || '')) {
+        settle = setTimeout(() => finish('public address found'), afterPublicMs);
+      }
+    });
   });
 }
 
@@ -203,8 +223,13 @@ export async function connect(mac, onStatus = () => {}, log = () => {}) {
     pc.addTransceiver('video', { direction: 'recvonly' });
     const dc = pc.createDataChannel('tunnel', { ordered: true });
     dc.binaryType = 'arraybuffer';
+    const gatherStart = performance.now();
+    const gathering = waitGathering(pc, 3000);
     await pc.setLocalDescription(await pc.createOffer());
-    await waitGathering(pc, 3000);
+    const gathered = await gathering;
+    const types = (pc.localDescription.sdp.match(/ typ (\w+)/g) || []).map((t) => t.slice(5));
+    log('ice-gather', 'ok', { ms: Math.round(performance.now() - gatherStart),
+      value: gathered.reason + '; ' + ['host', 'srflx', 'relay'].map((k) => `${k} ${types.filter((t) => t === k).length}`).join(', ') });
     // Never offer Tailscale addresses: the remote path must work without it.
     const offer = pc.localDescription.sdp.split('\r\n')
       .filter((l) => !(l.startsWith('a=candidate:') && isTailscaleIp(l.split(' ')[4])))
@@ -248,7 +273,15 @@ export async function connect(mac, onStatus = () => {}, log = () => {}) {
     dc.onclose = () => tunnel.close();
     const keepalive = setInterval(() => { if (dc.readyState === 'open') dc.send(frame(T.PING, 0)); }, 15_000);
     pc.addEventListener('connectionstatechange', () => { if (pc.connectionState === 'closed' || pc.connectionState === 'failed') clearInterval(keepalive); });
-    return { pc, dc, tunnel, setupMs: Math.round(performance.now() - t0) };
+    // Is the Mac still there? A ping it answers within `ms` (after the page
+    // was in the background, where the link may have been dropped).
+    const probe = (ms = 1500) => new Promise((ok) => {
+      if (dc.readyState !== 'open') { ok(false); return; }
+      const timer = setTimeout(() => { tunnel.onPong = null; ok(false); }, ms);
+      tunnel.onPong = () => { clearTimeout(timer); tunnel.onPong = null; ok(true); };
+      try { dc.send(frame(T.PING, 0)); } catch { clearTimeout(timer); ok(false); }
+    });
+    return { pc, dc, tunnel, probe, setupMs: Math.round(performance.now() - t0) };
   } catch (error) {
     log('dc-open', 'failed', { error: error.message, wsState: sig.state() });
     sig.close();

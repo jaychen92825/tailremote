@@ -185,6 +185,7 @@ async function start(mac, { auto: automatic = false } = {}) {
   if (live || starting) return;
   if (!automatic) stopAuto();
   starting = true;
+  const startedAt = performance.now();
   freshDiag();
   showRetry('', null);
   const log = (step, st, detail) => diag.log(step, st, detail);
@@ -203,6 +204,7 @@ async function start(mac, { auto: automatic = false } = {}) {
     status('');
     revealViewer(info, conn.setupMs);
     watchConnection(live);
+    watchFirstFrame(live, info, conn.setupMs, startedAt);
   } catch (error) {
     resetViewer();
     stopBridge?.();
@@ -240,6 +242,27 @@ function watchConnection(session) {
     else if (st === 'disconnected') { clearTimeout(graceTimer); graceTimer = setTimeout(() => { if (pc.connectionState !== 'connected') lost(); }, 4000); }
     else if (st === 'connected') clearTimeout(graceTimer);
   });
+  // Back from the background: the Mac drops a link it hasn't heard from for
+  // a few seconds, while this page may still think it's up until the
+  // browser's own checks give out (up to half a minute). After a longer
+  // absence, ask the Mac; no answer within 1.5 s means reconnect now.
+  let hiddenAt = document.visibilityState === 'hidden' ? performance.now() : 0;
+  const onVisibility = async () => {
+    if (document.visibilityState === 'hidden') { hiddenAt = performance.now(); return; }
+    const away = hiddenAt ? performance.now() - hiddenAt : 0;
+    hiddenAt = 0;
+    if (live !== session || away < 3000) return;
+    const alive = pc.connectionState === 'connected' && await session.probe?.(1500);
+    diag.log('resume-check', alive ? 'ok' : 'info', { ms: Math.round(away), value: alive ? 'still connected' : 'reconnecting' });
+    if (!alive && live === session) {
+      const mac = session.mac;
+      disconnected(tr('The connection to the Mac ended.', '和 Mac 的连接断开了。'));
+      clearTimeout(auto?.timer);
+      auto = { mac, attempt: 0, timer: 0 };
+      start(mac, { auto: true });
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibility);
   const onNetwork = () => {
     if (live !== session) return;
     setTimeout(() => {
@@ -250,6 +273,7 @@ function watchConnection(session) {
   navigator.connection?.addEventListener?.('change', onNetwork);
   session.unwatch = () => {
     clearTimeout(graceTimer);
+    document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('online', onNetwork);
     navigator.connection?.removeEventListener?.('change', onNetwork);
   };
@@ -305,6 +329,30 @@ function loadViewer(timeoutMs = 25_000) {
   });
 }
 
+/**
+ * How long until the picture shows: the viewer page in the frame opens its
+ * own video connection after it loads. Logged, and shown on the badge with
+ * the connection time, so a slow start shows which part was slow.
+ */
+function watchFirstFrame(session, info, setupMs, startedAt) {
+  const shownAt = performance.now();
+  const timer = setInterval(() => {
+    if (live !== session || performance.now() - shownAt > 90_000) { clearInterval(timer); return; }
+    let video = null;
+    try { video = $('viewer').contentDocument?.getElementById('screen'); } catch {}
+    if (!video || video.readyState < 2 || !video.videoWidth) return;
+    clearInterval(timer);
+    const total = Math.round(performance.now() - startedAt);
+    diag.log('first-frame', 'ok', { ms: total, value: `picture ${((total - setupMs) / 1000).toFixed(1)} s after the link` });
+    const badge = $('badge');
+    badge.textContent = `${info?.kind || ''}${info?.rttMs != null ? ' · ' + info.rttMs + ' ms' : ''} · ${tr('link', '连接')} ${(setupMs / 1000).toFixed(1)} s · ${tr('picture', '画面')} ${(total / 1000).toFixed(1)} s`;
+    badge.style.display = 'block';
+    clearTimeout(badgeTimer);
+    badgeTimer = setTimeout(() => { badge.style.display = 'none'; }, 6000);
+  }, 250);
+}
+
+let badgeTimer = 0;
 function revealViewer(info, setupMs) {
   $('home').style.display = 'none';
   $('viewer').style.visibility = 'visible';
@@ -312,7 +360,8 @@ function revealViewer(info, setupMs) {
   if (info) {
     badge.textContent = `${info.kind}${info.rttMs != null ? ' · ' + info.rttMs + ' ms' : ''} · ${(setupMs / 1000).toFixed(1)} s`;
     badge.style.display = 'block';
-    setTimeout(() => { badge.style.display = 'none'; }, 4000);
+    clearTimeout(badgeTimer);
+    badgeTimer = setTimeout(() => { badge.style.display = 'none'; }, 4000);
   }
   console.info('TailRemote remote path', info, 'setup ms', setupMs);
 }

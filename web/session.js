@@ -25,20 +25,28 @@ function remoteIceServers() {
   return [];
 }
 
-function waitForIceGathering(pc, timeoutMs) {
+// Done when gathering completes, or a short moment after the first public
+// (STUN) address: on mobile data gathering often only "completes" once a
+// slow STUN server times out, and one public address is enough.
+function waitForIceGathering(pc, timeoutMs, afterPublicMs = 250) {
   if (pc.iceGatheringState === 'complete') return Promise.resolve();
   return new Promise((resolve) => {
-    const done = () => {
-      if (pc.iceGatheringState !== 'complete') return;
-      pc.removeEventListener('icegatheringstatechange', done);
+    let settle = 0;
+    const finish = () => {
+      pc.removeEventListener('icegatheringstatechange', onState);
+      pc.removeEventListener('icecandidate', onCandidate);
       clearTimeout(timer);
+      clearTimeout(settle);
       resolve();
     };
-    const timer = setTimeout(() => {
-      pc.removeEventListener('icegatheringstatechange', done);
-      resolve();
-    }, timeoutMs);
-    pc.addEventListener('icegatheringstatechange', done);
+    const onState = () => { if (pc.iceGatheringState === 'complete') finish(); };
+    const startSettle = () => { if (!settle) settle = setTimeout(finish, afterPublicMs); };
+    const onCandidate = (e) => { if (e.candidate && / typ srflx /.test(e.candidate.candidate || '')) startSettle(); };
+    const timer = setTimeout(finish, timeoutMs);
+    pc.addEventListener('icegatheringstatechange', onState);
+    pc.addEventListener('icecandidate', onCandidate);
+    // Candidates that arrived before this was called are in the description.
+    if (/ typ srflx /.test(pc.localDescription?.sdp || '')) startSettle();
   });
 }
 
