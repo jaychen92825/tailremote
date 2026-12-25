@@ -780,6 +780,14 @@ after the toolbar's auto-hide and a tap did nothing: it reveals the
 toolbar, which is inside the folded bar. It is now hidden whenever the
 bar is in use (`body.dock-active`), folded or not.
 
+### 2.4.46: one pop-up at a time
+
+The More menu and a panel (display, stream, apps, update, unlock) could be
+open together: a tap on More didn't close the panel, because the panel
+only closes on taps outside the toolbar. Opening More now closes the
+panel, and a panel opening (`tailremote:panelopen`) closes More. Panels
+already replace each other (one dialog).
+
 ## 9. Open items
 
 - Collect the Mac-side log for the baseline run.

@@ -201,6 +201,7 @@ export function installPanels({
     activeTrigger = trigger || null;
     if (activeTrigger) activeTrigger.setAttribute('aria-expanded', 'true');
     if (!panel.open) panel.show();
+    globalThis.dispatchEvent?.(new Event('tailremote:panelopen'));
     clearHideTimer();
     return true;
   }

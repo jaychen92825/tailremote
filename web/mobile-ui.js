@@ -733,8 +733,13 @@ export function installMobileUI({
     };
     moreButton.onclick = (e) => {
       e.stopPropagation();
-      setOpen(moreMenu.hidden);
+      const opening = moreMenu.hidden;
+      // One pop-up at a time: More closes an open panel (display, stream,
+      // apps, update), and a panel opening closes More.
+      if (opening) closePanel?.();
+      setOpen(opening);
     };
+    globalThis.addEventListener?.('tailremote:panelopen', () => setOpen(false));
     // Close after a choice (the button still does its own thing) and on any
     // tap elsewhere.
     moreMenu.addEventListener('click', () => setTimeout(() => setOpen(false), 0));
