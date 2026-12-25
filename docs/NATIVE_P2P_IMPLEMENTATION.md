@@ -846,6 +846,13 @@ to the home screen stays the user's swipe.
   go (`body.dock-kb`) and come back when the keyboard closes.
 - Stream mode buttons (Maxxing, Data Saver) get icons.
 
+### 2.4.55: open button where the fold button was
+
+The button that brings the folded bottom bar back was a small pill in the
+middle of the bottom edge, right over the Mac's Dock, so it got in the way
+of switching apps. It now sits at the bottom right, the same size and spot
+as the bar's fold button, so folding and opening happen in one place.
+
 ### 2.4.54: push up on Android with the key bar off
 
 Cause, from Jay's screenshots: the page is set to `interactive-widget=

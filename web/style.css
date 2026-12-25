@@ -2899,3 +2899,19 @@ body.touch-mode #full,
   white-space: pre-wrap;
   pointer-events: none;
 }
+/* The button that brings the bar back sits where the bar's fold button was
+   (bottom right), so folding and opening happen in one place and it stays
+   off the middle, where the Mac's Dock is. */
+#dockOpen {
+  left: auto;
+  right: 8px;
+  bottom: calc(var(--dock-strip-pad) + (var(--dock-bar-height) - var(--dock-item)) / 2);
+  width: var(--dock-item);
+  height: var(--dock-item);
+  transform: none;
+  border-radius: 10px;
+}
+#dockOpen .icon {
+  width: var(--dock-icon);
+  height: var(--dock-icon);
+}
