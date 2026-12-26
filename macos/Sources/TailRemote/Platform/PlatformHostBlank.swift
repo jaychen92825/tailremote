@@ -28,7 +28,8 @@ import Darwin
 // Safety: the windows go away and macOS puts gamma back by itself when
 // TailRemote quits or crashes. Brightness and the keyboard light are not reset
 // by macOS, so the old values are written to settings.json first and put back
-// on the next launch if TailRemote stopped without restoring them.
+// on the next launch if TailRemote stopped without restoring them. How the old
+// brightness is read and put back is in PanelBrightness.swift.
 // This hides the screen; it does not lock the Mac. Someone at the Mac can
 // still use its keyboard and mouse, and the lock screen draws above the cover.
 @MainActor
@@ -57,7 +58,14 @@ final class PlatformHostBlank {
     private var captureExclusionWorks = true
     private var revealTask: Task<Void, Never>?
     private var picture: NSImage?
-    private var savedBrightness: [CGDirectDisplayID: Float] = [:]
+    /// The built-in screen's own brightness, as far as it's known.
+    private var panels: [CGDirectDisplayID: PanelBrightness] = [:]
+    private var settleTask: Task<Void, Never>?
+    /// Screens whose brightness is being put back, until that is seen to have worked.
+    private var restoring: [CGDirectDisplayID: PanelRestore] = [:]
+    private var restoreTask: Task<Void, Never>?
+    private var restoreStarted: TimeInterval = 0
+    private var restoreObservers: [(NotificationCenter, NSObjectProtocol)] = []
     private var savedKeyboard: KeyboardBacklight.State?
     private let keyboard = KeyboardBacklight()
     private var screenObserver: NSObjectProtocol?
@@ -150,10 +158,12 @@ final class PlatformHostBlank {
     private func blank() {
         active = true
         loadPicture()
-        // Record what to put back before changing anything.
-        for id in Self.physicalDisplays(excluding: excluded()) where CGDisplayIsBuiltin(id) != 0 {
-            if let level = DisplayBrightness.get(id), level > 0 { savedBrightness[id] = level }
-        }
+        // A screen still on its way back from the last time: what counts is
+        // where it was going, not how far it got.
+        panels = restoring.mapValues { PanelBrightness(original: $0.target) }
+        endRestoring()
+        // Record what to put back before changing anything. The brightness
+        // follows in apply(), once it has held still.
         if savedKeyboard == nil { savedKeyboard = keyboard.state() }
         writeRestoreRecord()
         apply()
@@ -296,7 +306,9 @@ final class PlatformHostBlank {
         // would be invisible: light it while the hint shows.
         if !hintShowing {
             hintShowing = true
-            for id in covers.keys where CGDisplayIsBuiltin(id) != 0 {
+            // Not while its own brightness is still being read: the hint's
+            // level would be taken for it.
+            for id in covers.keys where CGDisplayIsBuiltin(id) != 0 && panels[id]?.original != nil {
                 if let current = DisplayBrightness.get(id), current < Self.hintBrightness {
                     DisplayBrightness.set(id, Self.hintBrightness)
                 }
@@ -348,13 +360,39 @@ final class PlatformHostBlank {
                 // stuck stream update can't leave it lit.
                 if viewed.contains(id) { added.append(window) } else { window.alphaValue = 1 }
             }
-            if CGDisplayIsBuiltin(id) != 0, let current = DisplayBrightness.get(id), current > level + 0.01 {
-                DisplayBrightness.set(id, level)
-            }
+            if CGDisplayIsBuiltin(id) != 0 { dim(id, to: level) }
         }
         keyboard.turnOff()
         if !added.isEmpty { reveal(added) }
     }
+
+    /// Dims the built-in screen, once it's known what to put it back to.
+    private func dim(_ id: CGDirectDisplayID, to level: Float) {
+        let reading = CGDisplayIsAsleep(id) == 0 ? DisplayBrightness.get(id) : nil
+        var panel = panels[id] ?? PanelBrightness()
+        let known = panel.original != nil
+        let ready = panel.note(reading, now: Self.uptime)
+        panels[id] = panel
+        guard ready else {
+            if panel.settling { lookAgainSoon() }
+            return
+        }
+        if !known { writeRestoreRecord() }
+        if let reading, reading > level + 0.01 { DisplayBrightness.set(id, level) }
+    }
+
+    /// The 2 second timer is too slow for a screen that just lit up.
+    private func lookAgainSoon() {
+        guard settleTask == nil else { return }
+        settleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let self, !Task.isCancelled else { return }
+            self.settleTask = nil
+            self.apply()
+        }
+    }
+
+    private static var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     /// Shows new covers once every stream has been told to skip them.
     private func reveal(_ windows: [NSWindow]) {
@@ -453,7 +491,13 @@ final class PlatformHostBlank {
         hintShowing = false
         revealTask?.cancel()
         revealTask = nil
-        guard active else { return }
+        settleTask?.cancel()
+        settleTask = nil
+        guard active else {
+            // Quitting right after a disconnect: one more look.
+            if !restoring.isEmpty { restoreStep() }
+            return
+        }
         active = false
         for window in covers.values { window.orderOut(nil) }
         covers = [:]
@@ -461,18 +505,88 @@ final class PlatformHostBlank {
         captureExclusionWorks = true
         CGDisplayRestoreColorSyncSettings()
         gammaDisplays = []
-        for (id, level) in savedBrightness { DisplayBrightness.set(id, level) }
-        savedBrightness = [:]
+        let dimmed = picture == nil ? 0 : Self.pictureBrightness
+        let back = panels.compactMapValues { panel in
+            panel.original.map { PanelRestore(target: $0, dimmed: dimmed) }
+        }
+        panels = [:]
         if let savedKeyboard { keyboard.restore(savedKeyboard) }
         savedKeyboard = nil
         picture = nil
+        startRestoring(back)
+    }
+
+    // MARK: - Putting the brightness back
+
+    private func startRestoring(_ screens: [CGDirectDisplayID: PanelRestore]) {
+        endRestoring()
+        restoring = screens
+        // Known to be back at once, or nothing to put back: no record needed.
+        // Otherwise it stays in settings.json until the screen is back, so
+        // the next launch still finds it if this one ends first.
+        restoreStarted = Self.uptime
+        guard !screens.isEmpty else { return clearRestoreRecord() }
+        for (center, name) in [
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.screensDidWakeNotification),
+            (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification),
+        ] {
+            restoreObservers.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleRestoreSteps() }
+            }))
+        }
+        restoreStep()
+        scheduleRestoreSteps()
+    }
+
+    /// Looks a few times over the next seconds. A screen that still isn't back
+    /// then is asleep or away: waking or a display change starts over.
+    private func scheduleRestoreSteps() {
+        restoreTask?.cancel()
+        guard !restoring.isEmpty else { return }
+        restoreTask = Task { @MainActor [weak self] in
+            for delay in PanelRestore.retries {
+                try? await Task.sleep(for: .seconds(delay))
+                guard let self, !Task.isCancelled, !self.active else { return }
+                self.restoreStep()
+                if self.restoring.isEmpty { return }
+            }
+        }
+    }
+
+    private func restoreStep() {
+        let watched = Self.uptime - restoreStarted >= PanelRestore.watch
+        var allBack = true
+        for (id, screen) in restoring {
+            let awake = CGDisplayIsOnline(id) != 0 && CGDisplayIsAsleep(id) == 0
+            if awake, !screen.isDone(DisplayBrightness.get(id)) { DisplayBrightness.set(id, screen.target) }
+            if awake, screen.isDone(DisplayBrightness.get(id)) {
+                if watched { restoring[id] = nil }
+            } else {
+                allBack = false
+            }
+        }
+        if allBack { clearRestoreRecord() }
+        if restoring.isEmpty { endRestoring() }
+    }
+
+    private func endRestoring() {
+        restoreTask?.cancel()
+        restoreTask = nil
+        restoring = [:]
+        for (center, observer) in restoreObservers { center.removeObserver(observer) }
+        restoreObservers = []
+    }
+
+    private func clearRestoreRecord() {
+        guard SettingsStore.readDictionary()[Self.restoreKey] != nil else { return }
         try? SettingsStore.update { $0.removeValue(forKey: Self.restoreKey) }
     }
 
     private func writeRestoreRecord() {
         var record: [String: Any] = [:]
-        if !savedBrightness.isEmpty {
-            record["brightness"] = Dictionary(uniqueKeysWithValues: savedBrightness.map { (String($0.key), Double($0.value)) })
+        let known = panels.compactMapValues(\.original)
+        if !known.isEmpty {
+            record["brightness"] = Dictionary(uniqueKeysWithValues: known.map { (String($0.key), Double($0.value)) })
         }
         if let savedKeyboard {
             record["keyboard"] = ["id": NSNumber(value: savedKeyboard.id), "level": Double(savedKeyboard.level), "auto": savedKeyboard.auto]
@@ -485,18 +599,17 @@ final class PlatformHostBlank {
     /// TailRemote stopped while blanked: put brightness and the keyboard light back.
     private func recoverAfterCrash() {
         guard let record = SettingsStore.readDictionary()[Self.restoreKey] as? [String: Any] else { return }
-        if let levels = record["brightness"] as? [String: Any] {
-            for (key, value) in levels {
-                guard let id = UInt32(key), let level = (value as? NSNumber)?.floatValue, level > 0 else { continue }
-                DisplayBrightness.set(id, level)
-            }
+        var back: [CGDirectDisplayID: PanelRestore] = [:]
+        for (key, value) in record["brightness"] as? [String: Any] ?? [:] {
+            guard let id = UInt32(key), let level = (value as? NSNumber)?.floatValue, level > 0 else { continue }
+            back[id] = PanelRestore(target: level, dimmed: Self.pictureBrightness)
         }
         if let kb = record["keyboard"] as? [String: Any],
            let id = (kb["id"] as? NSNumber)?.uint64Value,
            let level = (kb["level"] as? NSNumber)?.floatValue {
             keyboard.restore(.init(id: id, level: level, auto: (kb["auto"] as? Bool) ?? false))
         }
-        try? SettingsStore.update { $0.removeValue(forKey: Self.restoreKey) }
+        startRestoring(back)
     }
 
     // MARK: - Gamma

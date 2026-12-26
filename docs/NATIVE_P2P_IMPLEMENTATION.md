@@ -1070,8 +1070,6 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   app bundle (`build.sh` copies `web/` only).
 - The bootstrap page is trusted code on the signaling origin (D3). Add SRI /
   a pinned hash check, or move to a native client.
-- Passkey unlock isn't offered over the remote path yet (its relying party is
-  the Tailscale name).
 
 ### 2.4.59: faster remote start; quicker recovery after the background
 
@@ -1126,3 +1124,25 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
 - Mac: apps and icons are read off the main thread; a resolution left by a
   crash is undone at start; the direct card says the LAN is not encrypted.
 - No remote page change: a Mac rebuild is enough, no Worker redeploy.
+
+### 2.5.3: magnifier; unlock on the remote path, brightness, the connect screen
+
+- Report (Jay): Unlock kept saying "Checking the Mac. Tap again." with the
+  password saved. Cause: requests from the remote page carry no Host header,
+  so the host refused every passkey request from it, and the page hid that
+  behind the same line on every tap. Now the remote page's own name (the host
+  of the signaling server address) is the relying party there. A phone set up
+  over the Tailscale address sets up once more on the remote page. See Passkey
+  unlock in DEVELOPMENT.md.
+- Report (Jay): the Mac's brightness sometimes didn't come back after
+  Disconnect. Cause: the phone had woken the screen, and the cover read its
+  brightness before macOS had brought it back (`log show` for that day: the
+  cover started 25 to 103 ms after the display came on, four times). See
+  Brightness while covered in DEVELOPMENT.md.
+- The remote page's own screens (`_tr/home.js`, `home.css`): one paired Mac is
+  shown large, several as a list, none as the pairing steps; the drawing's
+  screen lights up a step at a time while connecting, which can be cancelled
+  (`connect(…, { signal })`). The step log moved to Connection details. A
+  pairing link can be pasted, for an app whose storage is apart from the
+  browser the camera opens (an iPhone Home Screen app). The viewer's
+  connection screen has the same look while there is no picture behind it.

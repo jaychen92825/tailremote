@@ -89,6 +89,7 @@ export function initSession({
   let connectOverlayTimer;
   let autoReconnectTimer = null;
   let disconnectTimer = null;
+  let lastID = null;
   let autoReconnectAttempts = 0;
   let autoReconnectStartedAt = 0;
   let pendingReconnect = false;
@@ -194,6 +195,7 @@ export function initSession({
   function retire(session, { pageExit = false, deleteRemote = true, replace = false } = {}) {
     if (!session) return;
     const id = session.id;
+    if (id) lastID = id;
     session.id = null;
     session.stopInputRecovery?.();
     session.stopJb?.();
@@ -259,7 +261,11 @@ export function initSession({
    * remote (native P2P) page it also asks that page to close the direct link.
    */
   async function disconnect() {
-    const sessionID = current?.id;
+    // Pressed while reconnecting, there is no session right now, but the Mac
+    // is still covered and waiting for this page to come back (up to three
+    // minutes): the last session's ID tells it that nobody will.
+    const sessionID = current?.id || lastID;
+    lastID = null;
     suppressAutoReconnect = true;
     clearAutoReconnect(true);
     let told = false;
@@ -273,7 +279,7 @@ export function initSession({
     stopSession({ deleteRemote: !told });
     ov()?.showConnection(t('conn.disconnected'), true);
     try {
-      if (window.parent !== window) window.parent.postMessage({ type: 'tr-disconnect' }, location.origin);
+      if (window.parent !== window) window.parent.postMessage({ type: 'tr-disconnect', told }, location.origin);
     } catch {}
     return told;
   }
@@ -883,6 +889,7 @@ export function initSession({
     stopSession,
     connect,
     disconnect,
+    canDisconnect: () => Boolean(current || lastID),
     retireOnPageHide,
   };
 }

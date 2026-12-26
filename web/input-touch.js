@@ -15,6 +15,7 @@ export function installTouchInput({
   zoom,
   touchViewer,
   touchCursor,
+  lens = null,
   softKeyboard,
   mode,
   remoteMagnify = () => false,
@@ -104,6 +105,7 @@ export function installTouchInput({
     const visible = Boolean(!hardwarePointer && mode() === 'mouse' && frame && viewport);
     touchCursor.hidden = !visible;
     if (!visible) {
+      lens?.hide();
       if (mouseDock?.classList.contains('cursor-under')) mouseDock.classList.remove('cursor-under');
       if (statsHud?.classList.contains('cursor-near')) statsHud.classList.remove('cursor-near');
       return;
@@ -114,6 +116,7 @@ export function installTouchInput({
     const cursorScale = 0.42 + 0.58 * Math.min(1, Math.max(0, (z - 1) / 2));
     touchCursor.style.transform =
       'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0) scale(' + cursorScale.toFixed(3) + ')';
+    lens?.follow(x, y, state.pos, state.buttons !== 0);
     if (mouseDock && !mouseDock.hidden && !mouseDock.classList.contains('dock-hidden')) {
       if (!dockRect) dockRect = mouseDock.getBoundingClientRect();
       const r = dockRect;
@@ -224,6 +227,7 @@ export function installTouchInput({
       if (panX || panY) zoom.panBy(panX, panY);
     }
     renderCursor();
+    if ((dx || dy) && !touchCursor?.hidden) lens?.moved();
   }
 
   function center(touches) {

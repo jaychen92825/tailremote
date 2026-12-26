@@ -6,16 +6,18 @@
 <meta name="referrer" content="no-referrer">
 <title>TailRemote diagnostics</title>
 <style>
-  html, body { margin: 0; background: #111; color: #eee; font: 15px/1.45 -apple-system, system-ui, sans-serif; }
-  main { max-width: 640px; margin: 0 auto; padding: max(20px, env(safe-area-inset-top)) 18px 24px; }
-  h1 { font-size: 20px; }
-  button { font: inherit; padding: 10px 16px; border-radius: 10px; border: 0; background: #2f6fed; color: #fff; margin: 0 8px 8px 0; }
-  button.plain { background: #2a2a2e; color: #ccc; }
-  .row { padding: 8px 10px; border-radius: 10px; background: #1b1b1f; margin: 6px 0; font-size: 14px; }
-  .row .s { display: inline-block; width: 1.4em; }
-  .ok { color: #9fe0a8; } .failed { color: #ff7b72; } .pending { color: #e3c16f; } .info { color: #aaa; }
-  pre { white-space: pre-wrap; font: 12px/1.5 ui-monospace, Menlo, monospace; color: #bbb; }
-  p.note { color: #888; font-size: 13px; }
+  :root { color-scheme: dark; }
+  html, body { margin: 0; background: #09090b; color: #f4f4f5; font: 16px/1.5 system-ui, -apple-system, "PingFang SC", sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom)); }
+  h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; font-weight: 650; letter-spacing: -0.02em; }
+  button { font: inherit; font-weight: 600; min-height: 48px; padding: 10px 20px; border-radius: 14px; border: 0; background: #2563eb; color: #fff; margin: 0 8px 16px 0; }
+  button.plain { background: #27272a; color: #f4f4f5; font-weight: 500; }
+  button:focus-visible { outline: 3px solid #60a5fa; outline-offset: 2px; }
+  .row { padding: 10px 0; border-top: 1px solid #2e2e33; font-size: 15px; overflow-wrap: anywhere; }
+  .row .s { display: inline-block; width: 1.6em; }
+  .ok { color: #86efac; } .failed { color: #fca5a5; } .pending { color: #fcd34d; } .info { color: #a1a1aa; }
+  pre { white-space: pre-wrap; font: 12px/1.5 ui-monospace, Menlo, monospace; color: #a1a1aa; }
+  p.note { margin: 0 0 20px; color: #a1a1aa; font-size: 15px; }
 </style>
 </head>
 <body>

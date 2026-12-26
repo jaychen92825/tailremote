@@ -72,7 +72,7 @@ async function phoneKey(log = () => {}) {
 }
 
 function signalFailureText(e) {
-  if (e.message === 'mac-offline' || e.serverCode === 'offline') return tr('The Mac is not connected to the signaling server. Check that remote access is on and Online on the Mac.', 'Mac 没连上信令服务器。请确认 Mac 上远程访问已开启并显示在线。');
+  if (e.message === 'mac-offline' || e.serverCode === 'offline') return tr('The Mac isn\'t online. Check that it is awake and that its TailRemote menu shows remote access as Online.', 'Mac 不在线。请确认它没有睡眠，并且 TailRemote 菜单里的远程访问显示「在线」。');
   const stage = {
     'ws-open': tr('Could not open a WebSocket to the signaling server', '无法和信令服务器建立 WebSocket'),
     'poll-open': tr('Could not reach the signaling server over HTTPS', '无法通过 HTTPS 连到信令服务器'),
@@ -94,8 +94,9 @@ async function joinMac(macId, key, log) {
 
 // ---- Pairing ----
 
-export function readPairingLink() {
-  const m = location.hash.match(/^#pair=([A-Za-z0-9_-]+)$/);
+/** The pairing data in this page's address, or in a link pasted as text. */
+export function readPairingLink(text = location.hash) {
+  const m = String(text).trim().match(/#pair=([A-Za-z0-9_-]+)$/);
   if (!m) return null;
   try {
     const p = JSON.parse(new TextDecoder().decode(b64urlDecode(m[1])));
@@ -105,8 +106,8 @@ export function readPairingLink() {
 }
 
 /**
- * Pairs with the Mac in the link. onPhase(text) gets the real stage:
- * signaling, authenticating, sending, waiting for Allow.
+ * Pairs with the Mac in the link. onPhase(text, step) gets the real stage:
+ * 1 reaching the Mac, 2 sending the request, 3 waiting for Allow.
  */
 export async function pair(link, deviceName, { log = () => {}, onPhase = () => {} } = {}) {
   if (link.e && Date.now() / 1000 > link.e) {
@@ -115,18 +116,15 @@ export async function pair(link, deviceName, { log = () => {}, onPhase = () => {
   }
   await preflight(log);
   const key = await phoneKey(log);
-  onPhase(tr('Connecting to the signaling server…', '正在连接信令服务器…'));
-  const sig = await joinMac(link.m, key, (step, status, detail) => {
-    if (step === 'challenge' && status === 'ok') onPhase(tr('Authenticating this device…', '正在验证这台设备…'));
-    log(step, status, detail);
-  });
+  onPhase(tr('Looking for your Mac…', '正在找你的 Mac…'), 1);
+  const sig = await joinMac(link.m, key, log);
   try {
     const n = nonce();
     const ts = Date.now();
     const message = msg.pair(link.m, key.pub, n, ts);
     const body = { k: 'pair-req', nonce: n, ts, name: deviceName, proof: await hmac(b64urlDecode(link.c), message), sig: await sign(key.privateKey, message) };
     log('pair-build', 'ok');
-    onPhase(tr('Sending the pairing request…', '正在发送配对请求…'));
+    onPhase(tr('Asking the Mac…', '正在向 Mac 发送请求…'), 2);
     try {
       await sig.request(body);
       log('pair-send', 'ok', { conn: sig.conn });
@@ -144,7 +142,7 @@ export async function pair(link, deviceName, { log = () => {}, onPhase = () => {
     if (reply.k === 'pair-ack') {
       log('pair-ack', 'ok');
       log('pair-wait', 'pending');
-      onPhase(tr('Waiting for confirmation on your Mac… Press Allow there.', '正在等你在 Mac 上确认…请在 Mac 上点允许。'));
+      onPhase(tr('The Mac is asking whether to allow this phone. Click Allow there.', 'Mac 上弹出了询问窗口，请在那里点「允许」。'), 3);
       try {
         reply = await sig.body((b) => b.nonce === n && b.k !== 'pair-ack', 180_000, 'pair-wait');
       } catch (e) {
@@ -212,12 +210,15 @@ export function waitGathering(pc, ms, afterPublicMs = 250) {
  * Opens the control session to a paired Mac. Resolves with the tunnel and
  * diagnostics once the DataChannel is open. The signaling socket is closed
  * right after, so a signaling outage doesn't touch the live connection.
+ * onStatus(text, step) gets the stage, 1 to 3. `signal` (an AbortSignal)
+ * gives up: everything opened so far is closed and the call fails.
  */
-export async function connect(mac, onStatus = () => {}, log = () => {}) {
+export async function connect(mac, onStatus = () => {}, log = () => {}, { signal } = {}) {
   const t0 = performance.now();
   await preflight(log);
   const key = await phoneKey(log);
-  onStatus(tr('Connecting to the signaling server…', '正在连接信令服务器…'));
+  signal?.throwIfAborted();
+  onStatus(tr('Looking for your Mac…', '正在找你的 Mac…'), 1);
   // The phone looks up its own addresses while the signaling server is being
   // reached: neither needs the other, and each takes a round trip or more.
   const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
@@ -235,7 +236,10 @@ export async function connect(mac, onStatus = () => {}, log = () => {}) {
     pc.close();
     throw error;
   }
+  const giveUp = () => { sig.close(); pc.close(); };
+  signal?.addEventListener('abort', giveUp, { once: true });
   try {
+    signal?.throwIfAborted();
     await offered;
     const gathered = await gathering;
     const types = (pc.localDescription.sdp.match(/ typ (\w+)/g) || []).map((t) => t.slice(5));
@@ -247,7 +251,8 @@ export async function connect(mac, onStatus = () => {}, log = () => {}) {
       .join('\r\n');
     const n = nonce();
     const ts = Date.now();
-    onStatus(tr('Connecting directly…', '正在直连…'));
+    signal?.throwIfAborted();
+    onStatus(tr('Waiting for the Mac to answer…', '正在等 Mac 回应…'), 2);
     await sig.request({ k: 'offer', nonce: n, ts, sdp: offer, sig: await sign(key.privateKey, msg.offer(mac.macId, key.id, n, ts, await sha256B64(offer))) });
     log('offer-send', 'ok');
     const reply = await sig.body((b) => b.nonce === n, 20_000, 'answer');
@@ -256,7 +261,7 @@ export async function connect(mac, onStatus = () => {}, log = () => {}) {
       const reasons = { 'not-paired': tr('This phone is not paired with the Mac any more. Pair it again.', '这台手机已不在 Mac 的配对列表里，请重新配对。'), busy: tr('The Mac has too many remote connections', 'Mac 的远程连接太多了') };
       // Not paired any more: trying again won't help (no automatic retries).
       throw Object.assign(new Error(reasons[reply.code] || tr('The Mac refused the connection', 'Mac 拒绝了连接')),
-        { permanent: reply.code === 'not-paired' });
+        { permanent: reply.code === 'not-paired', code: reply.code });
     }
     // The answer carries the Mac's DTLS fingerprint; it must be signed by the
     // Mac key pinned at pairing, or the signaling server could sit in between.
@@ -265,14 +270,17 @@ export async function connect(mac, onStatus = () => {}, log = () => {}) {
       throw Object.assign(new Error(tr('The answer was not signed by your Mac. Not connecting.', '回复不是你的 Mac 签的，已停止连接。')), { permanent: true });
     }
     await pc.setRemoteDescription({ type: 'answer', sdp: reply.sdp });
-    onStatus(tr('Finding a direct path…', '正在寻找直连路径…'));
+    onStatus(tr('Opening a direct connection…', '正在建立直连…'), 3);
     await new Promise((ok, bad) => {
       if (dc.readyState === 'open') return ok();
-      const timer = setTimeout(() => bad(new Error(tr('No direct path to the Mac was found on this network', '这个网络下找不到到 Mac 的直连路径'))), 15_000);
+      const noPath = () => new Error(tr('This network has no direct path to the Mac. Try switching between Wi-Fi and mobile data.', '当前网络到 Mac 没有直连路径。可以在 Wi-Fi 和移动数据之间切换后再试。'));
+      signal?.addEventListener('abort', () => bad(signal.reason), { once: true });
+      const timer = setTimeout(() => bad(noPath()), 15_000);
       dc.onopen = () => { clearTimeout(timer); ok(); };
-      pc.addEventListener('iceconnectionstatechange', () => { if (pc.iceConnectionState === 'failed') { clearTimeout(timer); bad(new Error(tr('No direct path to the Mac was found on this network', '这个网络下找不到到 Mac 的直连路径'))); } });
+      pc.addEventListener('iceconnectionstatechange', () => { if (pc.iceConnectionState === 'failed') { clearTimeout(timer); bad(noPath()); } });
     });
     log('dc-open', 'ok');
+    signal?.removeEventListener('abort', giveUp);
     sig.close();
     const send = async (bytes) => {
       while (dc.bufferedAmount > 4 * 1024 * 1024) await new Promise((r) => setTimeout(r, 10));
@@ -294,7 +302,8 @@ export async function connect(mac, onStatus = () => {}, log = () => {}) {
     });
     return { pc, dc, tunnel, probe, setupMs: Math.round(performance.now() - t0) };
   } catch (error) {
-    log('dc-open', 'failed', { error: error.message, wsState: sig.state() });
+    signal?.removeEventListener('abort', giveUp);
+    if (!signal?.aborted) log('dc-open', 'failed', { error: error.message, wsState: sig.state() });
     sig.close();
     pc.close();
     throw error;
@@ -325,10 +334,13 @@ export async function pathInfo(pc) {
  * log(step, status, detail) gets the worker check and, for the frame's page
  * load and any failed request, what the Mac answered (path without query).
  */
+let bridge = null; // the attempt whose tunnel the worker uses now
 export async function startBridge(tunnel, log = () => {}, { macId } = {}) {
   if (!('serviceWorker' in navigator)) throw new Error(tr('This browser can\'t run the remote viewer (no service workers)', '这个浏览器不支持远程查看（没有 Service Worker）'));
   const t0 = Date.now();
   const sw = navigator.serviceWorker;
+  const mine = {};
+  bridge = mine;
   let reg;
   try {
     reg = await sw.register('/sw.js', { scope: '/', updateViaCache: 'none' });
@@ -406,7 +418,8 @@ export async function startBridge(tunnel, log = () => {}, { macId } = {}) {
   log('sw-ready', 'ok', { version, ms: Date.now() - t0 });
   return () => {
     sw.removeEventListener('message', onMessage);
-    sw.controller?.postMessage({ type: 'tr-bridge-off' });
+    // A cancelled attempt cleaning up late must not cut off the next one.
+    if (bridge === mine) sw.controller?.postMessage({ type: 'tr-bridge-off' });
   };
 }
 

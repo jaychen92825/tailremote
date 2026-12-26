@@ -41,6 +41,17 @@ enum RemoteSettings {
         return comps.url?.absoluteString
     }
 
+    /// Who passkeys made on the remote page belong to: its host name and its
+    /// origin, as the browser reports it. nil where the page can't have
+    /// passkeys (plain http, an IP address, localhost).
+    static func passkeyParty(for signal: URL) -> (rpID: String, origin: String)? {
+        guard let origin = bootstrapOrigin(for: signal)?.lowercased(), origin.hasPrefix("https://"),
+              let host = signal.host?.lowercased(), host.contains("."), !host.contains(":"),
+              host.rangeOfCharacter(from: .letters) != nil else { return nil }
+        // Browsers leave the default port out of the origin.
+        return (host, origin.hasSuffix(":443") ? String(origin.dropLast(4)) : origin)
+    }
+
     /// Public STUN servers, asked in this order (the later ones a moment after). Free public servers have no SLA,
     /// so the list is a setting ("host:port" strings).
     static var stunServers: [(host: String, port: UInt16)] {

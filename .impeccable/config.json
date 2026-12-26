@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "web/index.html"
+        ],
+        "createdAt": "2026-12-26T14:34:13.134Z",
+        "reason": "Claude decided: measured in the browser at 340 px. While #connection is .bare the card has no border, background or shadow and text is 32 px from the screen edge; as a card over the picture it has 24px 28px padding. The detector combines the two states."
+      }
+    ]
+  }
+}

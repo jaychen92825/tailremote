@@ -2,6 +2,7 @@ import { api, readStorage, writeStorage } from './api.js';
 import { inPip, pipSupported, togglePip } from './pip.js';
 import { setAudioOffer } from './codec.js';
 import { bumpDisplayModeVersion, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
+import { installMouseLens } from './mouse-lens.js';
 import { nearlySameFit, readFitPrefs, TEXT_SIZES, touchFitArea, touchFitTarget } from './touch-fit.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
@@ -705,7 +706,7 @@ function startViewer() {
     });
   } catch {}
   $('disconnectButton').onclick = () => {
-    if (!getCurrent()) return;
+    if (!session.canDisconnect()) return;
     void session.disconnect();
   };
   // Files can't go over the direct (no Tailscale) connection yet: no button
@@ -754,6 +755,7 @@ function startViewer() {
     touchViewer,
     stage,
     touchCursor: $('touchCursor'),
+    lens: touchViewer ? installMouseLens({ stage, video, zoom, touchCursor: $('touchCursor'), getDisplay }) : null,
     softKeyboard: $('softKeyboard'),
     // Temporary mouse mode (dragged out of the keyboard button) acts as mouse
     // mode for input only; the saved mode, and so the display fit, stay.

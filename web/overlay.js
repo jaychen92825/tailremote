@@ -163,6 +163,8 @@ export function setTouchCursorShape(shape) {
   touchCursor.style.setProperty('--cx', spec.cx + 'px');
   touchCursor.style.setProperty('--cy', spec.cy + 'px');
   svg.innerHTML = spec.svg;
+  // The magnifier copies the shape when this changes (mouse-lens.js).
+  touchCursor.dataset.shape = key;
 }
 
 export function resetRemoteCursor() {
@@ -659,6 +661,9 @@ export function initOverlay({
     clearConnectOverlay();
     $('connection').hidden = false;
     $('connection').classList.toggle('failed', failed);
+    // Over the last picture it is a card; with nothing behind it, a page.
+    const video = $('screen');
+    $('connection').classList.toggle('bare', !(video?.srcObject && video.videoWidth > 0));
     $('connectionTitle').textContent = title;
     $('unlockForm').reset();
     $('unlockForm').hidden = true;

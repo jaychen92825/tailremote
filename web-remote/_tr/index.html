@@ -1,5 +1,5 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <!-- Same as the viewer page (web/index.html): the viewer runs in a frame of
@@ -9,56 +9,57 @@
      its full height behind the keyboard. No page zoom, as in the viewer. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#111">
+<meta name="theme-color" content="#09090b">
 <title>TailRemote</title>
 <link rel="manifest" href="/_tr/manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="/_tr/icons/icon-192.png">
 <link rel="icon" type="image/svg+xml" href="/_tr/icons/icon.svg">
 <link rel="apple-touch-icon" href="/_tr/icons/icon-180.png">
-<style>
-  html, body { margin: 0; height: 100%; background: #111; color: #eee; font: 16px/1.45 -apple-system, system-ui, sans-serif; }
-  #home { max-width: 520px; margin: 0 auto; padding: max(24px, env(safe-area-inset-top)) 20px 24px; }
-  h1 { font-size: 22px; margin: 8px 0 18px; }
-  .mac { display: flex; align-items: center; gap: 10px; padding: 14px; border-radius: 14px; background: #1d1d20; margin-bottom: 10px; }
-  .mac .name { flex: 1; font-weight: 600; }
-  button { font: inherit; padding: 10px 16px; border-radius: 10px; border: 0; background: #2f6fed; color: #fff; }
-  button.plain { background: #2a2a2e; color: #ccc; }
-  #status { color: #aaa; min-height: 1.4em; margin: 12px 0; white-space: pre-wrap; }
-  #status.bad { color: #ff7b72; }
-  #viewer { position: fixed; inset: 0; border: 0; width: 100%; height: 100%; display: none; background: #000; }
-  #badge { position: fixed; top: max(6px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); font-size: 11px; padding: 2px 8px; border-radius: 9px; background: rgba(0,0,0,.55); color: #9fe0a8; display: none; z-index: 2; pointer-events: none; }
-  .hint { color: #888; font-size: 14px; }
-  #retry { display: none; margin: 4px 0 12px; }
-  #install { margin: 4px 0 12px; }
-  [hidden] { display: none !important; }
-  details#diag { margin-top: 18px; background: #18181b; border-radius: 12px; padding: 10px 12px; font-size: 13px; }
-  details#diag summary { cursor: pointer; color: #bbb; }
-  .diag-list { margin: 8px 0; font: 12px/1.5 ui-monospace, Menlo, monospace; max-height: 50vh; overflow: auto; }
-  .diag-row.failed { color: #ff7b72; } .diag-row.ok { color: #9fe0a8; } .diag-row.pending { color: #e3c16f; }
-  .diag-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  .diag-actions a { color: #8ab4ff; align-self: center; font-size: 13px; }
-</style>
+<link rel="stylesheet" href="/_tr/home.css">
 </head>
 <body>
-<div id="home">
-  <h1>TailRemote</h1>
-  <div id="macs"></div>
-  <div id="status"></div>
-  <button id="retry" class="plain"></button>
-  <p class="hint" id="hint"></p>
-  <button id="install" class="plain" hidden></button>
-  <p class="hint" id="installHint" hidden></p>
-  <details id="diag">
-    <summary id="diagTitle">Connection diagnostics</summary>
-    <div class="diag-list"></div>
-    <div class="diag-actions">
-      <button id="copyDiag" class="plain">Copy diagnostics</button>
-      <a href="/_tr/diagnostics/" id="diagLink">Run a full check</a>
+<main id="home" data-face="asleep">
+  <header>
+    <button id="back" class="iconButton" type="button" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>
+    </button>
+    <img id="logo" src="/_tr/icons/icon.svg" alt="" width="30" height="30">
+    <span id="brand">TailRemote</span>
+    <button id="more" class="iconButton" type="button" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="3"/></svg>
+    </button>
+  </header>
+  <div id="stage">
+    <div id="machine"></div>
+    <div id="words">
+      <h1 id="title"></h1>
+      <p id="status" role="status"></p>
     </div>
-  </details>
-</div>
-<div id="badge"></div>
-<iframe id="viewer" title="TailRemote" allow="fullscreen; microphone; clipboard-read; clipboard-write; screen-wake-lock; autoplay; picture-in-picture"></iframe>
+    <ul id="macs" hidden></ul>
+    <ol id="guide" hidden></ol>
+  </div>
+  <div id="actions">
+    <button id="primary" class="primary" type="button" hidden></button>
+    <button id="secondary" class="quiet" type="button" hidden></button>
+    <p id="installHint" hidden></p>
+  </div>
+</main>
+<div id="badge" hidden></div>
+<iframe id="viewer" title="TailRemote" allow="fullscreen; microphone; clipboard-read; clipboard-write; screen-wake-lock; autoplay; picture-in-picture; publickey-credentials-get; publickey-credentials-create"></iframe>
+<dialog id="sheet" aria-labelledby="sheetTitle">
+  <h2 id="sheetTitle"></h2>
+  <div id="sheetBody"></div>
+</dialog>
+<dialog id="diag" aria-labelledby="diagTitle">
+  <h2 id="diagTitle"></h2>
+  <p id="diagText"></p>
+  <div class="diag-list" tabindex="0"></div>
+  <div class="sheetButtons">
+    <button id="copyDiag" class="quiet" type="button"></button>
+    <a href="/_tr/diagnostics/" id="diagLink" class="quiet"></a>
+    <button id="closeDiag" class="quiet" type="button"></button>
+  </div>
+</dialog>
 <script type="module" src="/_tr/app.js"></script>
 </body>
 </html>

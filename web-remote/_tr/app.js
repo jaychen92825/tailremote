@@ -1,11 +1,12 @@
 import { $, connect, deviceKeyNotice, pair, pathInfo, readPairingLink, startBridge, store, tr } from './remote.js';
+import { closeOnOutsideTap, closeSheet, el, fillSteps, hidePath, macNote, menuItem, openSheet, sheetButtons, show, showMacs, showPath } from './home.js';
 import { DiagLog, copyText, label } from './diag.js';
 import { StaticCache } from './static-cache.js';
 
 let live = null;
-let starting = false;
+let starting = null; // AbortController of the attempt under way
+let pairing = false;
 let diag = new DiagLog((d) => d.render($('diag')));
-let retryAction = null;
 
 // Automatic reconnect: after the connection to the Mac drops (network
 // change, Tailscale switched off, Wi-Fi to mobile data, the page coming back
@@ -31,13 +32,21 @@ function scheduleReconnect(mac) {
   const wait = nextRetryWait(auto.attempt);
   if (wait == null) {
     stopAuto();
-    status(tr('Could not reconnect to the Mac. Check the network, then tap Connect.', '没能重新连上 Mac。检查一下网络，再点连接。'), true);
-    showRetry(tr('Try again', '重试'), () => start(mac));
+    showFailure(mac, tr('Check the network on this phone and that the Mac is awake.', '请检查手机的网络，并确认 Mac 没有睡眠。'),
+      tr(`${mac.name} can't be reached`, `连不上 ${mac.name}`));
     return;
   }
   auto.attempt += 1;
-  status(tr(`Connection lost. Reconnecting (try ${auto.attempt})…`, `连接断开，正在重新连接（第 ${auto.attempt} 次）…`));
-  showRetry(tr('Reconnect now', '立即重连'), reconnectNow);
+  const seconds = Math.round(wait / 1000);
+  show({
+    face: 'stuck',
+    title: tr('Connection lost', '连接断开了'),
+    text: seconds > 2
+      ? tr(`Trying ${mac.name} again in ${seconds} seconds.`, `${seconds} 秒后再次连接 ${mac.name}。`)
+      : tr(`Reconnecting to ${mac.name}…`, `正在重新连接 ${mac.name}…`),
+    primary: { label: tr('Reconnect now', '立即重连'), run: reconnectNow },
+    secondary: { label: tr('Stop', '停止'), run: () => { stopAuto(); render(); } },
+  });
   auto.timer = setTimeout(() => {
     if (!auto) return;
     auto.timer = 0;
@@ -58,62 +67,137 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && auto?.timer) reconnectNow();
 });
 
-function status(text, bad = false) {
-  $('status').textContent = text;
-  $('status').className = bad ? 'bad' : '';
-}
-
-function showRetry(text, action) {
-  retryAction = action;
-  $('retry').textContent = text;
-  $('retry').style.display = action ? 'inline-block' : 'none';
-}
-
 function freshDiag() {
   diag = new DiagLog((d) => d.render($('diag')));
   diag.render($('diag'));
 }
 
-/** On failure: the short reason, the step where it stopped, and the open log. */
-function failed(error) {
-  const step = diag.failure();
-  status((error.message || String(error)) + (step ? `\n${tr('Stopped at', '停在')}: ${label(step.step)}` : ''), true);
-  $('diag').open = true;
+function showDetails() {
+  closeSheet();
+  const stopped = diag.failure();
+  $('diagText').textContent = !diag.entries.length
+    ? tr('Nothing yet. This fills in when you connect.', '还没有记录，连接时会写在这里。')
+    : stopped ? tr(`Stopped at: ${label(stopped.step)}`, `停在这一步：${label(stopped.step)}`)
+      : tr('The steps of the last connection.', '最近一次连接的各个步骤。');
+  if (!$('diag').open) $('diag').showModal();
 }
 
-async function render() {
+/** Couldn't connect: what happened, what to do, and the steps one tap away. */
+function showFailure(mac, text, title = tr(`Couldn't connect to ${mac.name}`, `没连上 ${mac.name}`), again = null) {
+  show({
+    face: 'stuck',
+    title,
+    text,
+    primary: again || { label: tr('Try again', '重试'), run: () => start(mac) },
+    secondary: { label: tr('Connection details', '连接详情'), run: showDetails },
+    back: () => render(),
+  });
+}
+
+/** The paired Macs: one is shown large, several as a list, none as a guide. */
+async function render(note = '') {
   const macs = await store.listMacs().catch(() => []);
-  const list = $('macs');
-  list.textContent = '';
-  for (const mac of macs) {
-    const row = document.createElement('div');
-    row.className = 'mac';
-    const name = document.createElement('div');
-    name.className = 'name';
-    name.textContent = mac.name + (mac.needsRepair ? tr(' · pair again', ' · 需要重新配对') : '');
-    const go = document.createElement('button');
-    go.textContent = tr('Connect', '连接');
-    go.onclick = () => start(mac);
-    const forget = document.createElement('button');
-    forget.className = 'plain';
-    forget.textContent = tr('Forget', '忘记');
-    forget.onclick = async () => {
-      if (!confirm(tr(`Forget ${mac.name} on this phone?`, `在这台手机上忘记 ${mac.name}？`))) return;
-      await store.removeMac(mac.macId);
-      await StaticCache.forget(mac.macId);
-      render();
-    };
-    row.append(name, go, forget);
-    list.append(row);
-  }
+  // Anything that started meanwhile has the screen.
+  if (starting || pairing || auto || live) return;
   // Each browser keeps its own pairing: an app installed from this browser
   // shares it, a separate app (another browser, an app that wraps web pages)
   // starts with none and pairs once on its own.
-  $('hint').textContent = macs.length
-    ? ''
-    : tr('No Mac is paired in this app yet. On the Mac: TailRemote menu > Remote Access Without Tailscale > Pair a Phone, then scan the code. Each browser or app keeps its own pairing; the app you install from this browser keeps this one.',
-      '这个应用里还没有配对的 Mac。在 Mac 上：TailRemote 菜单 > 免 Tailscale 远程访问 > 配对手机，然后扫码。每个浏览器或应用各自保存配对；从这个浏览器安装到桌面的应用会沿用这里的配对。');
-  if (macs.length) keepStorage();
+  if (!macs.length) {
+    show({
+      view: 'guide',
+      title: tr('Pair your Mac', '配对你的 Mac'),
+      text: note || tr('Once paired, this phone reaches it from anywhere.', '配对一次，之后在哪里都能连上它。'),
+      primary: { label: tr('Paste a pairing link', '粘贴配对链接'), run: pasteLink },
+    });
+    return;
+  }
+  keepStorage();
+  macs.sort((a, b) => (b.lastConnected || b.paired || 0) - (a.lastConnected || a.paired || 0));
+  if (macs.length > 1) {
+    show({ view: 'list', title: tr('Your Macs', '你的 Mac'), text: note });
+    showMacs(macs, { open: openMac, manage: manageMac });
+    return;
+  }
+  const [mac] = macs;
+  show({
+    title: mac.name,
+    text: note || macNote(mac),
+    primary: { label: mac.needsRepair ? tr('Pair again', '重新配对') : tr('Connect', '连接'), run: () => openMac(mac) },
+  });
+}
+
+function openMac(mac) {
+  if (mac.needsRepair) showGuide();
+  else start(mac);
+}
+
+function showGuide() {
+  openSheet(tr('Pair a Mac', '配对 Mac'), fillSteps(el('ol', 'steps')),
+    sheetButtons({ label: tr('Paste a link', '粘贴链接'), run: pasteLink }, { label: tr('Close', '关闭'), run: closeSheet }));
+}
+
+// Scanning opens the phone's default browser, which isn't always this app
+// (an app on the iPhone's home screen keeps its own pairing). There, the link
+// from "Copy Link" on the Mac is pasted instead.
+function pasteLink() {
+  const form = el('form');
+  const field = el('input');
+  field.type = 'url';
+  field.placeholder = 'https://…/_tr/#pair=…';
+  field.autocomplete = 'off';
+  field.setAttribute('aria-label', tr('Pairing link', '配对链接'));
+  const wrong = el('p', 'wrong');
+  wrong.setAttribute('role', 'alert');
+  wrong.hidden = true;
+  const go = el('button', 'primary', tr('Pair', '配对'));
+  go.type = 'submit';
+  form.append(el('p', '', tr('On the Mac, under Pair a Phone, choose Copy Link and send it to this phone. It works once, for 5 minutes.',
+    '在 Mac 的「配对手机」窗口点「复制链接」，发到这台手机。链接只能用一次，5 分钟内有效。')), field, wrong, go);
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const link = readPairingLink(field.value);
+    if (!link) {
+      wrong.textContent = tr('That isn\'t a pairing link. Copy it again on the Mac.', '这不是配对链接，请在 Mac 上重新复制。');
+      wrong.hidden = false;
+      field.focus();
+      return;
+    }
+    closeSheet();
+    runPairing(link);
+  };
+  openSheet(tr('Paste a pairing link', '粘贴配对链接'), form);
+  field.focus();
+}
+
+function manageMac(mac) {
+  openSheet(mac.name,
+    menuItem(tr('Forget this Mac', '忘记这台 Mac'), () => forgetMac(mac), 'danger'),
+    menuItem(tr('Cancel', '取消'), closeSheet));
+}
+
+function forgetMac(mac) {
+  openSheet(tr(`Forget ${mac.name}?`, `忘记 ${mac.name}？`),
+    el('p', '', tr('This phone deletes the pairing. To connect again, scan a new code on the Mac.', '这台手机会删除配对信息。以后要再连接，需要在 Mac 上重新扫码。')),
+    sheetButtons({ label: tr('Cancel', '取消'), run: closeSheet }, {
+      label: tr('Forget', '忘记'),
+      className: 'danger',
+      run: async () => {
+        await store.removeMac(mac.macId);
+        await StaticCache.forget(mac.macId);
+        closeSheet();
+        render();
+      },
+    }));
+}
+
+async function showMore() {
+  const macs = await store.listMacs().catch(() => []);
+  const items = [];
+  if (macs.length) items.push(menuItem(tr('Pair another Mac', '配对另一台 Mac'), showGuide));
+  if (installPrompt) items.push(menuItem(tr('Install on this phone', '安装到手机桌面'), install));
+  items.push(menuItem(tr('Connection details', '连接详情'), showDetails));
+  if (macs.length === 1) items.push(menuItem(tr(`Forget ${macs[0].name}`, `忘记 ${macs[0].name}`), () => forgetMac(macs[0]), 'danger'));
+  openSheet(tr('More', '更多'), ...items);
 }
 
 /**
@@ -135,41 +219,36 @@ async function keepStorage() {
   }
 }
 
-// Install to the home screen: a button where the browser offers it
-// (Chrome on Android), a one-line hint elsewhere, nothing once installed.
+// Install to the home screen: in the More menu where the browser offers it
+// (Chrome on Android), a line at the bottom elsewhere, nothing once installed.
 const standalone = () => matchMedia('(display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui)').matches ||
   navigator.standalone === true;
 let installPrompt = null;
+async function install() {
+  closeSheet();
+  const prompt = installPrompt;
+  installPrompt = null;
+  try { await prompt?.prompt(); } catch {}
+}
 function setupInstall() {
-  const button = $('install');
   const hint = $('installHint');
   if (standalone()) return;
-  button.textContent = tr('Install TailRemote on this phone', '把 TailRemote 安装到手机桌面');
   window.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault();
     installPrompt = event;
-    button.hidden = false;
     hint.hidden = true;
   });
   window.addEventListener('appinstalled', () => {
     installPrompt = null;
-    button.hidden = true;
     hint.hidden = true;
   });
-  button.onclick = async () => {
-    if (!installPrompt) return;
-    const prompt = installPrompt;
-    installPrompt = null;
-    button.hidden = true;
-    try { await prompt.prompt(); } catch {}
-  };
   // No offer from the browser after a moment (Safari, Firefox, or Chrome
   // still deciding): how to do it by hand.
   setTimeout(() => {
     if (installPrompt || standalone()) return;
     hint.textContent = /iPhone|iPad/.test(navigator.userAgent)
-      ? tr('To put TailRemote on the home screen: Share, then Add to Home Screen.', '要放到主屏幕：点「分享」，再点「添加到主屏幕」。')
-      : tr('To put TailRemote on the home screen: open the browser menu, then Install app or Add to Home screen.', '要放到桌面：打开浏览器菜单，选「安装应用」或「添加到主屏幕」。');
+      ? tr('To keep it on the home screen: Share, then Add to Home Screen.', '想放到主屏幕：点「分享」，再点「添加到主屏幕」。')
+      : tr('To keep it on the home screen: browser menu, then Add to Home screen.', '想放到桌面：打开浏览器菜单，选「添加到主屏幕」。');
     hint.hidden = false;
   }, 4000);
 }
@@ -186,42 +265,72 @@ function registerWorker() {
 async function start(mac, { auto: automatic = false } = {}) {
   if (live || starting) return;
   if (!automatic) stopAuto();
-  starting = true;
+  const attempt = new AbortController();
+  starting = attempt;
   const startedAt = performance.now();
   freshDiag();
-  showRetry('', null);
   const log = (step, st, detail) => diag.log(step, st, detail);
+  // Four steps, a quarter of the Mac's screen each: found, answered,
+  // connected, desktop loaded.
+  const progress = (text, step) => {
+    if (starting !== attempt) return;
+    show({
+      face: 'waking',
+      lit: step / 5,
+      title: automatic ? tr(`Reconnecting to ${mac.name}`, `正在重新连接 ${mac.name}`) : tr(`Connecting to ${mac.name}`, `正在连接 ${mac.name}`),
+      text,
+      secondary: { label: tr('Cancel', '取消'), run: cancel },
+    });
+  };
+  const cancel = () => {
+    stopAuto();
+    starting = null;
+    attempt.abort();
+    resetViewer();
+    render();
+  };
+  progress(tr('Looking for your Mac…', '正在找你的 Mac…'), 1);
   let conn = null;
   let stopBridge = null;
+  const cleanUp = () => {
+    stopBridge?.();
+    conn?.pc?.close();
+  };
   try {
-    conn = await connect(mac, (s) => status(s), log);
+    conn = await connect(mac, progress, log, { signal: attempt.signal });
+    attempt.signal.throwIfAborted();
     stopBridge = await startBridge(conn.tunnel, log, { macId: mac.macId });
     const info = await pathInfo(conn.pc);
-    status(tr('Connected. Loading the remote desktop…', '已连接，正在加载远程桌面…'));
-    // The connect screen stays up, with its diagnostics, until the viewer
-    // page has really loaded in the frame.
-    await loadViewer();
+    attempt.signal.throwIfAborted();
+    progress(tr('Opening the desktop…', '正在打开桌面…'), 4);
+    // The connect screen stays up until the viewer page has really loaded in
+    // the frame.
+    await loadViewer(attempt.signal);
+    attempt.signal.throwIfAborted();
     live = { ...conn, stopBridge, mac };
+    starting = null;
     stopAuto();
-    status('');
-    revealViewer(info, conn.setupMs);
+    show({ face: 'awake', lit: 1, title: mac.name });
+    revealViewer();
+    console.info('TailRemote remote path', info, 'setup ms', conn.setupMs);
+    store.putMac({ ...mac, lastConnected: Date.now() }).catch(() => {});
     watchConnection(live);
     watchFirstFrame(live, info, conn.setupMs, startedAt);
   } catch (error) {
+    cleanUp();
+    // Cancelled: another screen, or another attempt, is already up.
+    if (attempt.signal.aborted) return;
+    starting = null;
     resetViewer();
-    stopBridge?.();
-    conn?.pc?.close();
     if (automatic && !error.permanent && !deviceKeyNotice()) {
       diag.log('reconnect', 'failed', { error: error.message || String(error) });
       scheduleReconnect(mac);
-    } else {
-      stopAuto();
-      failed(error);
-      showRetry(tr('Try again', '重试'), () => start(mac));
-      if (deviceKeyNotice()) status(deviceKeyNotice(), true);
+      return;
     }
-  } finally {
-    starting = false;
+    stopAuto();
+    const repair = Boolean(deviceKeyNotice()) || error.code === 'not-paired';
+    showFailure(mac, deviceKeyNotice() || error.message || String(error), undefined,
+      repair ? { label: tr('Pair again', '重新配对'), run: showGuide } : null);
   }
 }
 
@@ -235,7 +344,7 @@ function watchConnection(session) {
     clearTimeout(graceTimer);
     if (live !== session) return;
     const mac = session.mac;
-    disconnected(tr('The connection to the Mac ended.', '和 Mac 的连接断开了。'));
+    disconnected();
     scheduleReconnect(mac);
   };
   pc.addEventListener('connectionstatechange', () => {
@@ -258,7 +367,7 @@ function watchConnection(session) {
     diag.log('resume-check', alive ? 'ok' : 'info', { ms: Math.round(away), value: alive ? 'still connected' : 'reconnecting' });
     if (!alive && live === session) {
       const mac = session.mac;
-      disconnected(tr('The connection to the Mac ended.', '和 Mac 的连接断开了。'));
+      disconnected();
       clearTimeout(auto?.timer);
       auto = { mac, attempt: 0, timer: 0 };
       start(mac, { auto: true });
@@ -286,7 +395,7 @@ function watchConnection(session) {
  * checks that it really rendered: a frame the browser refused, an error page
  * or a page without the viewer counts as a failure, with the reason logged.
  */
-function loadViewer(timeoutMs = 25_000) {
+function loadViewer(signal, timeoutMs = 25_000) {
   const frame = $('viewer');
   const started = Date.now();
   diag.log('viewer-load', 'pending', {});
@@ -323,6 +432,12 @@ function loadViewer(timeoutMs = 25_000) {
       done(null, { value: doc.title || '' });
     };
     frame.addEventListener('load', onLoad);
+    signal?.addEventListener('abort', () => {
+      settled = true;
+      clearTimeout(timer);
+      frame.removeEventListener('load', onLoad);
+      reject(signal.reason);
+    }, { once: true });
     // Laid out at full size so the page measures the real screen, but not
     // shown or touchable until it has loaded.
     frame.style.visibility = 'hidden';
@@ -347,8 +462,9 @@ function showInFrame(url) {
 
 /**
  * How long until the picture shows: the viewer page in the frame opens its
- * own video connection after it loads. Logged, and shown on the badge with
- * the connection time, so a slow start shows which part was slow.
+ * own video connection after it loads. Logged with the connection time, so
+ * the details show which part of a slow start was slow. The path (same
+ * network or not, and its delay) shows over the picture for a moment.
  */
 function watchFirstFrame(session, info, setupMs, startedAt) {
   const shownAt = performance.now();
@@ -360,45 +476,35 @@ function watchFirstFrame(session, info, setupMs, startedAt) {
     clearInterval(timer);
     const total = Math.round(performance.now() - startedAt);
     diag.log('first-frame', 'ok', { ms: total, value: `picture ${((total - setupMs) / 1000).toFixed(1)} s after the link` });
-    const badge = $('badge');
-    badge.textContent = `${info?.kind || ''}${info?.rttMs != null ? ' · ' + info.rttMs + ' ms' : ''} · ${tr('link', '连接')} ${(setupMs / 1000).toFixed(1)} s · ${tr('picture', '画面')} ${(total / 1000).toFixed(1)} s`;
-    badge.style.display = 'block';
-    clearTimeout(badgeTimer);
-    badgeTimer = setTimeout(() => { badge.style.display = 'none'; }, 6000);
+    showPath(info);
   }, 250);
 }
 
-let badgeTimer = 0;
-function revealViewer(info, setupMs) {
+function revealViewer() {
+  const frame = $('viewer');
   $('home').style.display = 'none';
-  $('viewer').style.visibility = 'visible';
-  const badge = $('badge');
-  if (info) {
-    badge.textContent = `${info.kind}${info.rttMs != null ? ' · ' + info.rttMs + ' ms' : ''} · ${(setupMs / 1000).toFixed(1)} s`;
-    badge.style.display = 'block';
-    clearTimeout(badgeTimer);
-    badgeTimer = setTimeout(() => { badge.style.display = 'none'; }, 4000);
-  }
-  console.info('TailRemote remote path', info, 'setup ms', setupMs);
+  frame.style.visibility = 'visible';
+  frame.classList.add('shown');
 }
 
 function resetViewer() {
   const frame = $('viewer');
+  hidePath();
+  frame.classList.remove('shown');
   frame.style.display = 'none';
   frame.style.visibility = 'hidden';
   showInFrame('about:blank');
   $('home').style.display = '';
 }
 
-function disconnected(message, bad = true) {
+/** Closes the link and brings this page's own screen back. */
+function disconnected() {
   if (!live) return;
   live.unwatch?.();
   live.stopBridge();
   live.pc.close();
   live = null;
   resetViewer();
-  status(message, bad);
-  render();
 }
 
 // The viewer's Disconnect button: it has already told the Mac; close the
@@ -407,49 +513,83 @@ window.addEventListener('message', (event) => {
   if (event.origin !== location.origin || event.source !== $('viewer').contentWindow) return;
   if (event.data?.type === 'tr-disconnect') {
     stopAuto();
-    disconnected(tr('Disconnected. The Mac has its screen back.', '已断开连接，Mac 的显示已恢复。'), false);
+    disconnected();
+    render(event.data.told === false
+      ? tr('Disconnected. The Mac couldn\'t be told, so its screen comes back by itself in a moment.', '已断开。没能通知到 Mac，它的屏幕稍后会自己恢复。')
+      : tr('Disconnected. The Mac has its screen back.', '已断开，Mac 的屏幕已恢复。'));
   }
 });
 
+/** How this phone is named in the Mac's list: the model where the browser tells it. */
+async function phoneName() {
+  let model = '';
+  try { model = (await navigator.userAgentData?.getHighEntropyValues?.(['model']))?.model || ''; } catch {}
+  const ua = navigator.userAgent || '';
+  const kind = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'iPad'
+    : /Android/.test(ua) ? 'Android' : navigator.userAgentData?.platform || navigator.platform || 'Phone';
+  return `${model || kind} (${new Date().toLocaleDateString()})`;
+}
+
 async function runPairing(link) {
+  if (pairing || starting || live) return;
+  pairing = true;
+  stopAuto();
   freshDiag();
-  showRetry('', null);
+  const name = link.n || 'Mac';
+  const progress = (text, step) => show({
+    face: 'waking',
+    lit: step / 4,
+    title: step === 3 ? tr('Click Allow on the Mac', '请在 Mac 上点「允许」') : tr(`Pairing with ${name}`, `正在和 ${name} 配对`),
+    text,
+  });
+  progress(tr('Looking for your Mac…', '正在找你的 Mac…'), 1);
   try {
-    const name = (navigator.userAgentData?.platform || navigator.platform || 'Phone') + ' · ' + new Date().toLocaleDateString();
-    const mac = await pair(link, name, { log: (step, st, detail) => diag.log(step, st, detail), onPhase: (s) => status(s) });
-    status(tr(`Paired with ${mac.name}. Tap Connect.`, `已和 ${mac.name} 配对。点连接。`));
+    const mac = await pair(link, await phoneName(), { log: (step, st, detail) => diag.log(step, st, detail), onPhase: progress });
+    pairing = false;
     keepStorage();
+    show({
+      face: 'awake',
+      lit: 1,
+      title: tr(`${mac.name} is paired`, `已和 ${mac.name} 配对`),
+      text: tr('This phone can reach it from anywhere now.', '以后这台手机在哪里都能连上它。'),
+      primary: { label: tr('Connect', '连接'), run: () => start(mac) },
+    });
   } catch (error) {
-    failed(error);
+    pairing = false;
     const expired = link.e && Date.now() / 1000 > link.e;
-    if (!expired) showRetry(tr('Try pairing again', '重新配对'), () => runPairing(link));
+    showFailure({ name }, error.message || String(error), tr(`Couldn't pair with ${name}`, `没能和 ${name} 配对`),
+      expired ? { label: tr('How to pair', '查看配对步骤'), run: showGuide } : { label: tr('Try again', '重试'), run: () => runPairing(link) });
   }
-  await render();
 }
 
 async function main() {
-  $('diagTitle').textContent = tr('Connection diagnostics', '连接诊断');
-  $('copyDiag').textContent = tr('Copy diagnostics', '复制诊断信息');
-  $('diagLink').textContent = tr('Run a full check', '运行完整检查');
+  document.documentElement.lang = tr('en', 'zh-Hans');
+  $('more').setAttribute('aria-label', tr('More', '更多'));
+  $('back').setAttribute('aria-label', tr('Back', '返回'));
+  $('diagTitle').textContent = tr('Connection details', '连接详情');
+  $('copyDiag').textContent = tr('Copy', '复制');
+  $('diagLink').textContent = tr('Full check', '完整检查');
+  $('closeDiag').textContent = tr('Close', '关闭');
+  $('more').onclick = showMore;
+  $('closeDiag').onclick = () => $('diag').close();
   $('copyDiag').onclick = async () => {
     const ok = await copyText(diag.text());
     $('copyDiag').textContent = ok ? tr('Copied', '已复制') : tr('Copy failed', '复制失败');
-    setTimeout(() => { $('copyDiag').textContent = tr('Copy diagnostics', '复制诊断信息'); }, 2000);
+    setTimeout(() => { $('copyDiag').textContent = tr('Copy', '复制'); }, 2000);
   };
-  $('retry').onclick = () => retryAction?.();
-  if (window.isSecureContext) {
-    registerWorker();
-    setupInstall();
+  closeOnOutsideTap($('sheet'));
+  closeOnOutsideTap($('diag'));
+  if (!window.isSecureContext) {
+    show({ face: 'stuck', title: tr('This page needs HTTPS', '这个页面需要 HTTPS'), text: tr('Open it with an address that starts with https://.', '请用 https:// 开头的地址打开。') });
+    return;
   }
+  registerWorker();
+  setupInstall();
   const link = readPairingLink();
   if (link) {
     // The pairing secret stays in memory only; drop it from the address bar.
     history.replaceState(null, '', '/_tr/');
     await runPairing(link);
-    return;
-  }
-  if (!window.isSecureContext) {
-    status(tr('Open this page over HTTPS.', '请用 HTTPS 打开这个页面。'), true);
     return;
   }
   await render();

@@ -212,43 +212,76 @@ body.view-mode {
   border-radius: 6px;
   display: block;
 }
-.connectionBadge {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: rgba(59, 130, 246, 0.14);
-  border: 1px solid rgba(96, 165, 250, 0.25);
-}
-#connection.failed .connectionBadge {
-  background: rgba(239, 68, 68, 0.16);
-  border-color: rgba(248, 113, 113, 0.32);
-  color: #f87171;
-}
-.connectionBadge .alertIcon {
-  display: none;
-  width: 22px;
-  height: 22px;
-}
-#connection.failed .connectionBadge .alertIcon {
+.connectionMac {
   display: block;
+  width: 116px;
+  height: auto;
+  margin: 2px 0;
 }
-.spinner {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 2.5px solid rgba(255, 255, 255, 0.18);
-  border-top-color: #60a5fa;
-  animation: spin 0.8s linear infinite;
-}
-#connection.failed .spinner {
-  display: none;
-}
+.macLid { fill: #1f1f23; stroke: #3f3f46; stroke-width: 1.5; }
+.macNotch { stroke: none; }
+.macGlass { fill: #101a26; }
+.macLight { animation: macBreathe 2.6s ease-in-out infinite; }
+.macBase { fill: #2a2a2f; stroke: #3f3f46; stroke-width: 1.5; }
+.macFace { fill: none; stroke: #f0fbff; stroke-width: 7; stroke-linecap: round; }
+.macEyes { transform-box: fill-box; transform-origin: center; animation: macBlink 2.6s infinite; }
+.macFlat { display: none; }
+#connection.failed .macLight,
+#connection.failed .macRest { display: none; }
+#connection.failed .macGlass { fill: #1b1c21; }
+#connection.failed .macFace { stroke: #8d8d97; }
+#connection.failed .macEyes { animation: none; }
+#connection.failed .macFlat { display: inline; }
+#connection[hidden] :is(.macLight, .macEyes) { animation: none; }
 @keyframes spin {
   to {
     transform: rotate(360deg);
   }
+}
+@keyframes macBlink {
+  0%, 42%, 50%, 100% { transform: scaleY(1); }
+  46% { transform: scaleY(0.12); }
+}
+@keyframes macBreathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.72; }
+}
+/* Nothing to see behind it yet: the whole page, as on the remote page's own
+   screens, instead of a card over the picture. */
+#connection.bare:not(:has(.authForm:not([hidden]))) {
+  background: var(--bg);
+  animation: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+#connection.bare .connectionCard:not(:has(.authForm:not([hidden]))) {
+  width: min(400px, 100%);
+  max-width: none;
+  padding: 0;
+  gap: 10px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+#connection.bare .connectionCard:not(:has(.authForm:not([hidden]))) .connectionMac { width: min(100%, 320px); margin-bottom: 18px; }
+/* The drawing says whose page it is, and the toolbar is up there. */
+#connection.bare .connectionCard:not(:has(.authForm:not([hidden]))) .connectionBrand { display: none; }
+#connection.bare .connectionCard:not(:has(.authForm:not([hidden]))) #connectionTitle {
+  font-size: 24px;
+  line-height: 1.28;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+#connection.bare .connectionCard:not(:has(.authForm:not([hidden]))) .connectionSub { margin: 0; font-size: 16px; color: var(--faint); }
+#connection.bare .connectionCard:not(:has(.authForm:not([hidden]))) .connectionActions { width: 100%; margin-top: 18px; }
+#connection.bare .connectionCard:not(:has(.authForm:not([hidden]))) .connectionActions > button { min-height: 48px; padding: 10px 22px; font-size: 16px; }
+@media (orientation: landscape) and (max-height: 560px) {
+  #connection.bare .connectionCard:not(:has(.authForm:not([hidden]))) .connectionMac { width: 190px; margin-bottom: 4px; }
+  #connection.bare .connectionCard:not(:has(.authForm:not([hidden]))) .connectionActions { margin-top: 6px; }
 }
 #connectionTitle {
   font-size: 15.5px;
@@ -278,7 +311,7 @@ body.view-mode {
   display: none;
 }
 .connectionCard:has(.authForm:not([hidden])) { box-sizing: border-box; width: min(380px, 100%); min-width: 0; padding: 26px 20px 24px; transform: translate3d(0, var(--auth-lift, 0px), 0); }
-.connectionCard:has(.authForm:not([hidden])) .connectionBadge,
+.connectionCard:has(.authForm:not([hidden])) .connectionMac,
 .connectionCard:has(.authForm:not([hidden])) .connectionBrand span { display: none; }
 .connectionCard:has(.authForm:not([hidden])) .connectionBrand img { width: 40px; height: 40px; border-radius: 10px; }
 .authCode { display: flex; justify-content: center; gap: 6px; }
@@ -2652,7 +2685,8 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
   transform: translateX(-50%);
   bottom: calc(max(12px, env(safe-area-inset-bottom)) + 90px);
 }
-#viewer:has(#connection:not([hidden])) #touchCursor {
+#viewer:has(#connection:not([hidden])) #touchCursor,
+#viewer:has(#connection:not([hidden])) #mouseLens {
   display: none;
 }
 #touchCursor {
@@ -2677,6 +2711,52 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
 #touchCursor.pressed svg {
   scale: 0.9;
 }
+/* Magnifier next to the pointer in mouse mode (mouse-lens.js). */
+#mouseLens {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #000;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.92), 0 0 0 3px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+  z-index: 9;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.14s ease-out, visibility 0s 0.14s;
+}
+#mouseLens.shown {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.09s ease-out, visibility 0s;
+}
+#mouseLens canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#mouseLens .lensPointer {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 24px;
+  height: 24px;
+  filter: drop-shadow(0 1.5px 2.5px rgba(0, 0, 0, 0.45));
+}
+#mouseLens .lensPointer svg {
+  display: block;
+  transform: translate(calc(-1 * var(--cx, 3.8px)), calc(-1 * var(--cy, 2.3px)));
+  transform-origin: var(--cx, 3.8px) var(--cy, 2.3px);
+}
+#mouseLens .lensPointer.pressed svg {
+  scale: 0.9;
+}
+/* The Mac's picture already has the pointer in it. */
+#stage.cursor-embedded #mouseLens .lensPointer {
+  display: none;
+}
 #viewer.booting #toolbar,
 #viewer.booting #connectionTitle {
   visibility: hidden;
@@ -2693,6 +2773,7 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
   /* The rule above turns every size and place change into a (very short)
      transition, a frame late: the picture and the cursor follow at once. */
   #screen,
+  #mouseLens,
   #touchCursor {
     transition: none !important;
   }

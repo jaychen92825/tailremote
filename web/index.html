@@ -48,6 +48,7 @@
     <link rel="modulepreload" href="/clipboard-data.js" />
     <link rel="modulepreload" href="/dock-layout.js" />
     <link rel="modulepreload" href="/hold-key.js" />
+    <link rel="modulepreload" href="/mouse-lens.js" />
     <link rel="modulepreload" href="/mic.js" />
     <link rel="modulepreload" href="/perf-stats.js" />
     <link rel="modulepreload" href="/pip.js" />
@@ -191,19 +192,30 @@
         </svg>
       </button>
       <div id="keyBar" class="touch-only" role="toolbar" aria-label="Special keys" data-i18n-aria="keys.special" hidden></div>
-      <div id="connection" role="status">
+      <div id="connection" class="bare" role="status">
         <div class="connectionCard">
           <div class="connectionBrand">
             <img src="/icon.svg" alt="" width="24" height="24" />
             <span>TailRemote</span>
           </div>
-          <div class="connectionBadge" aria-hidden="true">
-            <div class="spinner"></div>
-            <svg class="alertIcon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="10" cy="10" r="7.5" />
-              <path d="M10 6.5v4.2M10 13.5h.01" />
-            </svg>
-          </div>
+          <!-- The Mac with the face from the app's icon, as on the remote
+               page's own screens (web-remote/_tr/home.js): awake while
+               connecting, stuck when it failed. -->
+          <svg class="connectionMac" viewBox="0 0 320 200" aria-hidden="true">
+            <defs>
+              <linearGradient id="macLit" x2=".85" y2="1"><stop stop-color="#39c8f4" /><stop offset="1" stop-color="#0071e1" /></linearGradient>
+            </defs>
+            <rect class="macLid" x="33" y="5" width="254" height="173" rx="15" />
+            <rect class="macGlass" x="41" y="13" width="238" height="154" rx="7" />
+            <rect class="macLight" x="41" y="13" width="238" height="154" rx="7" fill="url(#macLit)" />
+            <path class="macLid macNotch" d="M141 12h38v5q0 5-5 5h-28q-5 0-5-5Z" />
+            <g class="macFace">
+              <path class="macEyes" d="M130 78v11M190 78v11" />
+              <path class="macRest" d="M147 113q13 8 26 0" />
+              <path class="macFlat" d="M145 115h30" />
+            </g>
+            <path class="macBase" d="M6 178h308v5q0 11-14 11H20q-14 0-14-11Z" />
+          </svg>
           <div id="connectionTitle" data-i18n="conn.connecting">Connecting to your desktop…</div>
           <div id="connectionSub" class="connectionSub" hidden></div>
           <form id="authForm" class="authForm" hidden>

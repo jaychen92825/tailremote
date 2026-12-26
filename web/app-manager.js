@@ -11,6 +11,7 @@ import { t } from './i18n.js';
 import { el } from './panel-stream.js';
 import { readFitPrefs, TEXT_SIZES, writeFitPrefs } from './touch-fit.js';
 import { HOLD_KEYS, readHoldKeyPrefs, writeHoldKeyPrefs } from './hold-key.js';
+import { mouseLensEnabled, setMouseLensEnabled } from './mouse-lens.js';
 
 const norm = (s) => String(s || '').toLocaleLowerCase();
 // The host adds a "pinyin" field ("beiwanglu bwl") for Chinese names, so a
@@ -463,6 +464,15 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     lockLabel.title = t('apps.lockSizeHint');
     lockLabel.append(lockCheck, el('span', t('apps.lockSize')));
     footer.append(lockLabel);
+    // Magnifier next to the pointer in mouse mode.
+    const lensLabel = el('label', null, 'appFollow');
+    const lensCheck = el('input');
+    lensCheck.type = 'checkbox';
+    lensCheck.checked = mouseLensEnabled();
+    lensCheck.onchange = () => setMouseLensEnabled(lensCheck.checked);
+    lensLabel.title = t('lens.hint');
+    lensLabel.append(lensCheck, el('span', t('lens.setting')));
+    footer.append(lensLabel);
     // Screen hold key (push-to-talk): on/off and which Mac key it holds.
     const hold = readHoldKeyPrefs();
     const holdLabel = el('label', null, 'appFollow');

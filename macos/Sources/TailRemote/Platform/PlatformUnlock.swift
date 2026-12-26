@@ -7,9 +7,10 @@ import Security
 // Passkey unlock (opt-in, off until the Mac password is saved
 // on the Mac itself).
 //
-// - The Mac password is typed once into TailRemote on the Mac (menu bar,
-//   "Passkey Unlock"), checked against the account, and kept in the login
-//   Keychain. It never travels over the network and the viewer never sees it.
+// - The Mac password is typed once, on the Mac (menu bar, "Passkey Unlock") or
+//   on the viewing device over the Tailscale address, checked against the
+//   account, and kept in the login Keychain. The remote page (access without
+//   Tailscale) never asks for it.
 // - A phone or tablet registers a passkey (WebAuthn, platform authenticator,
 //   user verification required). Only its public key is kept, in
 //   unlock-devices.json next to settings.json.
@@ -67,6 +68,7 @@ final class PlatformUnlock {
     private var pending: [String: Pending] = [:]   // challenge (base64url) -> pending
     private var failures: [Date] = []
     private let file: URL
+    private let epoch = String(UUID().uuidString.prefix(8))
 
     init() {
         file = SettingsStore.defaultURL.deletingLastPathComponent().appending(path: "unlock-devices.json")
@@ -143,6 +145,9 @@ final class PlatformUnlock {
             "enabled": passwordSaved,
             "ready": cachedPassword != nil,
             "locked": Self.screenLocked,
+            // Challenges handed out before a restart are gone: a page that kept
+            // one throws it away when this changes.
+            "epoch": epoch,
             "prompt": !Self.screenLocked && (PlatformAuthPrompt.find() != nil || PlatformAuthPrompt.findTouchID() != nil),
             "devices": devices.filter { $0.rpID == rpID }.map { ["id": $0.id, "name": $0.name, "pending": !$0.isApproved] },
         ]

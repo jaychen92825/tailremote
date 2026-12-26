@@ -167,8 +167,7 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
   let busy = false;
   let status = null;
   let mine = '';
-  let create = null; // { options, at }
-  let get = null;    // { options, at }
+  const slots = { create: null, get: null }; // { options, at }
   let timer = 0;
   let polling = false;
   let fastUntil = 0;
@@ -177,7 +176,7 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
   const IDLE_AFTER = 30000;
 
   function render() {
-    const supported = getHost()?.platform === 'macos' && unlockSupported();
+    const supported = getHost()?.platform === 'macos' && unlockSupported() && status?.available !== false;
     if (button) button.hidden = !supported || Boolean(mine);
     // Right after an unlock the Mac still reports locked for a moment while
     // it types and opens the desktop; keep the button hidden meanwhile.
@@ -186,25 +185,43 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
     if (overlay) overlay.hidden = !(supported && wanted && isConnected() && Date.now() >= hideUntil);
   }
 
+  // A passkey request from the Mac, asked for ahead of the tap that uses it.
+  async function fetchOptions(kind) {
+    const options = kind === 'create'
+      ? await api('/api/unlock/register/options', 'POST', { name: deviceName() }, { timeoutMs: 8000 })
+      : await api('/api/unlock/options', 'POST', {}, { timeoutMs: 8000 });
+    return { options, at: Date.now() };
+  }
+  const isFresh = (slot, ms) => Boolean(slot) && Date.now() - slot.at < ms;
+  async function keepReady(kind) {
+    if (isFresh(slots[kind], FRESH)) return;
+    // Nobody waits for this one: if the Mac says no, the tap asks again and
+    // shows what it said.
+    try { slots[kind] = await fetchOptions(kind); } catch {}
+  }
+
   async function poll() {
     if (polling) return;
     polling = true;
     try {
-      status = await api('/api/unlock');
+      const next = await api('/api/unlock');
+      // The Mac started again: requests from before are no good any more.
+      if (status && next.epoch !== status.epoch) slots.create = slots.get = null;
+      status = next;
       mine = storedId();
-      if (mine && !(status.devices || []).some((d) => d.id === mine)) {
+      const devices = status.devices || [];
+      if (mine && !devices.some((d) => d.id === mine)) {
         storeId('');
         mine = '';
       }
-      const now = Date.now();
-      if (!mine && (!create || now - create.at > FRESH)) {
-        create = { options: await api('/api/unlock/register/options', 'POST', { name: deviceName() }), at: Date.now() };
-      }
-      // Also when this device has no stored ID but the Mac knows devices: a
-      // Home Screen web app keeps its own storage apart from Safari, while
-      // the passkey itself is shared, so it can still be used.
-      if (status.enabled && (mine || (status.devices || []).length) && (!get || now - get.at > FRESH)) {
-        get = { options: await api('/api/unlock/options', 'POST', {}), at: Date.now() };
+      if (status.available !== false) {
+        const wanted = [];
+        if (!mine && canSetUp()) wanted.push('create');
+        // Also when this device has no stored ID but the Mac knows devices: a
+        // Home Screen web app keeps its own storage apart from Safari, while
+        // the passkey itself is shared, so it can still be used.
+        if (status.enabled && devices.some((d) => !d.pending)) wanted.push('get');
+        await Promise.all(wanted.map(keepReady));
       }
     } catch {
       // Keep the last state; try again on the next look.
@@ -213,6 +230,11 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
       render();
     }
   }
+
+  // Setting up needs the Mac password when it isn't saved yet or the Mac is
+  // locked. The remote page (no Tailscale) never asks for it.
+  const needsPassword = () => !status?.enabled || Boolean(status?.locked);
+  const canSetUp = () => !needsPassword() || status?.passwordHere !== false;
 
   function refresh() {
     const supported = getHost()?.platform === 'macos' && unlockSupported();
@@ -228,6 +250,11 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
         if (Date.now() - touchedAt > IDLE_AFTER) tick = -1;
         touchedAt = Date.now();
       }, { capture: true, passive: true });
+      // Back from another app or the phone's own lock screen: what was fetched
+      // before is stale, and the next thing is often a tap on Unlock.
+      globalThis.document?.addEventListener?.('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && !busy) poll();
+      });
       timer = setInterval(() => {
         tick += 1;
         const now = Date.now();
@@ -252,7 +279,7 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
       await fn();
     } catch (err) {
       if (err?.name === 'NotAllowedError' || err?.name === 'AbortError') showToast(t('unlock.cancelled'), 4000);
-      else showToast(err?.message || String(err), 6000);
+      else showToast(explain(err), 6000);
     } finally {
       busy = false;
       if (button) button.disabled = false;
@@ -261,49 +288,70 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
     }
   }
 
-  function take(slot) {
-    const ready = slot && Date.now() - slot.at < FRESH * 1.6 ? slot : null;
-    return ready;
+  function explain(err) {
+    if (err?.name === 'InvalidStateError') return t('unlock.already');
+    if (err?.status === 401) return t('unlock.refused');
+    if (err?.status === 403 && (status?.devices || []).some((d) => d.pending)) return t('unlock.waitingForMac');
+    if (err?.status === 429) return t('unlock.limited');
+    return err?.message || String(err);
   }
 
-  // Safari only shows the Face ID sheet when the call comes straight from a
-  // tap, so the options were fetched ahead of time and nothing is awaited
-  // between the tap and the call.
+  function take(kind) {
+    const slot = slots[kind];
+    slots[kind] = null;
+    return isFresh(slot, FRESH * 1.6) ? slot : null;
+  }
+
+  // Runs a passkey call for this tap. Safari only shows the Face ID sheet when
+  // the call comes straight from a tap, so the request was fetched ahead of
+  // time and nothing is awaited before the call. Without one (the page was in
+  // the background, or the Mac started again), it is fetched now: most
+  // browsers still count the tap a few seconds later. One that doesn't refuses
+  // at once; then the request is kept for the next tap, which will work.
+  async function withPasskey(kind, call) {
+    const ready = take(kind);
+    if (ready) return call(ready.options);
+    const late = await fetchOptions(kind);
+    const at = Date.now();
+    try {
+      return await call(late.options);
+    } catch (err) {
+      if (err?.name !== 'NotAllowedError' || Date.now() - at > 800) throw err;
+      slots[kind] = late;
+      throw new Error(t('unlock.tapAgain'));
+    }
+  }
+
   async function setUp() {
-    const ready = take(create);
-    create = null;
-    if (!ready) return showToast(t('unlock.tapAgain'), 4000);
+    if (!canSetUp()) return showToast(t(status?.enabled ? 'unlock.setupWhileUnlocked' : 'unlock.savePasswordOnMac'), 8000);
     const register = async (password) => {
-      // Called straight from a tap: start the Face ID sheet first.
-      const pending = navigator.credentials.create(creationOptions(ready.options));
-      const credential = await pending;
-      await finishSetup(credential, password);
+      const credential = await withPasskey('create', (options) => navigator.credentials.create(creationOptions(options)));
+      try {
+        await finishSetup(credential, password);
+      } catch (err) {
+        if (password && err?.status === 401) throw new Error(t('unlock.incorrect'));
+        throw err;
+      }
       mine = storedId();
       // A new device can't unlock until someone at the Mac allows it.
       showToast(status?.locked ? t('unlock.setupPendingLocked') : t('unlock.setupPending'), 8000);
     };
-    // The Mac needs its password when it isn't saved yet or the Mac is locked.
-    if (!status?.enabled || status?.locked) {
-      const result = askPassword((password) => register(password));
-      return result;
-    }
+    if (needsPassword()) return askPassword((password) => register(password));
     return register(null);
   }
 
   if (button) button.onclick = () => guarded(setUp);
   if (overlay) {
     overlay.onclick = () => guarded(async () => {
-      const known = (status?.devices || []).length > 0;
-      if (!status?.enabled || (!mine && !known)) return setUp();
-      if (mine && (status?.devices || []).some((d) => d.id === mine && d.pending)) {
+      const devices = status?.devices || [];
+      if (mine && devices.some((d) => d.id === mine && d.pending)) {
         return showToast(t('unlock.waitingForMac'), 6000);
       }
-      const ready = take(get);
-      get = null;
-      if (!ready) return showToast(t('unlock.tapAgain'), 4000);
+      if (!status?.enabled || !devices.some((d) => !d.pending)) return setUp();
+      const ids = mine;
       let assertion;
       try {
-        assertion = await navigator.credentials.get(requestOptions(ready.options, mine));
+        assertion = await withPasskey('get', (options) => navigator.credentials.get(requestOptions(options, ids)));
       } catch (err) {
         if (!mine && err?.name === 'NotAllowedError') return showToast(t('unlock.notFound'), 6000);
         throw err;

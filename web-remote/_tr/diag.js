@@ -100,8 +100,17 @@ export class DiagLog {
     for (const e of this.entries) {
       const row = document.createElement('div');
       row.className = 'diag-row ' + e.status;
-      const d = Object.entries(e.detail).map(([k, v]) => `${k}=${v}`).join(' ');
-      row.textContent = `+${e.ms} ms · ${e.status === 'ok' ? '✓' : e.status === 'failed' ? '✗' : e.status === 'pending' ? '…' : '·'} ${label(e.step)}${d ? ' · ' + d : ''}`;
+      const what = document.createElement('span');
+      what.textContent = label(e.step) + (e.status === 'failed' ? (zh ? '：失败' : ': failed') : e.status === 'pending' ? '…' : '');
+      const when = document.createElement('span');
+      when.textContent = (e.ms / 1000).toFixed(2) + ' s';
+      row.append(what, when);
+      const d = Object.entries(e.detail).map(([k, v]) => `${k}: ${v}`).join(', ');
+      if (d) {
+        const more = document.createElement('small');
+        more.textContent = d;
+        row.append(more);
+      }
       list.append(row);
     }
   }
