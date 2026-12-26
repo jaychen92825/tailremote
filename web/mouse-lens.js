@@ -4,9 +4,12 @@
 // that is shown much smaller than it is. On by default; the app manager's
 // Settings turn it off, kept in localStorage.
 //
-// It stays away from the pointer: right next to it, it covered the very menu
-// the pointer was in. It sits outside the picture where there is room, or in
-// a corner, and changes corners when the pointer or a menu comes near.
+// It has one fixed place, so the eye always knows where to look: outside the
+// picture where there is room, else the top right corner. Following the
+// pointer, it covered the menu the pointer was in; choosing the best corner
+// all the time, it flew about while one was reading it. Now it steps aside to
+// the top left only when the pointer runs into it or a click opens something
+// under it, and is back in its place the next time it appears.
 //
 // It is drawn from the picture already on the page, so it costs no network
 // and shows the Mac's own pixels, which a small picture has more of than the
@@ -51,16 +54,28 @@ export function lensZoom(cssPerPoint) {
 }
 
 const EDGE = 8;
+const CLEAR = 24; // between the window's rim and the tip
 
 /**
- * Where a menu that belongs to this point can be, in CSS pixels: mostly below
- * and to the right, but menus also open upwards or to the left. perPoint: CSS
- * pixels per Mac point.
+ * Where a menu opened by a click here most likely is, in CSS pixels: from the
+ * click to the right and down, moved left as far as it has to be to fit the
+ * page. A list that opens around its current choice also reaches up a little.
+ * perPoint: CSS pixels per Mac point.
  */
 export function menuArea({ x, y }, { width, height, perPoint }) {
-  const w = between(300 * perPoint, 110, width * 0.55);
+  const w = Math.min(between(260 * perPoint, 110, 240), width);
   const h = between(460 * perPoint, 150, height * 0.6);
-  return { left: x - w * 0.35, right: x + w * 0.65, top: y - h * 0.35, bottom: y + h * 0.65 };
+  const left = between(x - w * 0.12, 0, width - w);
+  return { left, right: left + w, top: y - h * 0.25, bottom: y + h * 0.75 };
+}
+
+/** Is the pointer still about where that click was: in the menu it opened, or in one that opened from it? */
+export function nearClick({ x, y }, click, view) {
+  if (!click) return false;
+  const area = menuArea(click, view);
+  const w = (area.right - area.left) / 2;
+  const h = (area.bottom - area.top) / 2;
+  return x > area.left - w && x < area.right + w && y > area.top - h && y < area.bottom + h;
 }
 
 const shared = (a, b) =>
@@ -68,61 +83,53 @@ const shared = (a, b) =>
   Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
 
 /**
- * Where the window goes.
- * - Next to the picture, moving along with the pointer, when a black border
- *   around the picture has room: it covers nothing there.
- * - Otherwise in the corner where it covers least of what is around the tip
- *   and around the last click (a menu opened there stays readable while the
- *   pointer moves through it). It stays in its corner while that is out of
- *   the way, and is never over the tip. Top corners first: the hand and the
- *   on-screen mouse are at the bottom.
- * picture: its edges; dock: height kept free at the bottom; spot: the last
- * answer's.
+ * Where the window goes: a fixed place, not one that depends on where exactly
+ * the pointer is.
+ * - 'above', 'besideRight', 'besideLeft': in the middle of a black border
+ *   around the picture that has room. It covers nothing there and never moves.
+ * - 'right': the top right corner, its normal place on a picture that fills
+ *   the page. App menus open from the left, and the hand and the on-screen
+ *   mouse are at the bottom.
+ * - 'left': the top left corner, only when the pointer is about to go under
+ *   the window or a menu opened by the last click would be.
+ * spot: where it is now, null when it is just appearing. While it is showing
+ * it moves for the pointer or a new click only, and doesn't go back.
+ * click: a click to judge now (a new one, or the last one when appearing).
+ * picture: the picture's edges.
  */
-export function placeLens({ x, y, size, width, height, picture, perPoint = 0.5, click = null, spot = null, safeTop = 0, dock = 0 }) {
+export function placeLens({ x, y, size, width, height, picture = null, perPoint = 0.5, click = null, spot = null, safeTop = 0, dock = 0 }) {
   const r = size / 2;
   const need = size + 2 * EDGE;
   const top = safeTop + EDGE + r;
-  const bottom = Math.max(top, height - dock - EDGE - r);
-  const alongX = between(x, r + EDGE, Math.max(r + EDGE, width - r - EDGE));
-  const alongY = between(y, top, bottom);
   if (picture) {
+    const middle = Math.max(top, (safeTop + height - dock) / 2);
     const free = {
-      above: picture.top - safeTop >= need && { cx: alongX, cy: picture.top - EDGE - r },
-      left: picture.left >= need && { cx: picture.left - EDGE - r, cy: alongY },
-      right: width - picture.right >= need && { cx: picture.right + EDGE + r, cy: alongY },
+      above: picture.top - safeTop >= need && { cx: width / 2, cy: picture.top - EDGE - r },
+      besideRight: width - picture.right >= need && { cx: picture.right + EDGE + r, cy: middle },
+      besideLeft: picture.left >= need && { cx: picture.left - EDGE - r, cy: middle },
     };
-    const name = free[spot] ? spot : ['above', 'left', 'right'].find((key) => free[key]);
-    if (name) return { spot: name, docked: false, ...free[name] };
+    const name = free[spot] ? spot : Object.keys(free).find((key) => free[key]);
+    if (name) return { spot: name, ...free[name] };
   }
-  const around = [menuArea({ x, y }, { width, height, perPoint })];
-  if (click) {
-    // Only while the pointer is still about there: in that menu, or in one
-    // that opened from it.
-    const area = menuArea(click, { width, height, perPoint });
-    const w = (area.right - area.left) / 2;
-    const h = (area.bottom - area.top) / 2;
-    if (x > area.left - w && x < area.right + w && y > area.top - h && y < area.bottom + h) around.push(area);
-  }
-  const corners = {
-    topLeft: { cx: r + EDGE, cy: top },
-    topRight: { cx: width - r - EDGE, cy: top },
-    bottomLeft: { cx: r + EDGE, cy: bottom },
-    bottomRight: { cx: width - r - EDGE, cy: bottom },
+  const places = {
+    right: { cx: width - r - EDGE, cy: top },
+    left: { cx: r + EDGE, cy: top },
   };
-  // How much is in the way: 1 is a window full of what the pointer is at.
-  const cost = (name) => {
-    const { cx, cy } = corners[name];
+  const away = (name) => Math.hypot(x - places[name].cx, y - places[name].cy) - r;
+  const covers = (name) => {
+    if (!click) return 0;
+    const { cx, cy } = places[name];
     const box = { left: cx - r, right: cx + r, top: cy - r, bottom: cy + r };
-    const near = Math.hypot(x - cx, y - cy) < r + 26 ? 10 : 0;
-    const low = name.startsWith('bottom') ? 0.3 : 0;
-    return near + low + around.reduce((sum, area) => sum + shared(area, box), 0) / (size * size);
+    return shared(menuArea(click, { width, height, perPoint }), box) / (size * size);
   };
-  const best = Object.keys(corners).reduce((a, b) => (cost(b) < cost(a) - 1e-6 ? b : a));
-  // Worth moving only if it is in the way here and clearly less so there.
-  const stay = corners[spot] && (cost(spot) < 0.12 || cost(spot) - cost(best) < 0.12);
-  const name = stay ? spot : best;
-  return { spot: name, docked: true, ...corners[name] };
+  let name = places[spot] ? spot : 'right';
+  const other = name === 'right' ? 'left' : 'right';
+  // Appearing, it keeps more distance, so it isn't pushed away right after.
+  const inTheWay = away(name) < (places[spot] ? CLEAR : 3 * CLEAR);
+  if (inTheWay ? away(other) > away(name) : covers(name) > 0.12 && covers(other) < covers(name) - 0.12 && away(other) >= CLEAR) {
+    name = other;
+  }
+  return { spot: name, ...places[name] };
 }
 
 /**
@@ -158,6 +165,7 @@ export function installMouseLens({ stage, video, zoom, touchCursor, getDisplay }
   let shown = false;
   let spot = null;
   let click = null; // where the button last went down: a menu may be open there
+  let clicked = false; // it went down since the last drawing
   let safeTop = 0;
   let dock = 0;
   let size = 0;
@@ -212,14 +220,15 @@ export function installMouseLens({ stage, video, zoom, touchCursor, getDisplay }
     }
     const left = frame.left - viewport.left;
     const top = frame.top - viewport.top;
+    const view = { width: viewport.width, height: viewport.height, perPoint: perPoint || 0.5 };
+    if (!nearClick(at, click, view)) click = null;
     const place = placeLens({
-      x: at.x, y: at.y, size, width: viewport.width, height: viewport.height,
+      ...view, x: at.x, y: at.y, size, spot, safeTop, dock,
       picture: { left, top, right: left + frame.width, bottom: top + frame.height },
-      perPoint: perPoint || 0.5, click, spot, safeTop, dock,
+      click: clicked || !spot ? click : null,
     });
+    clicked = false;
     spot = place.spot;
-    // Slides from corner to corner; next to the picture it follows at once.
-    root.classList.toggle('docked', place.docked);
     root.style.transform =
       'translate3d(' + (place.cx - size / 2).toFixed(1) + 'px,' + (place.cy - size / 2).toFixed(1) + 'px,0)';
     copyPointer();
@@ -278,6 +287,7 @@ export function installMouseLens({ stage, video, zoom, touchCursor, getDisplay }
     if (!shown) {
       if (!root) build();
       shown = true;
+      spot = null;
       measureEdges();
       // Drawn and placed before it is seen, so it doesn't slide in.
       draw();
@@ -293,6 +303,7 @@ export function installMouseLens({ stage, video, zoom, touchCursor, getDisplay }
   function follow(x, y, pos, held) {
     if (held && !at?.held) {
       click = { x, y };
+      clicked = true;
       if (shown) linger();
     }
     at = { x, y, pos, held };

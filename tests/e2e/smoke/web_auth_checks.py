@@ -75,17 +75,28 @@ def run_auth_checks(ws_url, url, handler):
            "); document.activeElement.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true})); })()")
 
     def auth_design():
-        assert js("""(() => {
+        # Named checks: a failure on a CI machine has to say which one it was.
+        result = js("""(() => {
           const title = document.getElementById('connectionTitle');
           const card = document.querySelector('.connectionCard');
           const form = document.getElementById('authForm');
-          return title.textContent === 'Access code' &&
-            [...card.querySelectorAll('*')].filter(e => e.checkVisibility() && e.textContent.trim() === 'Access code').length === 1 &&
-            !document.querySelector('.connectionMac').checkVisibility() &&
-            getComputedStyle(card).borderColor === 'rgba(255, 255, 255, 0.16)' &&
-            form.querySelector('.authCode').getAttribute('aria-labelledby') === title.id &&
-            [...form.querySelectorAll('input')].every(c => c.getAttribute('aria-describedby') === 'connectionTitle authError');
-        })()"""), 'Access code title, badge, card, or accessible label'
+          const border = getComputedStyle(card).borderColor;
+          const titles = [...card.querySelectorAll('*')].filter(e => e.checkVisibility() && e.textContent.trim() === 'Access code').length;
+          const checks = {
+            title: title.textContent === 'Access code',
+            oneTitle: titles === 1,
+            noMac: !document.querySelector('.connectionMac').checkVisibility(),
+            border: border === 'rgba(255, 255, 255, 0.16)',
+            label: form.querySelector('.authCode').getAttribute('aria-labelledby') === title.id,
+            described: [...form.querySelectorAll('input')].every(c => c.getAttribute('aria-describedby') === 'connectionTitle authError'),
+          };
+          return {
+            failed: Object.keys(checks).filter(name => !checks[name]),
+            state: { title: title.textContent, titles, border, formHidden: form.hidden,
+              connection: document.getElementById('connection').className, age: Math.round(performance.now()) },
+          };
+        })()""")
+        assert not result['failed'], f'Access code design: {result}'
 
     def screen(name, width=1280, height=800):
         cdp.call('Emulation.setDeviceMetricsOverride', {
@@ -114,8 +125,10 @@ def run_auth_checks(ws_url, url, handler):
 
     def open_auth():
         handler.auth_accepted = False
+        # The page being left may ask for the code too: wait for the new one.
+        js('window.leaving = true')
         cdp.call('Page.navigate', {'url': url}, session_id=session)
-        wait("document.getElementById('authForm')?.hidden === false && document.activeElement.id === 'authToken'")
+        wait("!window.leaving && document.getElementById('authForm')?.hidden === false && document.activeElement.id === 'authToken'")
 
     try:
         open_auth()

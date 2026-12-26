@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lensCrop, lensSize, lensZoom, menuArea, mouseLensEnabled, placeLens, setMouseLensEnabled } from '../web/mouse-lens.js';
+import { lensCrop, lensSize, lensZoom, mouseLensEnabled, nearClick, placeLens, setMouseLensEnabled } from '../web/mouse-lens.js';
 
 function memoryStorage() {
   const map = new Map();
@@ -30,86 +30,116 @@ test('a small picture is enlarged more, a zoomed-in one not at all', () => {
 
 const full = (width, height) => ({ left: 0, top: 0, right: width, bottom: height });
 
+// Moves the pointer along points the way the page does: judges a click once,
+// when it happens. Returns the places in order, one entry per change.
+function walk(base, points, { click = null, spot = null } = {}) {
+  const seen = spot ? [spot] : [];
+  let fresh = click;
+  let last = null;
+  for (const [x, y] of points) {
+    last = placeLens({ ...base, x, y, spot, click: fresh });
+    fresh = null;
+    spot = last.spot;
+    if (seen.at(-1) !== spot) seen.push(spot);
+  }
+  return { seen, last, spot };
+}
+const line = (from, to, steps = 60) => Array.from({ length: steps + 1 }, (_, i) => [
+  from[0] + ((to[0] - from[0]) * i) / steps, from[1] + ((to[1] - from[1]) * i) / steps,
+]);
+const phone = { size: 136, width: 412, height: 760, picture: full(412, 760), perPoint: 412 / 540 };
+
 test('the window never covers the tip and stays on the page', () => {
   for (const [width, height] of [[412, 860], [860, 412], [320, 480], [740, 300]]) {
     const size = lensSize(width, height);
     let spot = null;
     for (let y = 0; y <= height; y += 7) {
       for (let x = 0; x <= width; x += 11) {
-        const place = placeLens({ x, y, size, width, height, picture: full(width, height), spot });
-        spot = place.spot;
-        const where = `${width}x${height} at ${x},${y} (${spot})`;
-        assert.ok(Math.hypot(place.cx - x, place.cy - y) > size / 2 + 4, 'over the tip: ' + where);
-        assert.ok(place.cx - size / 2 >= 0 && place.cx + size / 2 <= width, 'off the side: ' + where);
-        assert.ok(place.cy - size / 2 >= 0 && place.cy + size / 2 <= height, 'off the top or bottom: ' + where);
+        for (const from of [spot, null]) {
+          const place = placeLens({ x, y, size, width, height, picture: full(width, height), spot: from });
+          if (from) spot = place.spot;
+          const where = `${width}x${height} at ${x},${y} (${place.spot})`;
+          assert.ok(Math.hypot(place.cx - x, place.cy - y) > size / 2 + 4, 'over the tip: ' + where);
+          assert.ok(place.cx - size / 2 >= 0 && place.cx + size / 2 <= width, 'off the side: ' + where);
+          assert.ok(place.cy - size / 2 >= 0 && place.cy + size / 2 <= height, 'off the top or bottom: ' + where);
+        }
+        spot ??= 'right';
       }
     }
   }
 });
 
-test('next to the picture when a black border has room, covering nothing', () => {
-  const size = lensSize(412, 760);
-  const wide = { left: 0, top: 246, right: 412, bottom: 514 };
-  for (const x of [0, 200, 412]) {
-    const place = placeLens({ x, y: 300, size, width: 412, height: 760, picture: wide });
-    assert.equal(place.spot, 'above');
-    assert.ok(place.cy + size / 2 <= wide.top);
+test('it stays exactly where it is while the pointer moves about', () => {
+  const places = new Set();
+  let spot = null;
+  // All over the lower three quarters of the page, and the top left.
+  for (let i = 0; i < 400; i += 1) {
+    const [x, y] = i % 5 ? [(i * 97) % 413, 190 + ((i * 53) % 570)] : [(i * 31) % 200, (i * 17) % 190];
+    const place = placeLens({ ...phone, x, y, spot });
+    spot = place.spot;
+    places.add(`${place.cx},${place.cy}`);
   }
-  // A phone on its side: beside the picture.
-  const tall = { left: 300, top: 0, right: 560, bottom: 412 };
-  assert.equal(placeLens({ x: 400, y: 200, size: 136, width: 860, height: 412, picture: tall }).spot, 'left');
+  assert.deepEqual([...places], ['336,76']);
 });
 
-test('a menu under the pointer stays readable all the way down', () => {
-  // A Mac screen shaped like the phone: the picture fills it.
-  const width = 412, height = 760, perPoint = 412 / 640;
-  const size = lensSize(width, height);
+test('in a black border around the picture it has one place and never moves', () => {
+  const wide = { left: 0, top: 246, right: 412, bottom: 514 };
+  const base = { ...phone, picture: wide };
+  const places = new Set();
+  let spot = null;
+  for (let y = 246; y <= 514; y += 9) {
+    for (let x = 0; x <= 412; x += 13) {
+      const place = placeLens({ ...base, x, y, spot, click: { x, y } });
+      spot = place.spot;
+      places.add(`${place.spot} ${place.cx},${place.cy}`);
+    }
+  }
+  assert.deepEqual([...places], ['above 206,170']);
+  assert.ok(170 + 68 <= wide.top);
+  // A phone on its side: beside the picture.
+  const tall = { left: 300, top: 0, right: 560, bottom: 412 };
+  const side = placeLens({ x: 400, y: 200, size: 136, width: 860, height: 412, picture: tall });
+  assert.equal(side.spot, 'besideRight');
+  assert.ok(side.cx - 68 >= tall.right);
+});
+
+test('it steps aside once when the pointer runs into it, and stays there', () => {
+  const up = walk(phone, line([330, 600], [330, 10]));
+  assert.deepEqual(up.seen, ['right', 'left']);
+  // Moving on, also right at the edge of where it was: no back and forth.
+  const on = walk(phone, [...line([330, 10], [330, 300]), ...line([330, 170], [330, 172]), ...line([330, 172], [220, 700])], { spot: up.spot });
+  assert.deepEqual(on.seen, ['left']);
+  // The next time it appears it is in its place again.
+  assert.equal(placeLens({ ...phone, x: 220, y: 700 }).spot, 'right');
+  // Unless the pointer is there: not in its place first and then away.
+  assert.equal(placeLens({ ...phone, x: 330, y: 200 }).spot, 'left');
+});
+
+test('a menu that opens under it stays readable all the way down', () => {
+  const { width, height, size, perPoint } = phone;
   // Menus from the left, the middle and the right of the menu bar, 230 points wide.
   for (const title of [30, 90, 150, 210, 300, 390]) {
     const left = Math.min(title - 8, width - 230 * perPoint);
-    const menu = { left, right: left + 230 * perPoint, top: 16, bottom: 300 };
-    const click = { x: title, y: 8 };
-    let spot = null, moves = 0;
-    for (let y = 8; y <= 300; y += 4) {
-      const place = placeLens({ x: Math.max(title, left + 30), y, size, width, height, picture: full(width, height), perPoint, click, spot });
-      if (spot && place.spot !== spot) moves += 1;
-      spot = place.spot;
-      const over = Math.min(menu.right, place.cx + size / 2) - Math.max(menu.left, place.cx - size / 2);
-      const beside = place.cy - size / 2 >= menu.bottom || over <= (menu.right - menu.left) * 0.2;
-      assert.ok(beside, `menu at ${title}, pointer at ${y}: ${Math.round(over)} px under the window (${spot})`);
-    }
-    assert.ok(moves <= 1, `menu at ${title}: moved ${moves} times`);
+    const menu = { left, right: left + 230 * perPoint, bottom: 300 };
+    const x = Math.max(title, left + 30);
+    const { seen, last } = walk(phone, [[title, 8], ...line([x, 20], [x, 300])], { click: { x: title, y: 8 }, spot: title > 230 ? 'left' : 'right' });
+    assert.equal(seen.length <= 2, true, `menu at ${title}: ${seen}`);
+    const over = Math.min(menu.right, last.cx + size / 2) - Math.max(menu.left, last.cx - size / 2);
+    assert.ok(over <= (menu.right - menu.left) * 0.25, `menu at ${title}: ${Math.round(over)} px under the window (${last.spot})`);
   }
+  assert.ok(height > 300);
 });
 
-test('the window keeps its corner until something comes near', () => {
-  const base = { size: 136, width: 412, height: 760, picture: full(412, 760), perPoint: 0.64 };
-  let spot = placeLens({ ...base, x: 300, y: 600 }).spot;
-  assert.equal(spot, 'topLeft');
-  for (let x = 300; x >= 40; x -= 5) spot = placeLens({ ...base, x, y: 600, spot }).spot;
-  assert.equal(spot, 'topLeft');
-  // Up the left side, towards it.
-  const seen = [];
-  for (let y = 600; y >= 0; y -= 5) {
-    spot = placeLens({ ...base, x: 60, y, spot }).spot;
-    if (seen.at(-1) !== spot) seen.push(spot);
-  }
-  assert.deepEqual(seen, ['topLeft', 'topRight']);
+test('a click further down, or one long ago, moves nothing', () => {
+  assert.deepEqual(walk(phone, line([330, 420], [120, 500]), { click: { x: 330, y: 420 } }).seen, ['right']);
+  const click = { x: 330, y: 20 };
+  assert.equal(nearClick({ x: 300, y: 200 }, click, phone), true);
+  assert.equal(nearClick({ x: 60, y: 700 }, click, phone), false);
+  assert.equal(nearClick({ x: 60, y: 700 }, null, phone), false);
 });
 
-test('a click far away no longer counts', () => {
-  const base = { x: 340, y: 420, size: 136, width: 412, height: 760, picture: full(412, 760), perPoint: 0.64, spot: 'topLeft' };
-  assert.equal(placeLens({ ...base, click: { x: 60, y: 20 } }).spot, 'topLeft');
-  assert.equal(placeLens({ ...base, x: 120, y: 200, click: { x: 60, y: 20 } }).spot, 'topRight');
-});
-
-test('the notch and the on-screen mouse are kept free', () => {
-  const base = { x: 206, y: 400, size: 136, width: 412, height: 760, picture: full(412, 760) };
-  assert.ok(placeLens({ ...base, safeTop: 47 }).cy - 68 >= 47);
-  const low = placeLens({ ...base, y: 60, x: 206, click: { x: 90, y: 20 }, dock: 110 });
-  assert.ok(low.cy + 68 <= 760 - (low.spot.startsWith('bottom') ? 110 : 0));
-  const area = menuArea({ x: 100, y: 100 }, { width: 412, height: 760, perPoint: 0.64 });
-  assert.ok(area.right - 100 > 100 - area.left && area.bottom - 100 > 100 - area.top);
+test('the notch is kept free', () => {
+  assert.equal(placeLens({ ...phone, x: 206, y: 500, safeTop: 47 }).cy, 47 + 8 + 68);
 });
 
 test('the tip is in the middle of what is shown, also at the edges of the picture', () => {

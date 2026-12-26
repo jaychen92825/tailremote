@@ -1147,6 +1147,20 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.5: the magnifier stays in one place
+
+- Report (Jay): out of the way of menus, the magnifier now flew about while
+  one was looking at it. It chose the best of four corners all the time, and
+  next to the picture it followed the pointer. Others keep it still: the Mac's
+  Zoom has a stationary window, iPhone and Android let one put a window
+  somewhere, and the Shift study (Vogel and Baudisch, CHI 2007) names
+  predictable placement as a goal. Now it has one place and steps aside once
+  when it is in the way. See Magnifier in mouse mode in DEVELOPMENT.md.
+- The access code check in the smoke test failed once on GitHub (2.5.3) and
+  passed again without a change (2.5.4); 56 local runs under load didn't
+  repeat it, so the cause isn't known. It now waits for the new page and says
+  which part failed.
+
 ### 2.5.4: magnifier out of the way; phone setup at the Lock Screen
 
 - Report (Jay): with the password saved on the Mac, the phone still said "Set

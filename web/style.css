@@ -2731,9 +2731,6 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
 #mouseLens.shown {
   opacity: 1;
   visibility: visible;
-  transition: opacity 0.09s ease-out, visibility 0s;
-}
-#mouseLens.shown.docked {
   transition: opacity 0.09s ease-out, visibility 0s, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 #mouseLens canvas {
