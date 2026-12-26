@@ -2690,6 +2690,12 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
     transition-duration: 0.01ms !important;
     transition-delay: 0s !important;
   }
+  /* The rule above turns every size and place change into a (very short)
+     transition, a frame late: the picture and the cursor follow at once. */
+  #screen,
+  #touchCursor {
+    transition: none !important;
+  }
 }
 
 /* The mode button is a three-way selector, not a mouse on/off toggle. */

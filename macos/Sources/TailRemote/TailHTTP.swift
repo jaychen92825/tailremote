@@ -284,7 +284,13 @@ actor TailHTTPServer {
         transfers[id] = transfer
         connection.stateUpdateHandler = { state in
             switch state {
-            case .failed, .cancelled: transfer.cancel()
+            case .failed:
+                // A send or receive still waiting may never be answered once
+                // the connection failed, which kept the transfer (and its
+                // file) open until the timeout; canceling answers it.
+                transfer.cancel()
+                connection.cancel()
+            case .cancelled: transfer.cancel()
             default: break
             }
         }

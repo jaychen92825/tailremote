@@ -96,6 +96,12 @@ def main() -> int:
             cdp.call("Page.enable", session_id=session_id)
             cdp.call("Runtime.enable", session_id=session_id)
             cdp.call("Network.enable", session_id=session_id)
+            # Panels shrink and fade as they close; the checks below look right after
+            cdp.call(
+                "Emulation.setEmulatedMedia",
+                {"features": [{"name": "prefers-reduced-motion", "value": "reduce"}]},
+                session_id=session_id,
+            )
 
             cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{port}/"}, session_id=session_id)
 

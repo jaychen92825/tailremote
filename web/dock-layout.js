@@ -7,10 +7,12 @@
 // bar), so dragging the keyboard button still drives the mouse and holding
 // the hold key still holds the key.
 
+import { localStore } from './api.js';
+
 const STORAGE_KEY = 'tailremote.dockLayout';
 const BUTTON_SIZE = 46;
 
-export function readDockLayout(storage = globalThis.localStorage) {
+export function readDockLayout(storage = localStore()) {
   let saved = {};
   try { saved = JSON.parse(storage?.getItem?.(STORAGE_KEY) || '{}') || {}; } catch {}
   const floating = {};
@@ -21,7 +23,7 @@ export function readDockLayout(storage = globalThis.localStorage) {
   return { collapsed: saved.collapsed === true, floating };
 }
 
-export function writeDockLayout(layout, storage = globalThis.localStorage) {
+export function writeDockLayout(layout, storage = localStore()) {
   try {
     storage?.setItem?.(STORAGE_KEY, JSON.stringify({ collapsed: Boolean(layout.collapsed), floating: layout.floating || {} }));
   } catch {}

@@ -39,6 +39,7 @@ def run_trackpad_bottom_check(cdp: Any, base_url: str, status_state: dict[str, A
                 viewBottom: s.bottom, viewHeight: s.height, dockTop: d.top, keyboardInset, cursorY: s.top + c.m42};
             })()""", sid)
 
+        portrait = 0.0  # The picture ends above the bottom bar, so it is less than the screen
         for width, height in [(390, 844), (844, 390), (844, 240)]:
             cdp.call('Emulation.setDeviceMetricsOverride', {
                 'width': width, 'height': height, 'deviceScaleFactor': 2, 'mobile': True,
@@ -57,7 +58,9 @@ def run_trackpad_bottom_check(cdp: Any, base_url: str, status_state: dict[str, A
             })()""", sid)
             wait_until(lambda: cdp.evaluate("document.body.classList.contains('touch-mode') && !document.getElementById('touchCursor').hidden && !document.getElementById('mouseDock').hidden", sid), 'Mobile trackpad did not render')
             base = read()
-            cy = height * 0.45
+            portrait = portrait or base['viewHeight']
+            # On a very low screen the mouse buttons reach up to the middle
+            cy = min(height * 0.45, base['dockTop'] - 14)
             cx = width / 2
             touch('touchStart', [{'x': cx - 30, 'y': cy, 'id': 1}, {'x': cx + 30, 'y': cy, 'id': 2}])
             for spread in range(40, 176, 15):
@@ -130,14 +133,14 @@ def run_trackpad_bottom_check(cdp: Any, base_url: str, status_state: dict[str, A
         cdp.call('Emulation.setDeviceMetricsOverride', {
             'width': 390, 'height': 844, 'deviceScaleFactor': 2, 'mobile': True,
         }, session_id=sid)
-        wait_until(lambda: read()['viewHeight'] == 844, 'Viewport did not rotate back to portrait')
+        wait_until(lambda: read()['viewHeight'] == portrait, 'Viewport did not rotate back to portrait')
         touch('touchStart', pan_points(650))
         for y in [550, 450, 350, 250, 150]:
             touch('touchMove', pan_points(y))
             read()
         touch('touchEnd', [])
-        wait_until(lambda: abs(read()['bottom'] - 844 * 2 / 3) < 1, 'Bottom slack cache did not refresh after rotation')
-        print(f'trackpad rotation: bottom={read()["bottom"]:.2f}px, slack={844 / 3:.2f}px')
+        wait_until(lambda: abs(read()['bottom'] - portrait * 2 / 3) < 1, 'Bottom slack cache did not refresh after rotation')
+        print(f'trackpad rotation: bottom={read()["bottom"]:.2f}px, slack={portrait / 3:.2f}px')
     finally:
         close_cdp_target(cdp, target, sid, clear_touch=True)
         status_state.clear()

@@ -10,6 +10,16 @@ function resolveStorage(kind) {
   return null;
 }
 
+/** The page's storage, or null where the browser blocks it: there, only
+ *  naming localStorage already throws. */
+export function localStore() {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function readStorage(kind, key) {
   try {
     return resolveStorage(kind)?.getItem(key) ?? null;

@@ -9,6 +9,8 @@
 // tablet scale) follow the approach of Snug's ScreenFit
 // (https://github.com/zephyr4123/snug, MIT License). No Snug code is copied.
 
+import { localStore } from './api.js';
+
 // Logical width (points) for a portrait phone: about 0.74x the size of a
 // native iPhone Pro Max UI, which keeps macOS text readable on a phone.
 export const PHONE_PORTRAIT_WIDTH = 540;
@@ -52,7 +54,7 @@ const FIT_PREFS_KEY = 'tailremote.fitPrefs';
 // { lock, text }: lock keeps the virtual display's size while connected
 // (no refit on app switches, toolbars or coming back from another app; only
 // a rotation or a new text size changes it). On by default.
-export function readFitPrefs(storage = globalThis.localStorage) {
+export function readFitPrefs(storage = localStore()) {
   let saved = {};
   try { saved = JSON.parse(storage?.getItem?.(FIT_PREFS_KEY) || '{}') || {}; } catch {}
   return {
@@ -61,7 +63,7 @@ export function readFitPrefs(storage = globalThis.localStorage) {
   };
 }
 
-export function writeFitPrefs(prefs, storage = globalThis.localStorage) {
+export function writeFitPrefs(prefs, storage = localStore()) {
   try { storage?.setItem?.(FIT_PREFS_KEY, JSON.stringify({ lock: prefs.lock !== false, text: prefs.text })); } catch {}
 }
 

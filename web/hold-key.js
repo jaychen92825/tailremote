@@ -3,6 +3,8 @@
 // (hold fn while the phone's microphone goes to the Mac). Turned on, and its
 // key chosen, in the app manager's Settings; kept in localStorage.
 
+import { localStore } from './api.js';
+
 export const HOLD_KEY_PREF = 'tailremote.holdKey';
 
 // [code sent to the Mac, label key in i18n]
@@ -24,7 +26,7 @@ export const HOLD_KEYS = [
 
 const CODES = new Set(HOLD_KEYS.map(([code]) => code));
 
-export function readHoldKeyPrefs(storage = globalThis.localStorage) {
+export function readHoldKeyPrefs(storage = localStore()) {
   let saved = null;
   try {
     saved = JSON.parse(storage?.getItem(HOLD_KEY_PREF) || 'null');
@@ -35,7 +37,7 @@ export function readHoldKeyPrefs(storage = globalThis.localStorage) {
   };
 }
 
-export function writeHoldKeyPrefs(prefs, storage = globalThis.localStorage) {
+export function writeHoldKeyPrefs(prefs, storage = localStore()) {
   const next = { enabled: Boolean(prefs.enabled), code: CODES.has(prefs.code) ? prefs.code : 'Fn' };
   try {
     storage?.setItem(HOLD_KEY_PREF, JSON.stringify(next));

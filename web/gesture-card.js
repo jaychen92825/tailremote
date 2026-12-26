@@ -1,3 +1,4 @@
+import { localStore } from './api.js';
 import { t } from './i18n.js';
 
 // What the fingers do on the picture, for the input mode in use. Shown once
@@ -18,7 +19,7 @@ export function gestureRows(mode, mac) {
     .map((id) => ['gesture.' + id, 'gesture.' + id + '.does']);
 }
 
-export function installGestureCard({ viewer, getMode, isMac, closeOthers = () => {}, storage = globalThis.localStorage }) {
+export function installGestureCard({ viewer, getMode, isMac, closeOthers = () => {}, storage = localStore() }) {
   let card = null;
 
   function close() {

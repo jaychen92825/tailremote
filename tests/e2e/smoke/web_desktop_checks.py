@@ -380,7 +380,8 @@ def run_direct_touch_thumb_zoom_and_bounce_check(
         lambda: f"Direct tap before mode switch was dropped: {cdp.evaluate('window.__directInputEvents', sid)!r}",
         timeout=0.5,
     )
-    cdp.evaluate("document.getElementById('mouseButton')?.click()", sid)
+    # Back to direct: from mouse through touch screen
+    cdp.evaluate("for (let i = 0; i < 2; i++) document.getElementById('mouseButton')?.click()", sid)
     cdp.evaluate("window.__directInputEvents = []", sid)
     touch("touchStart", [{"x": 200, "y": 320, "id": 1}])
     time.sleep(0.02)

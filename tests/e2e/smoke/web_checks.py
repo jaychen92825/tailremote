@@ -454,10 +454,17 @@ def run_direct_touch_pan_and_drag_check(
             lambda: cdp.evaluate("!document.getElementById('touchCursor').hidden", sid),
             "Timed out waiting for touchCursor before switching to Direct mode",
         )
+        # The button goes from mouse to touch screen to direct. The first touch
+        # screen use explains the gestures on a card, closed with its button.
         cdp.evaluate("document.getElementById('mouseButton').click()", sid)
         wait_until(
+            lambda: cdp.evaluate("!!document.querySelector('#gestureCard .gestureDone')", sid),
+            "Timed out waiting for the gesture card on the first touch screen use",
+        )
+        cdp.evaluate("document.querySelector('#gestureCard .gestureDone').click(); document.getElementById('mouseButton').click()", sid)
+        wait_until(
             lambda: cdp.evaluate(
-                "document.getElementById('mouseButton').getAttribute('aria-pressed') === 'false' && document.getElementById('touchCursor').hidden",
+                "document.getElementById('mouseButton').dataset.inputMode === 'direct' && document.getElementById('touchCursor').hidden",
                 sid,
             ),
             "Timed out switching mobile viewer to Direct mode",
