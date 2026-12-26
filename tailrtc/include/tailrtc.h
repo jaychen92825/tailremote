@@ -156,6 +156,9 @@ size_t tailrtc_datachannel_unacked_bytes(const tailrtc_t *rtc);
 
 #define TAILRTC_AUDIO_MAX_PAYLOAD 1200u
 
+/* Sets the shared nanosecond capture clock before media transmission. */
+void tailrtc_set_media_clock(tailrtc_t *rtc, uint64_t host_time_ns);
+
 /*
  * Enqueues an encoded Opus audio packet into the priority audio ring (zero malloc,
  * bypasses video pacer) for immediate SRTP transmission on the I/O thread. Thread-safe.

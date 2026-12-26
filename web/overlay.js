@@ -1,8 +1,8 @@
-import { api } from './api.js';
+import { api, readStorage, removeStorage, writeStorage } from './api.js';
 import { copyTextToClipboard } from './clipboard-data.js';
 import { getLanguage, localizeError, t } from './i18n.js';
 import { createLinkWatch, packetsReceived } from './link-watch.js';
-import { formatNetworkPath } from './panels.js';
+import { formatNetworkPath, initConnectionAuth } from './panels.js';
 import { createPerfTracker, formatPerfLines } from './perf-stats.js';
 
 export const $ = (id) => document.getElementById(id);
@@ -111,10 +111,12 @@ export function resolveSlowConnectActions({
 } = {}) {
   const iceReady = ice === 'connected' || ice === 'completed';
   const decodeStalled = iceReady && pkts > 0 && decoded === 0;
+  const isHevc = /h265|hevc/i.test(codecMime || '') || (!codecMime && codecPref === 'H265');
   const alreadyH264 = codecPref === 'H264' || /h264/i.test(codecMime || '');
+  const showFallbackH264 = Boolean(decodeStalled && isHevc && canH264 && !alreadyH264);
   return {
-    showDataSaver: !dataSaver,
-    showFallbackH264: Boolean(decodeStalled && canH264 && !alreadyH264),
+    showDataSaver: !dataSaver && !showFallbackH264,
+    showFallbackH264,
   };
 }
 
@@ -134,6 +136,7 @@ export function resolveHostCaptureCause(status) {
     return {
       code: 'session-locked',
       message: t('conn.sessionLocked'),
+      canUnlock: status.canUnlock === true,
       rawError: typeof status.lastSessionError === 'string' ? status.lastSessionError : '',
     };
   }
@@ -188,8 +191,12 @@ export function initOverlay({
   load,
 } = {}) {
   let hostUpdating = false;
-  let completedUpdateVersion = sessionStorage.getItem('tailremote-updated-version');
-  sessionStorage.removeItem('tailremote-updated-version');
+  let terminalUpdate = false;
+  let initialVersion;
+  let expectedVersion;
+  const UPDATED_VERSION_KEY = 'tailremote-updated-version';
+  let completedUpdateVersion = readStorage('sessionStorage', UPDATED_VERSION_KEY);
+  removeStorage('sessionStorage', UPDATED_VERSION_KEY);
   let updatePollTimer;
   let updatePollGeneration = 0;
   let hudTimer;
@@ -260,11 +267,26 @@ export function initOverlay({
   const receiveHostUpdate = (update) => {
     const panels = getPanels();
     panels.refreshUpdate(update);
-    if (hostUpdating && ['error', 'available', 'idle'].includes(update?.state)) {
+    if (hostUpdating || terminalUpdate) {
+      if (update?.available && (!expectedVersion || update.available.localeCompare(expectedVersion, undefined, { numeric: true }) > 0)) {
+        expectedVersion = update.available;
+        writeStorage('sessionStorage', UPDATED_VERSION_KEY, expectedVersion);
+      }
+      const runningVersion = update?.current;
+      if (runningVersion && ((initialVersion && runningVersion !== initialVersion) ||
+          (expectedVersion && runningVersion.localeCompare(expectedVersion, undefined, { numeric: true }) >= 0))) {
+        writeStorage('sessionStorage', UPDATED_VERSION_KEY, runningVersion);
+        location.reload();
+        return true;
+      }
+    }
+    if ((hostUpdating && ['error', 'available', 'idle'].includes(update?.state)) ||
+        (terminalUpdate && ['error', 'idle'].includes(update?.state))) {
+      terminalUpdate = false;
       hostUpdating = false;
       ++updatePollGeneration;
       clearTimeout(updatePollTimer);
-      sessionStorage.removeItem('tailremote-updated-version');
+      removeStorage('sessionStorage', UPDATED_VERSION_KEY);
       completedUpdateVersion = null;
       const session = getCurrent();
       if (session?.pc.connectionState === 'connected') {
@@ -278,18 +300,23 @@ export function initOverlay({
       if (update.state === 'error') getTransfer().showToast(update.error ? localizeError(update.error) : t('update.failed'), 5000);
       return;
     }
-    if (update?.state !== 'installing' || hostUpdating) return;
+    const installing = update?.state === 'installing';
+    if (hostUpdating || (!installing && (!update?.launching || terminalUpdate))) return;
+    terminalUpdate = !installing;
     panels.closePanel();
-    sessionStorage.setItem('tailremote-updated-version', update.available || '');
-    showConnection(t('update.reconnectingTitle', { version: update.available || '' }));
-    hostUpdating = true;
-    $('connectionSub').textContent = t('update.reconnectingSub');
-    $('connectionSub').hidden = false;
-    const expectedVersion = update.available;
+    writeStorage('sessionStorage', UPDATED_VERSION_KEY, update.available || '');
+    if (installing) {
+      showConnection(t('update.reconnectingTitle', { version: update.available || '' }));
+      hostUpdating = true;
+      $('connectionSub').textContent = t('update.reconnectingSub');
+      $('connectionSub').hidden = false;
+    }
+    initialVersion = update.current;
+    expectedVersion = update.available;
     const pollGeneration = ++updatePollGeneration;
-    const deadline = Date.now() + 45000;
+    const deadline = terminalUpdate ? Infinity : Date.now() + 45000;
     const poll = async () => {
-      if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
+      if ((!hostUpdating && !terminalUpdate) || pollGeneration !== updatePollGeneration) return;
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
         hostUpdating = false;
@@ -301,19 +328,15 @@ export function initOverlay({
       }
       try {
         const response = await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(Math.min(remaining, 2000)) });
-        if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
+        if ((!hostUpdating && !terminalUpdate) || pollGeneration !== updatePollGeneration) return;
         if (response.ok) {
           const status = await response.json();
-          if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
-          if (expectedVersion && status.update?.current === expectedVersion) {
-            location.reload();
-            return;
-          }
-          receiveHostUpdate(status.update);
+          if ((!hostUpdating && !terminalUpdate) || pollGeneration !== updatePollGeneration) return;
+          if (receiveHostUpdate(status.update)) return;
         }
       } catch {}
-      if (hostUpdating && pollGeneration === updatePollGeneration) {
-        updatePollTimer = setTimeout(poll, Math.min(350, Math.max(0, deadline - Date.now())));
+      if ((hostUpdating || terminalUpdate) && pollGeneration === updatePollGeneration) {
+        updatePollTimer = setTimeout(poll, Math.min(terminalUpdate ? 2000 : 350, Math.max(0, deadline - Date.now())));
       }
     };
     updatePollTimer = setTimeout(poll, 400);
@@ -449,7 +472,7 @@ export function initOverlay({
         }
         return;
       }
-      if (curSession.id) {
+      if (curSession.id && curSession.pc.connectionState === 'connected') {
         const nowMs = Date.now();
         if (hudPathSession !== curSession || nowMs - hudPathFetchedAt >= hostStatsEvery()) {
           hudPathSession = curSession;
@@ -466,7 +489,15 @@ export function initOverlay({
               };
               setRevealRelayState(hudPath);
             })
-            .catch(() => {});
+            .catch(async (error) => {
+              if (error.status !== 404 || getCurrent() !== curSession) return;
+              const cause = await probeHostCaptureCause(true);
+              if (!cause || getCurrent() !== curSession) return;
+              session?.stopSession();
+              showConnection(cause.message, true, {
+                context: 'WebRTC session', hostErrorCode: cause.code, hostError: cause.rawError,
+              });
+            });
         }
       }
       try {
@@ -561,7 +592,10 @@ export function initOverlay({
         if (getPrefs()?.hudDetail && perfNow) {
           $('statsHudText').textContent = formatPerfLines(perfNow).join('\n');
         } else {
-        const relayLabel = hudPath.startsWith('relay:') ? formatNetworkPath(hudPath) : null;
+        const relayLabel =
+          hudPath.startsWith('relay:') || hudPath === 'peer-relay'
+            ? formatNetworkPath(hudPath)
+            : null;
         const parts = [
           codec?.mimeType ? codec.mimeType.split('/')[1]?.toUpperCase() : null,
           fps !== null ? fps + ' fps' : null,
@@ -626,6 +660,8 @@ export function initOverlay({
     $('connection').hidden = false;
     $('connection').classList.toggle('failed', failed);
     $('connectionTitle').textContent = title;
+    $('unlockForm').reset();
+    $('unlockForm').hidden = true;
     $('authForm').hidden = true;
     $('authError').hidden = true;
     $('switchDirection').hidden = true;
@@ -650,6 +686,8 @@ export function initOverlay({
           $('connectionTitle').textContent = cause.message;
           $('dataSaverButton').hidden = true;
           $('fallbackH264Button').hidden = true;
+          $('reconnect').hidden = false;
+          if (cause.code === 'session-locked') showLocked(cause.canUnlock);
           if (lastAIDiag === aiDiag) {
             lastAIDiag = { ...aiDiag, hostErrorCode: cause.code, hostError: cause.rawError };
           }
@@ -720,6 +758,10 @@ export function initOverlay({
         : { showDataSaver: false, showFallbackH264: false };
       $('dataSaverButton').hidden = !actions.showDataSaver;
       $('fallbackH264Button').hidden = !actions.showFallbackH264;
+      if (actions.showFallbackH264) {
+        lastAIDiag = { context: 'WebRTC video stream', error: 'HEVC video received but no frames decoded' };
+        $('copyForAI').hidden = false;
+      }
     };
     slowConnectTimer = setTimeout(() => {
       slowConnectTimer = null;
@@ -728,31 +770,7 @@ export function initOverlay({
     }, 4000);
   };
 
-  const showAuth = (message = '') => {
-    showConnection(t('conn.authPrompt'), true);
-    $('reconnect').hidden = true;
-    $('authForm').hidden = false;
-    $('authError').textContent = message;
-    $('authError').hidden = !message;
-    $('authSubmit').disabled = false;
-    setTimeout(() => $('authToken').focus(), 0);
-  };
-
-  $('authForm').onsubmit = async (event) => {
-    event.preventDefault();
-    const token = $('authToken').value.trim();
-    if (!token) return;
-    $('authSubmit').disabled = true;
-    $('authError').hidden = true;
-    try {
-      await api('/api/auth', 'POST', { token });
-      $('authToken').value = '';
-      showConnection(t('conn.connecting'));
-      await load();
-    } catch (error) {
-      showAuth(error.message || t('conn.badToken'));
-    }
-  };
+  const { showAuth, showLocked } = initConnectionAuth({ showConnection, getHost, load });
 
   $('copyForAI').onclick = async () => {
     const diag = lastAIDiag;
@@ -798,6 +816,7 @@ export function initOverlay({
     clearSlowConnect,
     startSlowConnectDiag,
     showAuth,
+    showLocked,
     subscribeRtcStats,
     getLatestRtcStats,
     getPerfSummary: () => {
