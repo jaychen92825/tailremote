@@ -2711,8 +2711,9 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
 #touchCursor.pressed svg {
   scale: 0.9;
 }
-/* Magnifier next to the pointer in mouse mode (mouse-lens.js). */
+/* Magnifier in mouse mode (mouse-lens.js). */
 #mouseLens {
+  --safe-top: env(safe-area-inset-top, 0px);
   position: absolute;
   top: 0;
   left: 0;
@@ -2731,6 +2732,9 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
   opacity: 1;
   visibility: visible;
   transition: opacity 0.09s ease-out, visibility 0s;
+}
+#mouseLens.shown.docked {
+  transition: opacity 0.09s ease-out, visibility 0s, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 #mouseLens canvas {
   display: block;

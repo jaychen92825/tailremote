@@ -53,9 +53,10 @@ extension HostController {
             let rp = try unlockRelyingParty(req)
             let body = try JSONObject.decode(req.body)
             if req.remotePeer != nil, body["password"] != nil {
-                throw PlatformError("Save the Mac password on the Mac itself, then set up this device while the Mac is unlocked.", status: 403)
+                throw PlatformError("Save the Mac password on the Mac itself, then set up this device.", status: 403)
             }
-            return try .json(try unlock.register(body, rpID: rp.rpID, origin: rp.origin))
+            return try .json(try unlock.register(body, rpID: rp.rpID, origin: rp.origin,
+                                                   pairedPhone: req.remotePeer != nil))
         case ("POST", "/api/unlock/options"):
             let rp = try unlockRelyingParty(req)
             return try .json(try unlock.unlockOptions(rpID: rp.rpID))

@@ -200,20 +200,24 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
     try { slots[kind] = await fetchOptions(kind); } catch {}
   }
 
+  async function look() {
+    const next = await api('/api/unlock');
+    // The Mac started again: requests from before are no good any more.
+    if (status && next.epoch !== status.epoch) slots.create = slots.get = null;
+    status = next;
+    mine = storedId();
+    if (mine && !(status.devices || []).some((d) => d.id === mine)) {
+      storeId('');
+      mine = '';
+    }
+  }
+
   async function poll() {
     if (polling) return;
     polling = true;
     try {
-      const next = await api('/api/unlock');
-      // The Mac started again: requests from before are no good any more.
-      if (status && next.epoch !== status.epoch) slots.create = slots.get = null;
-      status = next;
-      mine = storedId();
+      await look();
       const devices = status.devices || [];
-      if (mine && !devices.some((d) => d.id === mine)) {
-        storeId('');
-        mine = '';
-      }
       if (status.available !== false) {
         const wanted = [];
         if (!mine && canSetUp()) wanted.push('create');
@@ -231,9 +235,11 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
     }
   }
 
-  // Setting up needs the Mac password when it isn't saved yet or the Mac is
-  // locked. The remote page (no Tailscale) never asks for it.
-  const needsPassword = () => !status?.enabled || Boolean(status?.locked);
+  // Setting up needs the Mac password when it isn't saved yet, and over
+  // Tailscale also while the Mac is locked. The remote page (no Tailscale)
+  // never asks for it: only a paired phone gets there, and it can't unlock
+  // before someone clicks Allow on the unlocked Mac.
+  const needsPassword = () => !status?.enabled || (Boolean(status?.locked) && status?.passwordHere !== false);
   const canSetUp = () => !needsPassword() || status?.passwordHere !== false;
 
   function refresh() {
@@ -323,7 +329,10 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
   }
 
   async function setUp() {
-    if (!canSetUp()) return showToast(t(status?.enabled ? 'unlock.setupWhileUnlocked' : 'unlock.savePasswordOnMac'), 8000);
+    // The last look can be seconds old: the password may have been saved, or
+    // the Mac unlocked, just before this device was picked up.
+    if (needsPassword()) await look().catch(() => {});
+    if (!canSetUp()) return showToast(t('unlock.savePasswordOnMac'), 8000);
     const register = async (password) => {
       const credential = await withPasskey('create', (options) => navigator.credentials.create(creationOptions(options)));
       try {
@@ -334,7 +343,7 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
       }
       mine = storedId();
       // A new device can't unlock until someone at the Mac allows it.
-      showToast(status?.locked ? t('unlock.setupPendingLocked') : t('unlock.setupPending'), 8000);
+      showToast(status?.locked ? t('unlock.setupPendingLocked') : t('unlock.setupPending'), 10000);
     };
     if (needsPassword()) return askPassword((password) => register(password));
     return register(null);
@@ -345,7 +354,7 @@ export function installUnlock({ button, overlay, getHost, isConnected = () => tr
     overlay.onclick = () => guarded(async () => {
       const devices = status?.devices || [];
       if (mine && devices.some((d) => d.id === mine && d.pending)) {
-        return showToast(t('unlock.waitingForMac'), 6000);
+        return showToast(t(status.locked ? 'unlock.waitingLocked' : 'unlock.waitingForMac'), 8000);
       }
       if (!status?.enabled || !devices.some((d) => !d.pending)) return setUp();
       const ids = mine;

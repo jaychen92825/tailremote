@@ -499,7 +499,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             fail.informativeText = Self.tr("Check the password for this Mac account and try again.",
                                            "请确认这是当前 Mac 账户的密码，再试一次。")
             fail.runModal()
+            return
         }
+        // Saving the password is only half of it: each phone still has to be
+        // set up, which nothing on the Mac said.
+        guard host.unlock.devices.isEmpty else { return }
+        let next = NSAlert()
+        next.messageText = Self.tr("Password saved. Now set up your phone", "密码已保存，接下来设置手机")
+        next.informativeText = Self.tr(
+            "Connect from the phone, tap ⋯ and Set up unlock, and check with your fingerprint or face. Then click Allow in the window this Mac shows.",
+            "用手机连上这台 Mac，点「⋯」里的「设置解锁」，用指纹或面容验证。然后在这台 Mac 弹出的窗口点「允许」。")
+        next.runModal()
     }
 
     @objc private func forgetUnlockPassword() {

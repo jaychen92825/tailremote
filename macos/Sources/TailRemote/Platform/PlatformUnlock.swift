@@ -169,7 +169,9 @@ final class PlatformUnlock {
         ]
     }
 
-    func register(_ body: [String: Any], rpID: String, origin: String) throws -> [String: Any] {
+    /// pairedPhone: asked over the remote page's direct link, which only a
+    /// phone allowed on this Mac before can open.
+    func register(_ body: [String: Any], rpID: String, origin: String, pairedPhone: Bool = false) throws -> [String: Any] {
         guard let id = body["id"] as? String, !id.isEmpty, id.count <= 1024,
               let clientB64 = body["clientDataJSON"] as? String, let clientData = Self.unb64url(clientB64),
               let keyB64 = body["publicKey"] as? String, let keyDER = Self.unb64url(keyB64),
@@ -184,7 +186,11 @@ final class PlatformUnlock {
         // Adding a device needs the Mac password in the same request when the
         // password isn't saved yet (setup from the phone) or the Mac is
         // locked (so nobody can add a device at the Lock Screen without it).
-        // Only an unlocked Mac with the password saved needs no password.
+        // An unlocked Mac with the password saved needs no password. Nor does
+        // a paired phone while the Mac is locked: that page may not ask for
+        // it, and the device can do nothing before someone unlocks the Mac and
+        // clicks Allow. Refusing it left the Unlock button, which shows only
+        // while the Mac is locked, with nothing to offer.
         if let password = body["password"] as? String, !password.isEmpty {
             try limitFailures()
             do {
@@ -193,7 +199,7 @@ final class PlatformUnlock {
                 failures.append(Date())
                 throw PlatformError("That isn't the password of this Mac account.", status: 401)
             }
-        } else if !passwordSaved || Self.screenLocked {
+        } else if !passwordSaved || (Self.screenLocked && !pairedPhone) {
             throw PlatformError("Enter the Mac password to set up unlock.", status: 409)
         }
         let name = String(((body["name"] as? String) ?? "Phone").prefix(60))

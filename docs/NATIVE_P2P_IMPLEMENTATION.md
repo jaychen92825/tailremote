@@ -1146,3 +1146,15 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   pairing link can be pasted, for an app whose storage is apart from the
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
+
+### 2.5.4: magnifier out of the way; phone setup at the Lock Screen
+
+- Report (Jay): with the password saved on the Mac, the phone still said "Set
+  up this device while the Mac is unlocked". Cause: saving the password
+  doesn't set up the phone, and the remote page could set it up only while the
+  Mac was unlocked, but its Unlock button shows only while the Mac is locked.
+  Now that tap registers the phone's passkey, to be allowed on the Mac after
+  the next unlock; a tap also asks the Mac for its state first (it could be 12
+  seconds old), and the Mac says what is next after saving the password.
+- Report (Jay): the magnifier covered the options of an open menu. See
+  Magnifier in mouse mode in DEVELOPMENT.md.

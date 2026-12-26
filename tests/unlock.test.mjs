@@ -122,12 +122,51 @@ test('a browser that wants a fresh tap gets one, and that one works', async () =
 });
 
 test('the remote page never asks for the Mac password', async () => {
-  const page = await unlockPage({ 'GET /api/unlock': { enabled: true, locked: true, devices: [], passwordHere: false } });
+  const page = await unlockPage({ 'GET /api/unlock': { enabled: false, locked: true, devices: [], passwordHere: false } });
   try {
     assert.equal(page.overlay.hidden, false);
     await page.tap(page.overlay);
-    assert.match(page.toasts[0], /unlock/i);
+    assert.match(page.toasts[0], /hasn't saved its password/);
     assert.deepEqual(page.calls.filter((c) => c.startsWith('POST')), []);
+  } finally { page.end(); }
+});
+
+test('a paired phone sets itself up at the Lock Screen, to be allowed later', async () => {
+  const answers = {
+    'GET /api/unlock': { enabled: true, locked: true, devices: [], passwordHere: false },
+    'POST /api/unlock/register/options': creation,
+    get 'POST /api/unlock/register'() {
+      answers['GET /api/unlock'] = { ...answers['GET /api/unlock'], devices: [{ id: b64url(bytes), pending: true }] };
+      return { ok: true };
+    },
+  };
+  let made = 0;
+  const page = await unlockPage(answers, { create: async () => { made += 1; return newKey; } });
+  try {
+    await page.tap(page.overlay);
+    assert.equal(made, 1);
+    assert.match(page.toasts[0], /then click Allow/);
+    // Still waiting: the next tap says what is left to do, and signs nothing.
+    await page.tap(page.overlay);
+    assert.match(page.toasts[1], /still has to be allowed/);
+    assert.equal(page.calls.includes('POST /api/unlock'), false);
+  } finally { page.end(); }
+});
+
+test('a tap uses what the Mac says now, not seconds ago', async () => {
+  const answers = {
+    'GET /api/unlock': { enabled: false, locked: true, devices: [], passwordHere: false },
+    'POST /api/unlock/register/options': creation,
+    'POST /api/unlock/register': { ok: true },
+  };
+  let made = 0;
+  const page = await unlockPage(answers, { create: async () => { made += 1; return newKey; } });
+  try {
+    // Meanwhile, at the Mac: password saved, screen unlocked.
+    answers['GET /api/unlock'] = { enabled: true, locked: false, devices: [], passwordHere: false };
+    await page.tap(page.button);
+    assert.equal(made, 1);
+    assert.match(page.toasts[0], /Click Allow on the Mac/);
   } finally { page.end(); }
 });
 
