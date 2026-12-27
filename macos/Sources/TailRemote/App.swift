@@ -17,6 +17,11 @@ enum TailRemoteApp {
         }
         PlatformStatusCache.shared.invalidate()
         let app = NSApplication.shared
+        #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
+        if let i = CommandLine.arguments.firstIndex(of: "--ui-snapshot"), i + 1 < CommandLine.arguments.count {
+            UITestHarness.snapshot(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+        }
+        #endif
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
@@ -120,10 +125,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // A new passkey unlock device waits until someone at the Mac allows it.
         host.unlock.onApprovalNeeded = { [weak self] device in self?.askToAllowUnlockDevice(device) }
         host.unlock.askForWaitingDevices()
-        // The Remote unlock checkbox in the main window.
+        // The unlock card in the main window.
         host.unlock.onSwitch = { [weak self] in
+            guard let self else { return }
             PlatformStatusCache.shared.invalidate()
-            self?.mainWindow?.model.refreshLocal()
+            self.mainWindow?.model.refreshLocal()
+            // Allowed in the window: the question about it has its answer.
+            for device in self.host.unlock.devices where device.isApproved {
+                NonModalAlert.close(tag: "unlock-allow-" + device.id)
+            }
         }
         // Control-Option-Command-Escape on the Mac's own keyboard takes the
         // Mac back: viewers are disconnected and the screen, keyboard light,
@@ -181,6 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let self else { return completion(false) }
                 self.askToPairRemotePhone(name, requestID: requestID, completion)
             }
+            remote.onChange = { [weak self] in self?.hubModel?.refreshP2P() }
             remote.onRevoked = { [host] phoneID in host.media.endRemoteViewers(phoneID: phoneID) }
             self.remote = remote
             remote.apply()
@@ -500,51 +511,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private static func tr(_ en: String, _ zh: String) -> String { AppLanguage.tr(en, zh) }
 
-    private func makeUnlockMenuItem() -> NSMenuItem {
-        let item = NSMenuItem(title: Self.tr("Passkey Unlock", "通行密钥解锁"), action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        let saved = host.unlock.passwordSaved
-        sub.addItem(withTitle: saved
-                    ? Self.tr("Change Saved Mac Password…", "更改保存的 Mac 密码…")
-                    : Self.tr("Turn On: Save Mac Password…", "开启：保存 Mac 密码…"),
-                    action: #selector(saveUnlockPassword), keyEquivalent: "").target = self
-        if saved {
-            sub.addItem(withTitle: Self.tr("Forget Saved Password", "忘记保存的密码"),
-                        action: #selector(forgetUnlockPassword), keyEquivalent: "").target = self
-        }
-        // Each device: allow it (while it waits) or remove it.
-        if !host.unlock.devices.isEmpty {
-            sub.addItem(.separator())
-            for device in host.unlock.devices {
-                let title = device.isApproved ? device.name : device.name + Self.tr(" (waiting)", "（等待允许）")
-                let deviceItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                let actions = NSMenu()
-                if !device.isApproved {
-                    let allow = actions.addItem(withTitle: Self.tr("Allow", "允许"), action: #selector(allowUnlockDevice(_:)), keyEquivalent: "")
-                    allow.target = self
-                    allow.representedObject = device.id
-                }
-                let removeOne = actions.addItem(withTitle: Self.tr("Remove", "移除"), action: #selector(removeUnlockDevice(_:)), keyEquivalent: "")
-                removeOne.target = self
-                removeOne.representedObject = device.id
-                deviceItem.submenu = actions
-                sub.addItem(deviceItem)
-            }
-            sub.addItem(.separator())
-        }
-        let count = host.unlock.devices.count
-        let remove = sub.addItem(withTitle: Self.tr("Remove All Unlock Devices (\(count))", "移除所有解锁设备（\(count)）"),
-                                 action: count > 0 ? #selector(removeUnlockDevices) : nil, keyEquivalent: "")
-        remove.target = self
-        item.submenu = sub
+    /// A switch in the menu: on or off at a glance, one click to change. All
+    /// that belongs to setting up is in the main window.
+    private func makeSwitchItem(_ title: String, on: Bool, action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.state = on ? .on : .off
         return item
+    }
+
+    private func makeSwitchItems() -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        if let remote {
+            var title = Self.tr("P2P Access", "P2P 连接")
+            if case .waiting = remote.signalingState { title += Self.tr(" (offline, trying again)", "（离线，正在重试）") }
+            items.append(makeSwitchItem(title, on: RemoteSettings.enabled, action: #selector(toggleRemoteAccess)))
+        }
+        items.append(makeSwitchItem(Self.tr("Direct Network (LAN / VPN)", "直连网络（LAN / VPN）"),
+                                    on: host.directConfig.enabled, action: #selector(toggleDirectNetwork)))
+        items.append(makeSwitchItem(Self.tr("Unlock From Your Phone", "手机解锁"),
+                                    on: host.unlock.passwordSaved, action: #selector(togglePhoneUnlock)))
+        if let remote, case .online = remote.signalingState {
+            let pair = NSMenuItem(title: Self.tr("Pair a Phone…", "配对新手机…"), action: #selector(pairRemotePhone), keyEquivalent: "")
+            pair.target = self
+            items.append(pair)
+        }
+        return items
+    }
+
+    @objc private func togglePhoneUnlock() { askToSwitchPhoneUnlock(!host.unlock.passwordSaved) }
+
+    private func askToSwitchPhoneUnlock(_ on: Bool) {
+        if on { saveUnlockPassword() } else { askToForgetUnlockPassword() }
+    }
+
+    @objc private func toggleDirectNetwork() {
+        let on = !host.directConfig.enabled
+        host.updateDirect(enabled: on) { [weak self] result in
+            guard let self else { return }
+            self.mainWindow?.model.refreshLocal()
+            // The menu can't say what went wrong; the window does.
+            guard case .failure(let error) = result else { return }
+            NSLog("TailRemote Direct Network: %@", error.localizedDescription)
+            self.showMainWindow(refreshPeers: false)
+            self.hubModel?.shareTab = .direct
+        }
     }
 
     @objc private func saveUnlockPassword() {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = Self.tr("Save your Mac password for passkey unlock",
-                                    "保存 Mac 密码，用于通行密钥解锁")
+        alert.messageText = Self.tr("Save your Mac password to unlock from your phone",
+                                    "保存 Mac 密码，用于手机解锁")
         alert.informativeText = Self.tr(
             "The password stays in this Mac's Keychain and is never sent to the viewing device. After you verify with biometrics or the device password on a phone, tablet or computer you set up, TailRemote types it on the Lock Screen.",
             "密码只保存在这台 Mac 的钥匙串里，不会发到远程设备。在你设置过的手机、平板或电脑上用设备上的生物识别或密码验证后，TailRemote 会在锁屏界面替你输入。")
@@ -569,8 +587,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         // Saving the password is only half of it: each phone still has to be
-        // set up, which nothing on the Mac said.
-        guard host.unlock.devices.isEmpty else { return }
+        // set up. The card in the main window says so where it is open.
+        guard host.unlock.devices.isEmpty, mainWindow?.window?.isVisible != true else { return }
         let next = NSAlert()
         next.messageText = Self.tr("Password saved. Now set up your phone", "密码已保存，接下来设置手机")
         next.informativeText = Self.tr(
@@ -579,91 +597,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         next.runModal()
     }
 
-    @objc private func forgetUnlockPassword() {
-        host.unlock.forgetPassword()
-    }
-
     private func askToForgetUnlockPassword() {
         let alert = NSAlert()
-        alert.messageText = Self.tr("Turn off Remote unlock?", "关闭远程解锁？")
+        alert.messageText = Self.tr("Turn off unlocking from your phone?", "关闭手机解锁？")
         alert.informativeText = Self.tr(
             "The saved Mac password is removed from the Keychain, and your phone can't unlock this Mac any more. Phones you set up are kept: turn it on again and they work as before.",
             "保存的 Mac 密码会从钥匙串里删掉，手机不能再解锁这台 Mac。设置过的手机会保留，重新开启后照常能用。")
         alert.addButton(withTitle: Self.tr("Turn Off", "关闭"))
         alert.addButton(withTitle: Self.tr("Cancel", "取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        forgetUnlockPassword()
+        host.unlock.forgetPassword()
     }
 
-    @objc private func removeUnlockDevices() {
-        host.unlock.removeAllDevices()
+    private func askToRemoveUnlockDevice(_ device: PhoneUnlockState.Device) {
+        let remove = { [weak self] in
+            NonModalAlert.close(tag: "unlock-allow-" + device.id)
+            self?.host.unlock.removeDevice(id: device.id)
+        }
+        // One that was never allowed can't do anything yet: nothing to lose.
+        guard device.approved else { return remove() }
+        askToRemove(
+            tag: "unlock-remove-" + device.id,
+            title: Self.tr("Remove \"\(device.name)\"?", "移除「\(device.name)」？"),
+            text: Self.tr("It can no longer unlock this Mac. To use it again, set up unlock on the device once more.",
+                          "它不能再解锁这台 Mac。以后想再用，要在那台设备上重新设置解锁。"),
+            remove: remove)
     }
 
-    @objc private func allowUnlockDevice(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        host.unlock.approveDevice(id: id)
+    private func askToRemove(tag: String, title: String, text: String, remove: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.addButton(withTitle: Self.tr("Remove", "移除")).hasDestructiveAction = true
+        alert.addButton(withTitle: Self.tr("Cancel", "取消"))
+        NonModalAlert.present(alert, tag: tag) { if $0 == .alertFirstButtonReturn { remove() } }
     }
 
-    @objc private func removeUnlockDevice(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        host.unlock.removeDevice(id: id)
-    }
+    // MARK: - Remote access (native P2P)
 
-    /// Asks the person at the Mac whether a device that just set up passkey
-    /// unlock may unlock this Mac. Deny is the default button.
-    // MARK: - Remote access (native P2P, beta)
-
-    private func makeRemoteMenuItem() -> NSMenuItem {
-        let item = NSMenuItem(title: Self.tr("Remote Access Without Tailscale (Beta)", "免 Tailscale 远程访问（测试版）"), action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        guard let remote else { return item }
-        let status: String
+    /// For the P2P page of the main window (all but the code on show).
+    private func p2pState(_ remote: RemoteConnect) -> P2PState {
+        var state = P2PState(available: true)
         if !RemoteSettings.enabled {
-            status = Self.tr("Off", "已关闭")
+            state.link = .off
         } else if RemoteSettings.signalURL == nil {
-            status = Self.tr("No signaling server set", "未设置信令服务器")
+            state.link = .noServer
         } else {
             switch remote.signalingState {
-            case .stopped: status = Self.tr("Off", "已关闭")
-            case .connecting: status = Self.tr("Connecting…", "正在连接…")
-            case .online: status = Self.tr("Online", "在线")
-            case .waiting(let retry, let error): status = Self.tr("Offline (retrying in \(Int(retry)) s): \(error)", "离线（\(Int(retry)) 秒后重试）：\(error)")
+            case .stopped, .connecting: state.link = .connecting
+            case .online: state.link = .online
+            case .waiting(_, let error): state.link = .waiting(error: error)
             }
         }
-        sub.addItem(withTitle: status, action: nil, keyEquivalent: "")
-        for session in remote.activeSessions {
-            let name = remote.devices.device(id: session.phoneId)?.name ?? session.phoneId
-            let path = session.connected ? RemoteConnect.pathKind(session.selectedPeer) : Self.tr("connecting", "连接中")
-            sub.addItem(withTitle: "\(name) · \(path)", action: nil, keyEquivalent: "")
+        state.phones = remote.devices.devices.map { device in
+            let session = remote.activeSessions.first { $0.phoneId == device.id && $0.connected }
+            let path = session.map { RemoteConnect.pathKind($0.selectedPeer) }
+            return .init(id: device.id, name: device.name, paired: device.created, lastSeen: device.lastSeen,
+                         path: path == "LAN" ? Self.tr("local network", "局域网") : path == "Direct P2P" ? Self.tr("direct", "P2P 直连") : path)
         }
-        sub.addItem(.separator())
-        sub.addItem(withTitle: RemoteSettings.enabled ? Self.tr("Turn Off", "关闭") : Self.tr("Turn On", "开启"),
-                    action: #selector(toggleRemoteAccess), keyEquivalent: "").target = self
-        sub.addItem(withTitle: Self.tr("Signaling Server…", "信令服务器…"), action: #selector(setRemoteSignalServer), keyEquivalent: "").target = self
-        let online: Bool = { if case .online = remote.signalingState { return true }; return false }()
-        sub.addItem(withTitle: Self.tr("Pair a Phone…", "配对手机…"), action: online ? #selector(pairRemotePhone) : nil, keyEquivalent: "").target = self
-        if !remote.devices.devices.isEmpty {
-            sub.addItem(.separator())
-            for device in remote.devices.devices {
-                let deviceItem = NSMenuItem(title: device.name, action: nil, keyEquivalent: "")
-                let actions = NSMenu()
-                let removeOne = actions.addItem(withTitle: Self.tr("Remove", "移除"), action: #selector(removeRemotePhone(_:)), keyEquivalent: "")
-                removeOne.target = self
-                removeOne.representedObject = device.id
-                deviceItem.submenu = actions
-                sub.addItem(deviceItem)
-            }
-        }
-        item.submenu = sub
-        return item
+        return state
     }
 
-    @objc private func toggleRemoteAccess() {
-        if !RemoteSettings.enabled && RemoteSettings.signalURL == nil {
+    private func makeP2PHooks(_ remote: RemoteConnect) -> HubViewModel.P2PHooks {
+        .init(
+            state: { [weak self] in self?.p2pState(remote) ?? P2PState() },
+            pairingLink: { [host] in remote.currentPairingLink(macName: host.deviceName) },
+            setEnabled: { [weak self] in self?.setRemoteAccess($0) },
+            setServer: { [weak self] in self?.setRemoteSignalServer() },
+            askToRemove: { [weak self] phone in
+                self?.askToRemove(
+                    tag: "remote-remove-" + phone.id,
+                    title: Self.tr("Remove \"\(phone.name)\"?", "移除「\(phone.name)」？"),
+                    text: Self.tr("It is disconnected and can no longer reach this Mac over P2P. To use it again, pair it with a new code.",
+                                  "它会立刻断开，不能再用 P2P 连这台 Mac。以后想再用，要重新扫码配对。"),
+                    remove: { remote.removeDevice(id: phone.id) })
+            })
+    }
+
+    @objc private func toggleRemoteAccess() { setRemoteAccess(!RemoteSettings.enabled) }
+
+    private func setRemoteAccess(_ on: Bool) {
+        if on && RemoteSettings.signalURL == nil {
             setRemoteSignalServer()
             guard RemoteSettings.signalURL != nil else { return }
         }
-        RemoteSettings.enabled.toggle()
+        RemoteSettings.enabled = on
         remote?.apply()
     }
 
@@ -697,41 +715,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         remote?.apply()
     }
 
+    /// The code is on the P2P page of the main window.
     @objc private func pairRemotePhone() {
-        guard let remote, let link = remote.makePairingLink(macName: host.deviceName) else { return }
-        // A window still open shows the code before this one, which is dead now.
-        NonModalAlert.close(tag: "remote-pair")
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = Self.tr("Scan with the phone to pair", "用手机扫码配对")
-        alert.informativeText = Self.tr(
-            "Open the camera on the phone and scan this code, then confirm on this Mac. The code works once, for 5 minutes. Don't share it.",
-            "在手机上用相机扫这个码，然后在这台 Mac 上确认。这个码只能用一次，5 分钟内有效，不要发给别人。")
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        let image = NSImageView(frame: NSRect(x: 0, y: 0, width: 220, height: 220))
-        image.image = QRCodeImage.make(from: link)
-        image.imageScaling = .scaleProportionallyUpOrDown
-        image.widthAnchor.constraint(equalToConstant: 220).isActive = true
-        image.heightAnchor.constraint(equalToConstant: 220).isActive = true
-        stack.addArrangedSubview(image)
-        stack.frame = NSRect(x: 0, y: 0, width: 240, height: 230)
-        alert.accessoryView = stack
-        alert.addButton(withTitle: Self.tr("Done", "完成"))
-        alert.addButton(withTitle: Self.tr("Copy Link", "复制链接"))
-        NonModalAlert.present(alert, tag: "remote-pair", onButton: { response, _ in
-            // Copy Link keeps the window open; Done closes it.
-            guard response == .alertSecondButtonReturn else { return false }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(link, forType: .string)
-            return true
-        })
+        showMainWindow(refreshPeers: true)
+        hubModel?.shareTab = .p2p
+        hubModel?.startPairing()
     }
 
     private func askToPairRemotePhone(_ name: String, requestID: String, _ completion: @escaping (Bool) -> Void) {
         NSApp.activate(ignoringOtherApps: true)
-        // The QR window has done its job; close it so the question is in front.
-        NonModalAlert.close(tag: "remote-pair")
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = Self.tr("Allow \"\(name)\" to control this Mac remotely?", "允许「\(name)」远程控制这台 Mac 吗？")
@@ -750,11 +742,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         remoteLog.info("pairing prompt for \(name, privacy: .private) shown: \(shown, privacy: .public)")
     }
 
-    @objc private func removeRemotePhone(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        remote?.removeDevice(id: id)
-    }
-
+    /// Asks the person at the Mac whether a device that just set up passkey
+    /// unlock may unlock this Mac. Deny is the default button.
     private func askToAllowUnlockDevice(_ device: PlatformUnlock.Device) {
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -767,7 +756,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let id = device.id
         NonModalAlert.present(alert, tag: "unlock-allow-" + id) { [weak self] response in
             guard let self else { return }
-            // Still waiting? (It may have been handled from the menu meanwhile.)
+            // Still waiting? (It may have been handled in the window meanwhile.)
             guard self.host.unlock.devices.contains(where: { $0.id == id && !$0.isApproved }) else { return }
             switch response {
             case .alertSecondButtonReturn: self.host.unlock.approveDevice(id: id)
@@ -801,8 +790,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.open"), action: #selector(openMainWindow), keyEquivalent: ",").target = self
-        menu.addItem(makeUnlockMenuItem())
-        if remote != nil { menu.addItem(makeRemoteMenuItem()) }
+        menu.addItem(.separator())
+        for item in makeSwitchItems() { menu.addItem(item) }
+        menu.addItem(.separator())
         if host.networkError != nil, startupError == nil {
             menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
         }
@@ -822,7 +812,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let updateTitle {
             menu.addItem(withTitle: updateTitle, action: #selector(checkForUpdates), keyEquivalent: "").target = self
         }
-        menu.addItem(.separator())
+        if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
         menu.addItem(withTitle: AppLanguage.t("menu.trayQuit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
@@ -1140,11 +1130,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 readRecent: { [weak self] in self?.recent ?? [:] }
             )
             model.connectingPeerIDs = openingPeerIDs
-            if AppIdentity.isTouchExperiment {
-                model.serviceHooks.askToSwitchUnlock = { [weak self] on in
-                    if on { self?.saveUnlockPassword() } else { self?.askToForgetUnlockPassword() }
-                }
-            }
+            model.askToSwitchPhoneUnlock = { [weak self] in self?.askToSwitchPhoneUnlock($0) }
+            model.askToRemoveUnlockDevice = { [weak self] in self?.askToRemoveUnlockDevice($0) }
+            if let remote { model.p2pHooks = makeP2PHooks(remote) }
             hubModel = model
             mainWindow = MainWindowController(model: model)
         }

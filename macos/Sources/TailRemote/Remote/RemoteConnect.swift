@@ -82,13 +82,26 @@ final class RemoteConnect {
         for session in sessions.values { session.close() }
         sessions.removeAll()
         peerKeys.removeAll()
+        // The code on show names this server, which may be about to change.
+        devices.cancelPairing()
         onRevoked?(nil)
         onChange?()
     }
 
+    /// The code on show in the main window: the same one until it was used or
+    /// ran out, so looking away and back doesn't make a scanned code useless.
+    func currentPairingLink(macName: String) -> String? {
+        if let offer = devices.offer, offer.expires > Date(), let shown = shownPairing, shown.secret == offer.secret {
+            return shown.link
+        }
+        return makePairingLink(macName: macName)
+    }
+
+    private var shownPairing: (secret: Data, link: String)?
+
     /// Pairing link for the QR code. The secret is in the URL fragment, which
     /// browsers don't send to the server.
-    func makePairingLink(macName: String) -> String? {
+    private func makePairingLink(macName: String) -> String? {
         guard let identity, let url = RemoteSettings.signalURL,
               let origin = RemoteSettings.bootstrapOrigin(for: url) else { return nil }
         let offer = devices.startPairing()
@@ -101,7 +114,9 @@ final class RemoteConnect {
             "e": Int(offer.expires.timeIntervalSince1970),
         ]
         guard let json = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else { return nil }
-        return origin + "/#pair=" + RemoteCrypto.b64url(json)
+        let link = origin + "/#pair=" + RemoteCrypto.b64url(json)
+        shownPairing = (offer.secret, link)
+        return link
     }
 
     func removeDevice(id: String) {

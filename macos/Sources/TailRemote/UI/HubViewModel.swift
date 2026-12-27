@@ -36,6 +36,8 @@ struct HubState: Equatable {
     let aiCopiedTarget: AICopyTarget?
     let updaterState: AppUpdater.State
     let appVersion: String
+    var p2p = P2PState()
+    var unlock = PhoneUnlockState()
 
     static func activeDirectIP(
         enabled: Bool,
@@ -81,10 +83,6 @@ final class HubViewModel {
             guard AppIdentity.isTouchExperiment else { return PrivilegedDaemonService.service.status }
             return PlatformUnlock.isPasswordSaved ? .enabled : .notRegistered
         }
-        /// This edition has no system service for the Lock Screen: its Remote
-        /// Unlock is passkey unlock, turned on by saving the Mac password and
-        /// off by forgetting it. Both ask first (see AppDelegate).
-        var askToSwitchUnlock: (@MainActor (Bool) -> Void)?
         var setLockScreen: @MainActor (Bool) throws -> Void = { try PrivilegedDaemonService.setEnabled($0) }
         var openLoginItemsSettings: @MainActor () -> Void = { SMAppService.openSystemSettingsLoginItems() }
         var presentError: @MainActor (
@@ -97,6 +95,23 @@ final class HubViewModel {
         ) -> Void = NonModalAlert.presentError
     }
     var serviceHooks = ServiceHooks()
+
+    /// P2P access lives in the app (AppDelegate), not in the host.
+    struct P2PHooks {
+        /// Everything but the code on show.
+        var state: @MainActor () -> P2PState
+        var pairingLink: @MainActor () -> String?
+        var setEnabled: @MainActor (Bool) -> Void
+        var setServer: @MainActor () -> Void
+        var askToRemove: @MainActor (P2PState.Phone) -> Void
+    }
+    var p2pHooks: P2PHooks? {
+        didSet { refreshP2P() }
+    }
+    /// Asks before a device can no longer unlock this Mac.
+    var askToRemoveUnlockDevice: (@MainActor (PhoneUnlockState.Device) -> Void)?
+    /// Asks for the Mac password (on) or whether to forget it (off).
+    var askToSwitchPhoneUnlock: (@MainActor (Bool) -> Void)?
 
     var onChange: ((HubState) -> Void)?
     private var batchDepth = 0
@@ -182,16 +197,38 @@ final class HubViewModel {
     var directCopied = false {
         didSet { if directCopied != oldValue { notifyChange() } }
     }
-    var shareTab: ShareTab = (UserDefaults.standard.string(forKey: "ShareTab") == "direct" ? .direct : .tailscale) {
+    var p2p = P2PState() {
+        didSet { if p2p != oldValue { notifyChange() } }
+    }
+    var unlock = PhoneUnlockState() {
+        didSet { if unlock != oldValue { notifyChange() } }
+    }
+    /// No pairing code is made for a window nobody can see.
+    var windowVisible = false {
+        didSet {
+            guard windowVisible != oldValue else { return }
+            if !windowVisible { pairingSince = nil }
+            refreshP2P()
+        }
+    }
+    /// When "Pair a Phone" was clicked, until a phone was paired or it was
+    /// cancelled. The first phone needs no click: the page shows its code.
+    private var pairingSince: Date?
+    var shareTab: ShareTab = UserDefaults.standard.string(forKey: "ShareTab").flatMap(ShareTab.init) ?? .tailscale {
         didSet {
             #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
             if !UITestHarness.isEnabled(CommandLine.arguments) {
-                UserDefaults.standard.set(shareTab == .direct ? "direct" : "tailscale", forKey: "ShareTab")
+                UserDefaults.standard.set(shareTab.rawValue, forKey: "ShareTab")
             }
             #else
-            UserDefaults.standard.set(shareTab == .direct ? "direct" : "tailscale", forKey: "ShareTab")
+            UserDefaults.standard.set(shareTab.rawValue, forKey: "ShareTab")
             #endif
-            if shareTab != oldValue { notifyChange() }
+            guard shareTab != oldValue else { return }
+            performBatch {
+                notifyChange()
+                if oldValue == .p2p { pairingSince = nil }
+                refreshP2P()
+            }
         }
     }
 
@@ -201,9 +238,10 @@ final class HubViewModel {
     private var directCopyResetWork: DispatchWorkItem?
     private var peerCopyResetWork: DispatchWorkItem?
     private var aiCopyResetWork: DispatchWorkItem?
+    private var pairingCopyResetWork: DispatchWorkItem?
 
-    enum ShareTab: Equatable {
-        case tailscale, direct
+    enum ShareTab: String {
+        case tailscale, direct, p2p
     }
 
     var directShareURL: String? {
@@ -243,6 +281,7 @@ final class HubViewModel {
         directCopyResetWork?.cancel()
         peerCopyResetWork?.cancel()
         aiCopyResetWork?.cancel()
+        pairingCopyResetWork?.cancel()
         for work in wakeFeedbackWork.values {
             work.cancel()
         }
@@ -280,7 +319,9 @@ final class HubViewModel {
             shareTab: shareTab,
             aiCopiedTarget: aiCopiedTarget,
             updaterState: updater.state,
-            appVersion: updater.currentVersion
+            appVersion: updater.currentVersion,
+            p2p: p2p,
+            unlock: unlock
         )
     }
 
@@ -336,7 +377,71 @@ final class HubViewModel {
             if !ifaces.contains(where: { $0.address == selectedDirectAddress }) {
                 selectedDirectAddress = ifaces.first?.address ?? ""
             }
+            unlock = PhoneUnlockState(
+                on: host.unlock.passwordSaved,
+                devices: host.unlock.devices.map { .init(id: $0.id, name: $0.name, approved: $0.isApproved) }
+            )
+            refreshP2P()
         }
+    }
+
+    // MARK: Phones (P2P access and unlocking)
+
+    func refreshP2P() {
+        guard let hooks = p2pHooks else { return }
+        var next = hooks.state()
+        if let since = pairingSince, next.phones.contains(where: { $0.paired > since }) { pairingSince = nil }
+        if next.link == .online, shareTab == .p2p, windowVisible, next.phones.isEmpty || pairingSince != nil {
+            next.pairingLink = hooks.pairingLink()
+        }
+        next.copied = p2p.copied && next.pairingLink == p2p.pairingLink
+        p2p = next
+    }
+
+    func setP2PEnabled(_ enabled: Bool) {
+        p2pHooks?.setEnabled(enabled)
+        refreshP2P()
+    }
+
+    func startPairing() {
+        pairingSince = Date()
+        refreshP2P()
+    }
+
+    func stopPairing() {
+        pairingSince = nil
+        refreshP2P()
+    }
+
+    func copyPairingLink() {
+        guard let link = p2p.pairingLink else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(link, forType: .string)
+        p2p.copied = true
+        pairingCopyResetWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.p2p.copied = false }
+        pairingCopyResetWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
+    }
+
+    func removePhone(id: String) {
+        guard let phone = p2p.phones.first(where: { $0.id == id }) else { return }
+        p2pHooks?.askToRemove(phone)
+    }
+
+    func setPhoneUnlock(_ on: Bool) {
+        askToSwitchPhoneUnlock?(on)
+        refreshLocal()
+    }
+
+    func allowUnlockDevice(id: String) {
+        host.unlock.approveDevice(id: id)
+        refreshLocal()
+    }
+
+    func removeUnlockDevice(id: String) {
+        guard let device = unlock.devices.first(where: { $0.id == id }) else { return }
+        askToRemoveUnlockDevice?(device)
     }
 
     private var viewingEpoch: UInt64 = 0
@@ -661,11 +766,6 @@ final class HubViewModel {
     }
 
     func setLockScreenAccess(_ enabled: Bool) {
-        if let ask = serviceHooks.askToSwitchUnlock {
-            ask(enabled)
-            refreshLocal()
-            return
-        }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             var caught: Error?

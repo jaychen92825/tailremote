@@ -19,10 +19,10 @@ npx wrangler deploy     # prints the address, e.g. https://tailremote-signal.<yo
 curl https://tailremote-signal.<you>.workers.dev/healthz   # should print: ok
 ```
 
-Then in TailRemote on the Mac: TailRemote menu > Remote Access Without
-Tailscale > Signaling Server, enter `https://tailremote-signal.<you>.workers.dev`
-(the Mac adds `/v1/ws` itself), and Pair a Phone again: the phone's page and
-its pairing live on the new address. Phones paired on the old address keep
+Then in the TailRemote window on the Mac: P2P at the top, turn it on (or click
+Server next to the title), enter `https://tailremote-signal.<you>.workers.dev`
+(the Mac adds `/v1/ws` itself), and scan the code with the phone: the phone's
+page and its pairing live on the new address. Phones paired on the old address keep
 working only there.
 
 Logs: `npx wrangler tail` (JSON lines; no bodies, keys, signatures or

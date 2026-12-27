@@ -6,7 +6,137 @@ import ServiceManagement
 @MainActor
 enum UITestHarness {
     static func isEnabled(_ args: [String]) -> Bool {
-        args.contains("--ui-smoke") || args.contains("--ui-fuzz")
+        args.contains("--ui-smoke") || args.contains("--ui-fuzz") || args.contains("--ui-snapshot")
+    }
+
+    /// Draws the main window in the states a phone goes through into PNG
+    /// files, without putting a window on the screen.
+    static func snapshot(to folder: URL) -> Never {
+        let model = HubViewModel(
+            host: HostController(), onSyncTailnet: { $0() }, onOpenPeer: { _ in }, onPeersUpdated: { _ in }, readRecent: { [:] }
+        )
+        let vc = HubViewController(model: model)
+        let win = HubWindow(contentViewController: vc)
+        win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        win.titlebarAppearsTransparent = true
+        win.titleVisibility = .hidden
+        checkPhones(model, vc)
+        model.performBatch {
+            model.deviceName = "MacBook Pro"
+            model.screenRecording = true
+            model.accessibility = true
+            model.remoteURL = "https://smoke-mac.ts.net:7443"
+            model.networkError = nil
+            model.peers = Array(makePeers().prefix(1))
+        }
+        let link = "https://signal.example.workers.dev/#pair=" + String(repeating: "eyJjIjoiQUJDREVG", count: 17)
+        let old = Date(timeIntervalSinceNow: -7200)
+        let phones: [P2PState.Phone] = [
+            .init(id: "a", name: "iPhone 17 Pro", paired: old, lastSeen: old, path: "P2P"),
+            .init(id: "b", name: "Pixel 10", paired: old, lastSeen: old, path: nil),
+        ]
+        let devices: [PhoneUnlockState.Device] = [
+            .init(id: "a", name: "iPhone 17 Pro", approved: true), .init(id: "b", name: "Pixel 10", approved: false),
+        ]
+        let shots: [(String, HubViewModel.ShareTab, P2PState, PhoneUnlockState)] = [
+            ("tailscale", .tailscale, .init(available: true), .init()),
+            ("p2p-off", .p2p, .init(available: true), .init()),
+            ("p2p-no-server", .p2p, .init(available: true, link: .noServer), .init()),
+            ("p2p-first-code", .p2p, .init(available: true, link: .online, pairingLink: link), .init(on: true)),
+            ("p2p-phones", .p2p, .init(available: true, link: .online, phones: phones), .init(on: true, devices: devices)),
+            ("p2p-second-code", .p2p, .init(available: true, link: .online, phones: phones, pairingLink: link), .init(on: true, devices: devices)),
+            ("p2p-offline", .p2p, .init(available: true, link: .waiting(error: "timeout"), phones: phones), .init(on: true, devices: [devices[0]])),
+        ]
+        for (code, dark) in [("zh-Hans", false), ("en", true)] {
+            AppLanguage.shared.overrideCode = code
+            win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            for (name, tab, p2p, unlock) in shots {
+                model.performBatch {
+                    model.shareTab = tab
+                    model.p2p = p2p
+                    model.unlock = unlock
+                }
+                vc.render(model.makeState(), force: true)
+                win.setContentSize(NSSize(width: HubTheme.windowWidth, height: vc.naturalContentHeight()))
+                win.layoutIfNeeded()
+                pump(0.05)
+                win.displayIfNeeded()
+                guard let view = win.contentView?.superview, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { fail("snapshot") }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                let file = folder.appending(path: "\(code)-\(name).png")
+                try? rep.representation(using: .png, properties: [:])?.write(to: file)
+                log("[ui-snapshot] \(file.lastPathComponent) \(Int(view.bounds.height)) pt")
+            }
+        }
+        exit(0)
+    }
+
+    /// The P2P page: the first phone's code shows by itself, another one's
+    /// only when asked for, and none on a page or in a window nobody sees.
+    private static func checkPhones(_ model: HubViewModel, _ vc: HubViewController) {
+        // Asking about unlocking reads the real state again: put this back after.
+        let ready = {
+            model.performBatch {
+                model.screenRecording = true
+                model.accessibility = true
+                model.remoteURL = "https://smoke-mac.ts.net:7443"
+                model.networkError = nil
+            }
+        }
+        ready()
+        var state = P2PState(available: true)
+        var serverSet = false
+        var codes = 0
+        var removed: String?
+        model.p2pHooks = .init(
+            state: { state },
+            pairingLink: { codes += 1; return "https://signal.example/#pair=test" },
+            setEnabled: { if $0 && serverSet { state.link = .online } else { state.link = .off } },
+            setServer: { serverSet = true },
+            askToRemove: { removed = $0.id }
+        )
+        model.windowVisible = true
+        check(!vc.p2pTabBtn.control.isHidden, "phones-tab")
+        check(vc.p2pTabBtn.control.accessibilityPerformPress(), "phones-tab-press")
+        check(!vc.p2pCard.view.isHidden && vc.p2pCard.enableSwitch.state == .off, "phones-off")
+
+        vc.p2pCard.enableSwitch.performClick(nil)
+        check(vc.p2pCard.enableSwitch.state == .off, "phones-cancelled-switch-goes-back")
+        serverSet = true
+        vc.p2pCard.enableSwitch.performClick(nil)
+        check(vc.p2pCard.enableSwitch.state == .on, "phones-on")
+        check(model.p2p.pairingLink != nil && !vc.p2pCard.codeRow.isHidden, "phones-first-code")
+
+        model.windowVisible = false
+        check(model.p2p.pairingLink == nil, "phones-no-code-in-a-closed-window")
+        model.windowVisible = true
+        model.shareTab = .tailscale
+        check(model.p2p.pairingLink == nil, "phones-no-code-on-another-page")
+        model.shareTab = .p2p
+        check(model.p2p.pairingLink != nil, "phones-code-again")
+
+        state.phones = [.init(id: "one", name: "One", paired: Date(timeIntervalSinceNow: -60), lastSeen: nil, path: nil)]
+        model.refreshP2P()
+        check(vc.p2pCard.codeRow.isHidden && vc.p2pCard.pairButton.accessibilityPerformPress(), "phones-pair-another")
+        check(!vc.p2pCard.codeRow.isHidden, "phones-second-code")
+        let made = codes
+        state.phones.append(.init(id: "two", name: "Two", paired: Date(timeIntervalSinceNow: 1), lastSeen: nil, path: nil))
+        model.refreshP2P()
+        check(vc.p2pCard.codeRow.isHidden && codes == made, "phones-code-gone-once-paired")
+        model.removePhone(id: "two")
+        check(removed == "two", "phones-remove-asks")
+
+        var asked: Bool?
+        model.askToSwitchPhoneUnlock = { asked = $0 }
+        vc.unlockCard.unlockSwitch.performClick(nil)
+        check(asked == true && vc.unlockCard.unlockSwitch.state == .off, "phones-unlock-asks-first")
+
+        model.p2pHooks = nil
+        model.askToSwitchPhoneUnlock = nil
+        model.windowVisible = false
+        model.p2p = .init()
+        model.shareTab = .tailscale
+        ready()
     }
 
     private static func log(_ msg: String) {
@@ -200,6 +330,8 @@ enum UITestHarness {
         check(vc.tailscaleTabBtn.control.accessibilityPerformPress(), "smoke-tab-ts")
         win.layoutIfNeeded()
         check(model.shareTab == .tailscale && !vc.tailscaleCard.view.isHidden, "smoke-tab-ts-state")
+
+        checkPhones(model, vc)
 
         let prevConnections = model.connections
         model.connections = 1

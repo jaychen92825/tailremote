@@ -226,10 +226,10 @@ success rates (Phase 5).
   - `handleOffer`: remote viewers get LAN host IPs + STUN public candidate on
     the media session (`MediaTransportOfferOptions.publicCandidate`);
     TailRTCSession defers destroying the engine if closed mid-lookup.
-  - Menu: TailRemote > Remote Access Without Tailscale (Beta): status, active
-    sessions with path (LAN / Direct P2P / Tailscale), Turn On/Off, Signaling
-    Server..., Pair a Phone... (QR), paired phones with Remove; Allow/Deny
-    prompt (Deny default) when a phone proves the pairing code.
+  - Main window, P2P page (a submenu of the menu bar icon before 2.5.9):
+    switch, Server, the pairing code, paired phones with their path (LAN /
+    Direct P2P / Tailscale) and Remove; Allow/Deny prompt (Deny default) when
+    a phone proves the pairing code.
 - [x] Phase 3, web:
   - `web-remote/` bootstrap (served by the signaling host): `_tr/app.js` UI,
     `_tr/remote.js` (pairing, signed offer, answer check against the pinned
@@ -259,8 +259,8 @@ Signaling can run on the Mac itself and be reached over Tailscale HTTPS just
 for the exchange; the data path still excludes Tailscale:
 1. `node signaling/server.mjs` (Node 20+), and expose it with
    `tailscale serve --bg --https=8443 http://127.0.0.1:8787`.
-2. TailRemote menu > Remote Access Without Tailscale > Signaling Server:
-   `wss://<mac>.<tailnet>.ts.net:8443`, then Turn On, then Pair a Phone.
+2. TailRemote window > P2P: turn it on and enter
+   `wss://<mac>.<tailnet>.ts.net:8443` as the server.
 3. Scan the QR on the phone (Tailscale on, Wi-Fi off), Allow on the Mac, tap
    Connect. The badge shows the path (should read Direct P2P). Then turn
    Tailscale off on the phone: the session should keep running. Reconnecting
@@ -1146,6 +1146,26 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   pairing link can be pasted, for an app whose storage is apart from the
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
+
+### 2.5.9: P2P and phone unlock in the main window
+
+- Report: connecting a phone over P2P and unlocking from the phone were both
+  hidden in submenus of the menu bar icon. Now what is set up once is in the
+  window, and the menu has what is switched often.
+- Main window: a P2P page next to Tailscale and LAN / VPN. With no phone
+  paired yet it shows the code by itself; later, Pair a Phone shows one. A
+  code is made only while the page is on show, stays the same when one looks
+  away and back, and is replaced when it runs out. Below it, each paired
+  phone with how it is connected, and Remove (asks first).
+- Main window: a card for unlocking from the phone, with its switch, what is
+  left to do, and each device with Allow and Remove. It replaces the Remote
+  unlock checkbox of 2.5.8, and has one name everywhere: it was called
+  Remote unlock in the window and Passkey Unlock in the menu.
+- Menu: switches with a check mark for P2P, the direct network and phone
+  unlock, and Pair a Phone, which opens the window on the P2P page.
+- The remote page's steps name the new places (needs its own deploy).
+- `--ui-snapshot <folder>` (debug builds) draws the window in its states to
+  PNG files without showing it, and runs the checks of the P2P page.
 
 ### 2.5.8: buttons in your own order; two switches that work
 

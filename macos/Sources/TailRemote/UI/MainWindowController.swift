@@ -98,6 +98,7 @@ final class MainWindowController: NSObject {
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
         window?.repositionTrafficLights()
+        model.windowVisible = true
         NSApp.activate(ignoringOtherApps: true)
         if !uiTestMode { startPolling() }
         if shouldRefresh && !uiTestMode {
@@ -163,6 +164,7 @@ final class MainWindowController: NSObject {
         pollTimer = nil
         peerTimer?.invalidate()
         peerTimer = nil
+        model.windowVisible = false
         let closingWindow = notification.object as? NSWindow ?? window
         // Hide Dock icon again once closed.
         DispatchQueue.main.async {

@@ -160,8 +160,8 @@ function pasteLink() {
   wrong.hidden = true;
   const go = el('button', 'primary', tr('Pair', '配对'));
   go.type = 'submit';
-  form.append(el('p', '', tr('On the Mac, under Pair a Phone, choose Copy Link and send it to this phone. It works once, for 5 minutes.',
-    '在 Mac 的「配对手机」窗口点「复制链接」，发到这台手机。链接只能用一次，5 分钟内有效。')), field, wrong, go);
+  form.append(el('p', '', tr('On the P2P page of the TailRemote window on the Mac, click Copy Link and send it to this phone. It works once, for 5 minutes.',
+    '在 Mac 上 TailRemote 窗口的「P2P」页点「复制链接」，发到这台手机。链接只能用一次，5 分钟内有效。')), field, wrong, go);
   form.onsubmit = (event) => {
     event.preventDefault();
     const link = readPairingLink(field.value);

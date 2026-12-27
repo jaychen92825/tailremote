@@ -17,6 +17,7 @@ final class HubViewController: NSViewController {
     let titlebarTabsContainer = ThemedView(style: .fill(.labelColor, alpha: 0.06))
     var tailscaleTabBtn: ShareTabButton!
     var directTabBtn: ShareTabButton!
+    var p2pTabBtn: ShareTabButton!
     let statusPill = ThemedView(pill: true)
     private let statusDot = HubTheme.makeDot(size: 7, color: .systemGreen)
     let statusLabel = HubTheme.makeLabel("", size: 12, weight: .semibold)
@@ -32,6 +33,9 @@ final class HubViewController: NSViewController {
     let shareCard = HubTheme.makeCard(cornerRadius: 14, hasShadow: true)
     let tailscaleCard = TailscaleShareCard()
     let directCard = DirectShareCard()
+    let p2pCard = P2PShareCard()
+    let unlockCard = PhoneUnlockCard()
+    let unlockBox = HubTheme.makeCard(cornerRadius: 14, hasShadow: true)
 
     // Devices section
     private let devicesTitleLabel = HubTheme.makeLabel("", size: 12, weight: .semibold, color: .secondaryLabelColor)
@@ -101,9 +105,10 @@ final class HubViewController: NSViewController {
 
         tailscaleTabBtn = ShareTabButton(title: "Tailscale") { [weak self] in self?.model.shareTab = .tailscale }
         directTabBtn = ShareTabButton(title: "LAN / VPN") { [weak self] in self?.model.shareTab = .direct }
+        p2pTabBtn = ShareTabButton(title: "P2P") { [weak self] in self?.model.shareTab = .p2p }
         titlebarTabsContainer.layer?.cornerRadius = 8
         titlebarTabsContainer.layer?.cornerCurve = .continuous
-        let tabsStack = HubTheme.makeStack([tailscaleTabBtn.control, directTabBtn.control], orientation: .horizontal, alignment: .centerY, spacing: 2)
+        let tabsStack = HubTheme.makeStack([tailscaleTabBtn.control, directTabBtn.control, p2pTabBtn.control], orientation: .horizontal, alignment: .centerY, spacing: 2)
         titlebarTabsContainer.addSubview(tabsStack)
         tabsStack.pinEdges(to: titlebarTabsContainer, inset: 2)
 
@@ -151,11 +156,14 @@ final class HubViewController: NSViewController {
 
         // Share section
         permissionsBanner = PermissionsBanner { [weak self] kind in self?.model.requestPermission(kind) }
-        let shareCardContent = HubTheme.makeStack([tailscaleCard.view, directCard.view], orientation: .vertical, alignment: .width, spacing: 0)
+        let shareCardContent = HubTheme.makeStack([tailscaleCard.view, directCard.view, p2pCard.view], orientation: .vertical, alignment: .width, spacing: 0)
         shareCard.addSubview(shareCardContent)
         shareCardContent.pinEdges(to: shareCard, inset: 16)
 
-        let shareSection = HubTheme.makeStack([shareTitleLabel, permissionsBanner.view, shareCard], orientation: .vertical, alignment: .width, spacing: 9)
+        unlockBox.addSubview(unlockCard.view)
+        unlockCard.view.pinEdges(to: unlockBox, inset: 16)
+
+        let shareSection = HubTheme.makeStack([shareTitleLabel, permissionsBanner.view, shareCard, unlockBox], orientation: .vertical, alignment: .width, spacing: 9)
         bodyStack.addArrangedSubview(shareSection)
 
         // Devices section
@@ -248,6 +256,18 @@ final class HubViewController: NSViewController {
             self.model.setDirectPort(port, completion: done)
         }
 
+        p2pCard.onToggleEnabled = { [weak self] in self?.model.setP2PEnabled($0) }
+        p2pCard.onSetServer = { [weak self] in self?.model.p2pHooks?.setServer() }
+        p2pCard.onPair = { [weak self] in self?.model.startPairing() }
+        p2pCard.onHideCode = { [weak self] in self?.model.stopPairing() }
+        p2pCard.onCopyLink = { [weak self] in self?.model.copyPairingLink() }
+        p2pCard.onRemovePhone = { [weak self] in self?.model.removePhone(id: $0) }
+
+        unlockCard.onToggle = { [weak self] in self?.model.setPhoneUnlock($0) }
+        unlockCard.onChangePassword = { [weak self] in self?.model.setPhoneUnlock(true) }
+        unlockCard.onAllow = { [weak self] in self?.model.allowUnlockDevice(id: $0) }
+        unlockCard.onRemove = { [weak self] in self?.model.removeUnlockDevice(id: $0) }
+
         model.onChange = { [weak self] state in self?.render(state) }
 
         let langObs = NotificationCenter.default.addObserver(forName: AppLanguage.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -277,9 +297,12 @@ final class HubViewController: NSViewController {
         let dnActive = state.directEnabled && state.directError == nil
         tailscaleTabBtn.update(selected: state.shareTab == .tailscale, active: tsActive)
         directTabBtn.update(selected: state.shareTab == .direct, active: dnActive)
+        let p2pActive = state.p2p.link == .online
+        p2pTabBtn.update(selected: state.shareTab == .p2p, active: p2pActive)
+        p2pTabBtn.control.isHidden = !state.p2p.available
         titlebarTabsContainer.isHidden = !permissionsReady
 
-        let online = tsActive || dnActive
+        let online = tsActive || dnActive || p2pActive
         let ready = online && permissionsReady
         statusLabel.stringValue = !online
             ? lang.t("status.offline")
@@ -301,16 +324,19 @@ final class HubViewController: NSViewController {
             directCard.closePortPopover()
             permissionsBanner.update(state: state, lang: lang)
         } else {
-            let showTailscale = state.shareTab == .tailscale
-            tailscaleCard.view.isHidden = !showTailscale
-            directCard.view.isHidden = showTailscale
-            if showTailscale {
-                directCard.closePortPopover()
-                tailscaleCard.update(state: state, lang: lang)
-            } else {
-                directCard.update(state: state, lang: lang)
+            let tab = state.shareTab == .p2p && !state.p2p.available ? .tailscale : state.shareTab
+            tailscaleCard.view.isHidden = tab != .tailscale
+            directCard.view.isHidden = tab != .direct
+            p2pCard.view.isHidden = tab != .p2p
+            if tab != .direct { directCard.closePortPopover() }
+            switch tab {
+            case .tailscale: tailscaleCard.update(state: state, lang: lang)
+            case .direct: directCard.update(state: state, lang: lang)
+            case .p2p: p2pCard.update(state: state, lang: lang)
             }
         }
+        unlockBox.isHidden = !permissionsReady
+        unlockCard.update(state: state)
 
         // Devices section
         devicesTitleLabel.stringValue = lang.t("devices.title")
@@ -360,10 +386,10 @@ final class HubViewController: NSViewController {
         ]
         remoteUnlockCheckbox.attributedTitle = NSAttributedString(string: lang.t("footer.remoteUnlock"), attributes: checkboxAttrs)
         remoteUnlockCheckbox.state = state.lockScreenAccess ? .on : .off
-        remoteUnlockCheckbox.toolTip = AppIdentity.isTouchExperiment
-            ? AppLanguage.tr("Unlock this Mac from your phone with its fingerprint or face. Turning it on asks for the Mac password once.",
-                             "锁屏时，用手机的指纹或面容解锁这台 Mac。开启时要输入一次 Mac 密码。")
-            : lang.t("footer.remoteUnlockHelp")
+        remoteUnlockCheckbox.toolTip = lang.t("footer.remoteUnlockHelp")
+        // Needs a system service this edition doesn't install; it unlocks by
+        // passkey instead (the unlock card).
+        remoteUnlockCheckbox.isHidden = AppIdentity.isTouchExperiment
 
         launchAtLoginCheckbox.attributedTitle = NSAttributedString(string: lang.t("footer.launchAtLogin"), attributes: checkboxAttrs)
         launchAtLoginCheckbox.state = state.launchAtLogin ? .on : .off

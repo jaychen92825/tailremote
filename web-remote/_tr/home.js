@@ -23,8 +23,8 @@ export function macDrawing(id) {
 /** The real steps on both devices, for a phone without a paired Mac. */
 export function pairingSteps() {
   return [
-    tr('On the Mac, click the TailRemote icon in the menu bar.', '在 Mac 上，点菜单栏里的 TailRemote 图标。'),
-    tr('Choose Remote Access Without Tailscale, then Pair a Phone.', '选「免 Tailscale 远程访问」，再选「配对手机」。'),
+    tr('On the Mac, open the TailRemote window.', '在 Mac 上打开 TailRemote 窗口。'),
+    tr('Choose P2P at the top and turn it on.', '选上面的「P2P」，打开开关。'),
     tr('Scan the code with this phone\'s camera, then click Allow on the Mac.', '用这台手机的相机扫码，然后在 Mac 上点「允许」。'),
   ];
 }

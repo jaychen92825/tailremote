@@ -7,7 +7,8 @@ import Security
 // Passkey unlock (opt-in, off until the Mac password is saved
 // on the Mac itself).
 //
-// - The Mac password is typed once, on the Mac (menu bar, "Passkey Unlock") or
+// - The Mac password is typed once, on the Mac (main window, "Unlock From Your
+//   Phone", or the same switch in the menu bar icon's menu) or
 //   on the viewing device over the Tailscale address, checked against the
 //   account, and kept in the login Keychain. The remote page (access without
 //   Tailscale) never asks for it.
@@ -22,9 +23,9 @@ import Security
 //   software, System Settings, Keychain access) while the Mac is unlocked; see
 //   PlatformAuthPrompt for which dialogs qualify and how typing is guarded.
 // Allow list: a device that sets up a passkey is kept as waiting until
-// someone at the Mac allows it (a prompt on the Mac, or the menu); until then
+// someone at the Mac allows it (a prompt on the Mac, or the main window); until then
 // it can't unlock. Devices from before the allow list count as allowed.
-// Forget the password or remove the devices from the same menu; a viewer can
+// Turn it off or remove devices in the main window; a viewer can
 // also remove its own device.
 @MainActor
 final class PlatformUnlock {
@@ -58,7 +59,8 @@ final class PlatformUnlock {
 
     nonisolated static let enabledKey = "unlockPasswordSaved"
 
-    /// Called when the password is saved or forgotten, here or from a phone.
+    /// Called when the password is saved or forgotten, here or from a phone,
+    /// and when a device is added, allowed or removed.
     var onSwitch: (() -> Void)?
 
     private(set) var devices: [Device] = []
@@ -268,7 +270,7 @@ final class PlatformUnlock {
             return ["typed": true, "target": "lockScreen"]
         }
         guard let password = cachedPassword ?? Self.readPassword() else {
-            throw PlatformError("The Mac can't read the saved password. Save it again from the menu bar icon.", status: 409)
+            throw PlatformError("The Mac can't read the saved password. Save it again in the TailRemote window.", status: 409)
         }
         var found = PlatformAuthPrompt.find()
         if found == nil, let touchID = PlatformAuthPrompt.findTouchID() {
@@ -369,11 +371,6 @@ final class PlatformUnlock {
         save()
     }
 
-    func removeAllDevices() {
-        devices = []
-        save()
-    }
-
     private func save() {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .prettyPrinted
@@ -381,6 +378,7 @@ final class PlatformUnlock {
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: file, options: [.atomic])
         chmod(file.path, 0o600)
+        onSwitch?()
     }
 
     // MARK: Password (Keychain)

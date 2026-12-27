@@ -161,7 +161,7 @@ async function finishUnlock(assertion) {
 // ID or the fingerprint and the Mac types the saved password; otherwise the
 // tap sets the device up (asking for the Mac password if the Mac needs it).
 // The toolbar button sets the device up while the Mac is unlocked, and hides
-// once it is set up. Removing devices is on the Mac (menu bar, Passkey Unlock).
+// once it is set up. Removing devices is on the Mac (main window, Unlock From Your Phone).
 export function installUnlock({ button, overlay, getHost, isConnected = () => true, showToast, every = 3000 }) {
   if (!button && !overlay) return { refresh() {} };
   let busy = false;

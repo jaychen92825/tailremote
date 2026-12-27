@@ -8,7 +8,7 @@ enum TailRemoteCLI {
         guard args.count >= 2 else { return false }
         let first = args[1]
         // The last one starts the app again after a crash (AppRelaunch).
-        if ["--headless", "--daemon", "--ui-smoke", "--ui-fuzz", AppRelaunch.relaunchedArgument].contains(first) {
+        if ["--headless", "--daemon", "--ui-smoke", "--ui-fuzz", "--ui-snapshot", AppRelaunch.relaunchedArgument].contains(first) {
             return false
         }
         if first.hasPrefix("-psn_") || first.hasPrefix("-Apple") || first.hasPrefix("-NS") {

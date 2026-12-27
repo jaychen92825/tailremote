@@ -142,25 +142,23 @@ enum QRCodeImage {
 }
 
 @MainActor
-private struct QRCodeBadge {
-    static let badgeSize: CGFloat = 88
-
+struct QRCodeBadge {
     let view = ThemedView()
     private let qrView = QRCodeImage.makeCrispView()
     private var currentURL: String?
 
-    init() {
-        view.pinSize(width: Self.badgeSize, height: Self.badgeSize)
+    init(size badgeSize: CGFloat = 88) {
+        view.pinSize(width: badgeSize, height: badgeSize)
         view.layer?.cornerRadius = 8
         view.layer?.cornerCurve = .continuous
         view.addSubview(qrView)
         qrView.pinCenter(in: view)
-        let qrWidth = qrView.widthAnchor.constraint(equalToConstant: Self.badgeSize)
-        let qrHeight = qrView.heightAnchor.constraint(equalToConstant: Self.badgeSize)
+        let qrWidth = qrView.widthAnchor.constraint(equalToConstant: badgeSize)
+        let qrHeight = qrView.heightAnchor.constraint(equalToConstant: badgeSize)
         NSLayoutConstraint.activate([qrWidth, qrHeight])
         view.onAppearance = { container, dark in
             container.layer?.backgroundColor = dark ? NSColor.white.cgColor : nil
-            let size: CGFloat = dark ? (Self.badgeSize - 8) : Self.badgeSize
+            let size: CGFloat = dark ? (badgeSize - 8) : badgeSize
             qrWidth.constant = size
             qrHeight.constant = size
         }
