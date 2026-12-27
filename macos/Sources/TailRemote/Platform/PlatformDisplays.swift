@@ -157,6 +157,10 @@ final class PlatformDisplays {
         throw PlatformError("macOS could not activate the requested virtual display mode.")
     }
 
+    /// Reads the saved settings, so that what an earlier run left changed is
+    /// known before the virtual display is made.
+    func loadSettings() { _ = try? loadSavedVirtualSpec() }
+
     func restoreVirtual() async throws {
         if let saved = try loadSavedVirtualSpec() {
             let normalized = Self.normalizedVirtualLogicalSize(width: saved.width, height: saved.height, hiDPI: saved.hiDPI)

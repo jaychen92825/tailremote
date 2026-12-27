@@ -26,6 +26,11 @@ final class RemoteSignalingClient {
     private var generation = 0
     private var attempt = 0
     private var pingTimer: Timer?
+    /// Pings sent since the last answer. A connection can be dead without the
+    /// Mac being told (it slept, changed networks): then none come back.
+    private var unanswered = 0
+    /// Whether this server answers pings at all.
+    private var answersPings = false
     private var retryWork: DispatchWorkItem?
 
     init(identity: RemoteIdentity, url: URL) {
@@ -120,7 +125,8 @@ final class RemoteSignalingClient {
         case "error":
             remoteLog.error("signaling error \((m["code"] as? String) ?? "?", privacy: .public)")
         case "pong":
-            break
+            answersPings = true
+            unanswered = 0
         default:
             break
         }
@@ -128,12 +134,42 @@ final class RemoteSignalingClient {
 
     private func startPings() {
         pingTimer?.invalidate()
+        unanswered = 0
         let gen = generation
         pingTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, gen == self.generation else { return }
-                self.sendJSON(["t": "ping"])
+                self.ping()
             }
+        }
+        ping()
+    }
+
+    private func ping() {
+        if answersPings, unanswered > 0 { return fail("no answer") }
+        unanswered += 1
+        sendJSON(["t": "ping"])
+    }
+
+    /// Looks now whether the connection still works, and makes a new one if
+    /// not, instead of waiting for the next ping or retry.
+    func check() {
+        switch state {
+        case .online:
+            let gen = generation
+            startPings()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, gen == self.generation, self.answersPings, self.unanswered > 0 else { return }
+                    self.fail("no answer")
+                }
+            }
+        case .waiting:
+            retryWork?.cancel()
+            attempt = 0
+            connect()
+        case .stopped, .connecting:
+            break
         }
     }
 

@@ -145,8 +145,10 @@ final class HostController {
     /// no resize (nothing on it re-laid out) and its picture starts at once.
     /// `mainWasSwitched`: whether the main display was on the virtual display
     /// before this, when a caller already switched it back (the key combo on
-    /// the Mac does that first); nil means look now.
-    func giveMacBack(mainWasSwitched: Bool? = nil) async -> Int {
+    /// the Mac does that first); nil means look now. It takes a few seconds: a
+    /// viewer that connects meanwhile keeps what isn't put back yet, unless
+    /// `regardless` (the person at the Mac wants it back, or quitting).
+    func giveMacBack(mainWasSwitched: Bool? = nil, regardless: Bool = false) async -> Int {
         cancelBackgroundHold()
         dropRestoreTask?.cancel()
         dropRestoreTask = nil
@@ -160,13 +162,16 @@ final class HostController {
         // screens (and the windows on them) before putting windows back, or
         // its own moves undo ours.
         if switched { try? await Task.sleep(for: .milliseconds(800)) }
-        let restored = await windows.restoreAll()
+        let nobody = { @MainActor [weak self] in regardless || self?.media.sessionCount == 0 }
+        let restored = await windows.restoreAll(while: nobody)
+        guard nobody() else { return restored }
         // Windows with no record (opened on the virtual display while it was
         // the main display, for one) would stay on a screen nobody sees.
         var evacuated = await windows.evacuateVirtualDisplays()
         if evacuated > 0 {
             // macOS may still be settling the screens: look once more.
             try? await Task.sleep(for: .milliseconds(600))
+            guard nobody() else { return restored + evacuated }
             evacuated += await windows.evacuateVirtualDisplays()
         }
         return restored + evacuated
@@ -220,7 +225,7 @@ final class HostController {
             try? await Task.sleep(for: .milliseconds(300))
             guard let self else { return }
             self.media.closeAll()
-            _ = await self.giveMacBack(mainWasSwitched: mainWasSwitched)
+            _ = await self.giveMacBack(mainWasSwitched: mainWasSwitched, regardless: true)
         }
     }
     lazy var pasteAtAction: @MainActor (_ normX: Double, _ normY: Double, _ displayID: CGDirectDisplayID) async -> Bool = { [weak self] normX, normY, displayID in
@@ -256,7 +261,7 @@ final class HostController {
         let mainWasSwitched = mainDisplay.switchedTo != nil
         escapeFromMacKeyboard()
         media.closeAll()
-        _ = await giveMacBack(mainWasSwitched: mainWasSwitched)
+        _ = await giveMacBack(mainWasSwitched: mainWasSwitched, regardless: true)
     }
     var access: TSAccess?
     var peersDiscoverer: (@Sendable ([TSAccess.Node], Bool) async throws -> [[String: Any]])?

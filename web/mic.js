@@ -117,6 +117,7 @@ export function createRemoteMic({ getSession, showToast, onChange = () => {} }) 
         if (getSession() !== session) {
           // The session it was turned on for is gone: never follow a new one.
           stop();
+          showToast(t('mic.offReconnect'), 6000);
           return;
         }
         session.sendMic(micFrame(seq, new Int16Array(data)));

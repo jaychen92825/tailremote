@@ -84,8 +84,14 @@ if [[ "$touch_experiment" == "1" ]]; then
     /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.jaychen92825.tailremote.touch' "$plist"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleName TailRemote Touch' "$plist"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName TailRemote Touch' "$plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TOUCH_EXPERIMENT_VERSION:-2.5.7}" "$plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TOUCH_EXPERIMENT_VERSION:-2.5.7}" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TOUCH_EXPERIMENT_VERSION:-2.5.8}" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TOUCH_EXPERIMENT_VERSION:-2.5.8}" "$plist"
+    # Texts macOS adds itself (errors, dialog buttons) follow the Mac's
+    # language only for the languages named here.
+    /usr/libexec/PlistBuddy -c 'Add :CFBundleAllowMixedLocalizations bool true' -c 'Add :CFBundleLocalizations array' "$plist"
+    for language in en zh-Hans zh-Hant ja ko de fr es pt; do
+        /usr/libexec/PlistBuddy -c "Add :CFBundleLocalizations: string $language" "$plist"
+    done
     rm -f "$app/Contents/Library/LaunchDaemons/com.reddawn.tailremote.daemon.plist"
 else
     cp Packaging/com.reddawn.tailremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"

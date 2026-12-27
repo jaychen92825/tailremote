@@ -647,17 +647,24 @@ export function initConnectionAuth({ showConnection, getHost, load }) {
       }
     };
   });
-  const showAuth = (invalid = false) => {
+  // `problem`: why the last try failed, true when the code was wrong. A code
+  // that wasn't the reason (too many tries, no network) stays to be sent again.
+  const showAuth = (problem = null) => {
+    const wrong = problem === true || problem?.status === 401 || problem?.status === 400;
     showConnection(t('conn.authPlaceholder'));
-    authForm.reset();
-    legacyToken = '';
+    if (!problem || wrong) {
+      authForm.reset();
+      legacyToken = '';
+    }
     authForm.hidden = false;
-    $('authError').textContent = '';
-    $('authError').hidden = true;
-    authForm.classList.toggle('invalid', Boolean(invalid));
-    for (const cell of authCells) cell.setAttribute('aria-invalid', String(Boolean(invalid)));
+    // A wrong code shows in the red cells; anything else has to be said.
+    const why = !problem || wrong ? '' : t(problem.status === 429 ? 'unlock.limited' : 'conn.lost');
+    $('authError').textContent = why;
+    $('authError').hidden = !why;
+    authForm.classList.toggle('invalid', wrong);
+    for (const cell of authCells) cell.setAttribute('aria-invalid', String(wrong));
     authReady();
-    setTimeout(() => authCells[0].focus(), 0);
+    if (!problem || wrong) setTimeout(() => authCells[0].focus(), 0);
   };
   onLanguageChange(() => {
     if (!authForm.hidden) $('connectionTitle').textContent = t('conn.authPlaceholder');
@@ -675,8 +682,8 @@ export function initConnectionAuth({ showConnection, getHost, load }) {
       legacyToken = '';
       showConnection(t('conn.connecting'));
       await load();
-    } catch {
-      showAuth(true);
+    } catch (error) {
+      showAuth(error);
     } finally {
       authPending = false;
       authReady();
@@ -713,7 +720,7 @@ export function initConnectionAuth({ showConnection, getHost, load }) {
       showConnection(t('conn.connecting'));
       await load();
     } catch (error) {
-      if (error.authRequired) showAuth(true);
+      if (error.authRequired) showAuth();
       else {
         unlockForm.classList.remove('invalid');
         void unlockForm.offsetWidth;

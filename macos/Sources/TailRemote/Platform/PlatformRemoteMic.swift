@@ -104,10 +104,45 @@ final class PlatformRemoteMic {
     /// Microphone is still the default (the user may have chosen another).
     static func restoreDefaultInput() {
         guard let saved = UserDefaults.standard.string(forKey: previousDefaultKey) else { return }
+        if let mic = device(uid: inputUID), defaultInput() == mic {
+            // The old one may be gone by now (AirPods that went to the phone):
+            // then a real microphone, never the silent one. With none at all
+            // the record stays, for the next stop or launch.
+            guard let next = device(uid: saved) ?? realInput() else { return }
+            setDefaultInput(next)
+        }
         UserDefaults.standard.removeObject(forKey: previousDefaultKey)
-        guard let mic = device(uid: inputUID), defaultInput() == mic,
-              let previous = device(uid: saved) else { return }
-        setDefaultInput(previous)
+    }
+
+    /// A microphone of this Mac: the built-in one, or else any that isn't
+    /// made by software.
+    private static func realInput() -> AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return nil }
+        var devices = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &devices) == noErr else { return nil }
+        let inputs = devices.compactMap { device -> (id: AudioDeviceID, transport: UInt32)? in
+            var streams = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams,
+                                                     mScope: kAudioObjectPropertyScopeInput,
+                                                     mElement: kAudioObjectPropertyElementMain)
+            var bytes: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(device, &streams, 0, nil, &bytes) == noErr, bytes > 0 else { return nil }
+            var kind = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType,
+                                                  mScope: kAudioObjectPropertyScopeGlobal,
+                                                  mElement: kAudioObjectPropertyElementMain)
+            var transport: UInt32 = 0
+            var length = UInt32(MemoryLayout<UInt32>.size)
+            guard AudioObjectGetPropertyData(device, &kind, 0, nil, &length, &transport) == noErr,
+                  ![kAudioDeviceTransportTypeVirtual, kAudioDeviceTransportTypeAggregate,
+                    kAudioDeviceTransportTypeAutoAggregate, kAudioDeviceTransportTypeUnknown].contains(transport)
+            else { return nil }
+            return (device, transport)
+        }
+        return (inputs.first { $0.transport == kAudioDeviceTransportTypeBuiltIn } ?? inputs.first)?.id
     }
 
     private static func defaultInput() -> AudioDeviceID? {

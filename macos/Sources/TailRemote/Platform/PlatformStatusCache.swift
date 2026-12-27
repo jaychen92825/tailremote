@@ -16,7 +16,8 @@ final class PlatformStatusCache: @unchecked Sendable {
             screenRecording: CGPreflightScreenCaptureAccess(),
             launchAtLogin: SMAppService.mainApp.status == .enabled,
             accessibility: AXIsProcessTrusted(),
-            lockScreenAccess: PrivilegedDaemonService.service.status == .enabled
+            lockScreenAccess: AppIdentity.isTouchExperiment
+                ? PlatformUnlock.isPasswordSaved : PrivilegedDaemonService.service.status == .enabled
         )
     }
 

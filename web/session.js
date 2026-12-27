@@ -14,6 +14,9 @@ import {
 import { createPresentationWatchdog } from './presentation-watchdog.js';
 import { readInboundVideoDiag, summarizeRtcStats } from './rtc-stats.js';
 
+// Longer than the Mac needs to put screens and windows back.
+const DISCONNECT_TIMEOUT_MS = 8000;
+
 // Remote access without Tailscale (native P2P): the viewer runs inside the
 // remote bootstrap page, which lends its public STUN servers so this session
 // can find a direct path too. Everywhere else: no ICE servers, as before.
@@ -72,6 +75,7 @@ export function initSession({
   onFirstFrame,
   onDisplayChange,
   onSessionReady,
+  onDisplayGone,
   getInput,
   getTransfer,
   getOverlay,
@@ -260,7 +264,24 @@ export function initSession({
    * instead of after the grace periods for a dropped connection. Inside the
    * remote (native P2P) page it also asks that page to close the direct link.
    */
+  let leaving = false;
   async function disconnect() {
+    if (leaving) return false;
+    leaving = true;
+    try {
+      return await leave();
+    } finally {
+      leaving = false;
+    }
+  }
+
+  const tellRemotePage = (message) => {
+    try {
+      if (window.parent !== window) window.parent.postMessage(message, location.origin);
+    } catch {}
+  };
+
+  async function leave() {
     // Pressed while reconnecting, there is no session right now, but the Mac
     // is still covered and waiting for this page to come back (up to three
     // minutes): the last session's ID tells it that nobody will.
@@ -269,18 +290,21 @@ export function initSession({
     suppressAutoReconnect = true;
     clearAutoReconnect(true);
     let told = false;
+    // The Mac answers once everything is put back, which takes a moment, and
+    // over a dead link not at all: say at once that the button did something,
+    // and let the remote page know that a link that ends now stays ended.
+    ov()?.showConnection(t('conn.disconnecting'));
+    tellRemotePage({ type: 'tr-disconnecting' });
     if (sessionID) {
       try {
-        await api('/api/sessions/' + encodeURIComponent(sessionID) + '/disconnect', 'POST', {});
+        await api('/api/sessions/' + encodeURIComponent(sessionID) + '/disconnect', 'POST', {}, { timeoutMs: DISCONNECT_TIMEOUT_MS });
         told = true;
       } catch {}
     }
     // An older Mac without the route still gets the plain session delete.
     stopSession({ deleteRemote: !told });
-    ov()?.showConnection(t('conn.disconnected'), true);
-    try {
-      if (window.parent !== window) window.parent.postMessage({ type: 'tr-disconnect', told }, location.origin);
-    } catch {}
+    ov()?.showConnection(t(told || !sessionID ? 'conn.disconnected' : 'conn.disconnectedUntold'), true);
+    tellRemotePage({ type: 'tr-disconnect', told });
     return told;
   }
 
@@ -403,7 +427,7 @@ export function initSession({
           return;
         }
         if (data === 'session-locked') { stopSession(); ov()?.showLocked(); return; }
-        if (data === 'direction-switched' || data === 'session-replaced') directionSwitched(data === 'session-replaced' ? t('conn.lost') : t('conn.directionSwitched'));
+        if (data === 'direction-switched' || data === 'session-replaced') directionSwitched(data === 'session-replaced' ? t('conn.replaced') : t('conn.directionSwitched'));
         // Someone at the Mac took it back (Control-Option-Command-Escape): stay
         // disconnected until a Reconnect here.
         if (data === 'local-takeover') directionSwitched(t('conn.localTakeover'));
@@ -594,6 +618,9 @@ export function initSession({
           if (!video.srcObject && stream.getVideoTracks().length > 0) video.srcObject = stream;
           ensureVideoPlaying();
           scheduleFirstFrameWatchdog();
+          // The link came back just after the card went up: a picture that
+          // never stopped doesn't announce itself, so take the card away.
+          if (firstFrameReady && !video.paused && video.srcObject === stream && !$('connection').hidden) video.onplaying();
           scheduleHide();
           jb.start();
           presentationWatchdog.start();
@@ -700,6 +727,9 @@ export function initSession({
         ov()?.showConnection(t('conn.reverseControl', { name: host.name }), true);
         $('reconnect').hidden = $('addVirtualButton').hidden = true;
         $('switchDirection').hidden = $('keepDirection').hidden = false;
+      } else if (error.status === 404 && onDisplayGone?.()) {
+        // The display is gone (lid closed, monitor unplugged): the page goes
+        // on with another one.
       } else if (error.status && error.status >= 400 && error.status < 500) {
         suppressAutoReconnect = true;
         clearAutoReconnect(true);

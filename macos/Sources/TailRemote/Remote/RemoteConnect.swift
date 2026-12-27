@@ -25,6 +25,8 @@ final class RemoteConnect {
     /// Call the completion with true to allow.
     var onPairingRequest: ((_ name: String, _ requestID: String, _ completion: @escaping (Bool) -> Void) -> Void)?
     var onChange: (() -> Void)?
+    /// A phone may not go on (all of them: nil): end what it has open.
+    var onRevoked: ((_ phoneId: String?) -> Void)?
 
     static let maxSessions = 4
     static let clockSkew: TimeInterval = 120
@@ -80,6 +82,7 @@ final class RemoteConnect {
         for session in sessions.values { session.close() }
         sessions.removeAll()
         peerKeys.removeAll()
+        onRevoked?(nil)
         onChange?()
     }
 
@@ -107,8 +110,13 @@ final class RemoteConnect {
             session.close()
             sessions[peer] = nil
         }
+        onRevoked?(id)
         onChange?()
     }
+
+    /// The Mac woke up or changed networks: see at once whether the signaling
+    /// connection still works.
+    func checkConnection() { signaling?.check() }
 
     // MARK: - Signed messages from phones
 

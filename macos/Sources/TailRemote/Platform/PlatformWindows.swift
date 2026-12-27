@@ -1387,13 +1387,16 @@ final class PlatformWindows {
         return done
     }
 
-    /// Puts back every window moved onto `displayKey` (or all, when nil).
-    func restoreAll(displayKey: String? = nil) async -> Int {
+    /// Puts back every window moved onto `displayKey` (or all, when nil), as
+    /// long as `goOn` says so.
+    func restoreAll(displayKey: String? = nil, while goOn: @MainActor () -> Bool = { true }) async -> Int {
         let targets = placements.values.filter { displayKey == nil || $0.display == displayKey }
         var count = 0
         for placement in targets {
+            guard goOn() else { return count }
             if await restore(pid: placement.pid, window: placement.window) { count += 1 }
         }
+        guard goOn() else { return count }
         await unwiden(ifFor: nil)
         return count
     }

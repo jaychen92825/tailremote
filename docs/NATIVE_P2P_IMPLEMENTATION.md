@@ -1147,6 +1147,42 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.8: buttons in your own order; two switches that work
+
+- Report: arranging the buttons should also change their order. It does now,
+  by dragging sideways. See Arrange buttons in DEVELOPMENT.md.
+- Report: Remote unlock and Launch at login were greyed out in the Mac's
+  window. They were locked on purpose: the official Remote unlock needs a
+  system service this edition can't use, and starting at login could clash
+  with the official app. Remote unlock now switches passkey unlock, and a
+  taken port is named and waited for instead of leaving the window at
+  "connecting" for good.
+- Error messages in the Mac's window that were English only have Chinese texts.
+- Settings on the phone are grouped, and what each switch does can be read there.
+- A check of the whole app, Mac side. Fixed: the sound input stayed on the
+  silent TailRemote Microphone when the old one was gone; screen sizes and
+  windows left changed by a crash weren't all put back at the next launch; a
+  second pairing left the old, dead code on screen; turning Direct Network off
+  ended paired phones too, while removing a phone or turning remote access off
+  didn't end what it had open; ⌘V, ⌘C and ⌘W did nothing in the Mac's windows;
+  a Keychain refusal was reported as a wrong password; the window came up after
+  a crash relaunch; a phone reconnecting within the first seconds had the rest
+  of its windows taken away; a dead signaling connection was noticed late.
+- The same on the phone. Fixed: Disconnect showed nothing until the Mac
+  answered, and said the screen was back even when the Mac hadn't heard;
+  "Connecting…" could stay over a live picture; a first open without network
+  never tried again; a display that went away ended in an error (now the next
+  one is shown, with a note); black without a word while the virtual display is
+  resized; the microphone went off silently after a reconnect (now a note, and
+  a red dot on More while it is on); with clipboard sync off, ⌘C still read the
+  phone's clipboard; ⌘ and a letter didn't work on a pinyin keyboard; every
+  refused access code looked like a wrong one; a session taken over by another
+  device said "Connection lost"; the Mac's explanations were in English.
+- Remote page (needs its own deploy, see web-remote): Disconnect over a dead
+  link no longer starts a reconnect, and the tries aren't used up while the
+  page is in the background. Pictures and files can't be sent this way yet:
+  that is now said, and pressing paste again pastes what the Mac has.
+
 ### 2.5.7: shortcuts of your own; no more windows that aren't there
 
 - Report: Claude was in the app manager twice, and the entry just called

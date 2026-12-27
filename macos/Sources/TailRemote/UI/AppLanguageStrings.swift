@@ -9,21 +9,20 @@ extension AppLanguage {
         for (code, block) in rawTables {
             let values = block.split(separator: "\n", omittingEmptySubsequences: false)
             var table: [String: String] = [:]
-            table.reserveCapacity(keys.count + (code == "en" ? englishOnlyStrings.count : 0))
+            table.reserveCapacity(keys.count + englishOnlyStrings.count)
             for (key, value) in zip(keys, values) {
                 table[key] = String(value)
             }
-            if code == "en" {
-                for (key, value) in englishOnlyStrings {
-                    table[key] = value
-                }
+            for (key, value) in code == "en" ? englishOnlyStrings : errorStrings[code] ?? [:] {
+                table[key] = value
             }
             result[code] = table
         }
         return result
     }()
 
-    // English-only technical/backend errors (AppLanguage.t falls back to "en" automatically).
+    // Technical/backend errors: English, and Chinese below. Other languages
+    // get the English text (AppLanguage.t falls back to "en" automatically).
     private static let englishOnlyStrings: [String: String] = [
         "direct.noInterface": "No active network connection",
         "devices.errorTitle": "Could not load devices",
@@ -39,6 +38,41 @@ extension AppLanguage {
         "ai.tailscaleFailed": "Tailscale connection hit an unexpected issue.",
         "tailscale.tunRequired": "Tailscale requires TUN mode (userspace unsupported).",
         "ai.updateFailed": "Couldn’t complete the update.",
+    ]
+
+    private static let errorStrings: [String: [String: String]] = [
+        "zh-Hans": [
+            "direct.noInterface": "没有可用的网络连接",
+            "devices.errorTitle": "无法加载设备",
+            "update.checkFailedTitle": "检查更新失败",
+            "alert.openFailed": "无法打开 {name}",
+            "alert.checkTailscale": "请确认两台设备都已连上 Tailscale。",
+            "alert.launchAtLoginFailed": "无法更改开机自启",
+            "alert.remoteUnlockFailed": "无法更改远程解锁",
+            "alert.launchAtLoginSummary": "macOS 没能更新 TailRemote 的登录项。",
+            "alert.remoteUnlockSummary": "macOS 没能更新远程解锁的后台服务。",
+            "alert.loginItemRequiresApproval": "请在“系统设置 → 通用 → 登录项与扩展”里允许 TailRemote 在后台运行，再试一次。",
+            "ai.directFailed": "这个端口无法启动局域网直连。",
+            "ai.tailscaleFailed": "Tailscale 连接出了问题。",
+            "tailscale.tunRequired": "Tailscale 需要使用 TUN 模式（不支持用户态网络模式）。",
+            "ai.updateFailed": "更新没有完成。",
+        ],
+        "zh-Hant": [
+            "direct.noInterface": "沒有可用的網路連線",
+            "devices.errorTitle": "無法載入裝置",
+            "update.checkFailedTitle": "檢查更新失敗",
+            "alert.openFailed": "無法打開 {name}",
+            "alert.checkTailscale": "請確認兩台裝置都已連上 Tailscale。",
+            "alert.launchAtLoginFailed": "無法更改登入時啟動",
+            "alert.remoteUnlockFailed": "無法更改遠端解鎖",
+            "alert.launchAtLoginSummary": "macOS 無法更新 TailRemote 的登入項目。",
+            "alert.remoteUnlockSummary": "macOS 無法更新遠端解鎖的背景服務。",
+            "alert.loginItemRequiresApproval": "請在「系統設定 → 一般 → 登入項目與延伸功能」允許 TailRemote 在背景執行，再試一次。",
+            "ai.directFailed": "這個連接埠無法啟動區域網路直連。",
+            "ai.tailscaleFailed": "Tailscale 連線出了問題。",
+            "tailscale.tunRequired": "Tailscale 需要使用 TUN 模式（不支援使用者空間網路模式）。",
+            "ai.updateFailed": "更新沒有完成。",
+        ],
     ]
 
     private static let rawKeys = """

@@ -31,6 +31,11 @@ function scheduleReconnect(mac) {
   if (auto.timer) return;
   const wait = nextRetryWait(auto.attempt);
   if (wait == null) {
+    if (document.visibilityState === 'hidden') {
+      // Nobody is looking: go on when the page is back in front.
+      auto.parked = true;
+      return;
+    }
     stopAuto();
     showFailure(mac, tr('Check the network on this phone and that the Mac is awake.', '请检查手机的网络，并确认 Mac 没有睡眠。'),
       tr(`${mac.name} can't be reached`, `连不上 ${mac.name}`));
@@ -58,13 +63,17 @@ function reconnectNow() {
   if (!auto || live) return;
   if (auto.timer) clearTimeout(auto.timer);
   auto.timer = 0;
+  if (auto.parked) {
+    auto.parked = false;
+    auto.attempt = 0;
+  }
   start(auto.mac, { auto: true });
 }
 
 // Back online, or the page back in front: don't wait out the timer.
-window.addEventListener('online', () => { if (auto?.timer) reconnectNow(); });
+window.addEventListener('online', () => { if (auto?.timer || auto?.parked) reconnectNow(); });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && auto?.timer) reconnectNow();
+  if (document.visibilityState === 'visible' && (auto?.timer || auto?.parked)) reconnectNow();
 });
 
 function freshDiag() {
@@ -343,6 +352,8 @@ function watchConnection(session) {
   const lost = () => {
     clearTimeout(graceTimer);
     if (live !== session) return;
+    // Disconnect was pressed and the link died before the Mac answered.
+    if (session.leaving) return left(false);
     const mac = session.mac;
     disconnected();
     scheduleReconnect(mac);
@@ -511,14 +522,18 @@ function disconnected() {
 // direct link and go back to the list of Macs.
 window.addEventListener('message', (event) => {
   if (event.origin !== location.origin || event.source !== $('viewer').contentWindow) return;
-  if (event.data?.type === 'tr-disconnect') {
-    stopAuto();
-    disconnected();
-    render(event.data.told === false
-      ? tr('Disconnected. The Mac couldn\'t be told, so its screen comes back by itself in a moment.', '已断开。没能通知到 Mac，它的屏幕稍后会自己恢复。')
-      : tr('Disconnected. The Mac has its screen back.', '已断开，Mac 的屏幕已恢复。'));
-  }
+  if (event.data?.type === 'tr-disconnecting' && live) live.leaving = true;
+  if (event.data?.type === 'tr-disconnect') left(event.data.told !== false);
 });
+
+/** After the viewer's Disconnect: the list again, and whether the Mac knows. */
+function left(told) {
+  stopAuto();
+  disconnected();
+  render(told
+    ? tr('Disconnected. The Mac has its screen back.', '已断开，Mac 的屏幕已恢复。')
+    : tr('Disconnected. The Mac couldn\'t be told, so its screen comes back by itself in a moment.', '已断开。没能通知到 Mac，它的屏幕稍后会自己恢复。'));
+}
 
 /** How this phone is named in the Mac's list: the model where the browser tells it. */
 async function phoneName() {

@@ -525,7 +525,7 @@ actor HostHTTPServer {
     /// like Direct Network requests (no Tailscale identity) from the client id
     /// "p2p:<phone id>", so session ownership works as for other viewers.
     func tunnelResponse(_ request: RemoteTunnelRequest) async -> HostResponse {
-        let clientIP = "p2p:" + request.phoneId
+        let clientIP = MediaEngine.remoteOwner + request.phoneId
         if request.path.hasPrefix("/api/files/") {
             return .error("File transfer isn't available over a remote connection yet.", status: 501)
         }

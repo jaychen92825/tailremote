@@ -38,6 +38,7 @@ export function installClipboard({
   hideTransferToast,
   showClipboardSurface,
   restoreStageFocus,
+  filesAllowed = true,
 }) {
   let lastLocalSig = null;
   let remoteOwnsClipboard = false;
@@ -412,6 +413,13 @@ export function installClipboard({
     if (local.kind === 'empty') return true;
     if (!force && remoteOwnsClipboard && !leftSinceRemoteOwnership) return true;
     if (!force && lastLocalSig !== null && local.sig === lastLocalSig) return true;
+    if (local.kind === 'files' && !filesAllowed) {
+      // It can't be sent this way. Pasting what the Mac has instead would be
+      // a surprise, so say so first; pressed again, that is what happens.
+      lastLocalSig = local.sig;
+      showTransferToast(t('transfer.noFilesRemote'), { autoHideMs: 7000 });
+      return false;
+    }
 
     const runPost = async () => {
       if (signal?.aborted || activeSessionKey() !== sessKey) return false;
@@ -690,6 +698,11 @@ export function installClipboard({
         .filter((f) => f && typeof f.token === 'string' && f.token && typeof f.name === 'string' && f.name)
         .slice(0, 32);
       if (!files.length) return;
+      if (!filesAllowed) {
+        clipboardToastActive = true;
+        showTransferToast(t('transfer.noDownloadRemote'), { autoHideMs: 5000 });
+        return;
+      }
       const totalSize = files.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
       const label = files.length === 1
         ? t('transfer.downloadLabel', { name: files[0].name, size: formatBytes(files[0].size) })
@@ -716,7 +729,8 @@ export function installClipboard({
   }
 
   function noteRemoteClipboardAction() {
-    if (!activeSessionKey()) return;
+    // Sync off: this phone's clipboard isn't looked at (iPhones ask each time).
+    if (!activeSessionKey() || !clipboardSyncEnabled()) return;
     claimRemoteOwnership();
   }
 

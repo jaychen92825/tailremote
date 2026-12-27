@@ -72,6 +72,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         quitItem.target = target ?? NSApplication.shared
         appMenu.addItem(quitItem)
         appMenuItem.submenu = appMenu
+        // Never seen (the app has no menu bar of its own), but the usual keys
+        // in text fields and windows only work through these.
+        let edit = NSMenu(title: tr("Edit", "编辑"))
+        edit.addItem(withTitle: tr("Undo", "撤销"), action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: tr("Redo", "重做"), action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: tr("Cut", "剪切"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: tr("Copy", "拷贝"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: tr("Paste", "粘贴"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: tr("Select All", "全选"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let window = NSMenu(title: tr("Window", "窗口"))
+        window.addItem(withTitle: tr("Close", "关闭"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        for menu in [edit, window] {
+            let item = NSMenuItem()
+            item.submenu = menu
+            mainMenu.addItem(item)
+        }
         return mainMenu
     }
 
@@ -90,7 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let serverPort: UInt16 = TSAccess.localPort
         let localKeyURL: URL? = LocalKeyStore.defaultURL
         #endif
+        // Opened again after a crash: nobody asked for the window, and it
+        // would come up in front of what a phone is using.
         let headlessLaunch = CommandLine.arguments.contains("--headless")
+            || CommandLine.arguments.contains(AppRelaunch.relaunchedArgument)
         let loginLaunch = headlessLaunch || NSAppleEventManager.shared().currentAppleEvent?
             .paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == AEKeyword(keyAELaunchedAsLogInItem)
         // Open TailRemote again if it ends without being quit (see AppRelaunch).
@@ -100,6 +120,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // A new passkey unlock device waits until someone at the Mac allows it.
         host.unlock.onApprovalNeeded = { [weak self] device in self?.askToAllowUnlockDevice(device) }
         host.unlock.askForWaitingDevices()
+        // The Remote unlock checkbox in the main window.
+        host.unlock.onSwitch = { [weak self] in
+            PlatformStatusCache.shared.invalidate()
+            self?.mainWindow?.model.refreshLocal()
+        }
         // Control-Option-Command-Escape on the Mac's own keyboard takes the
         // Mac back: viewers are disconnected and the screen, keyboard light,
         // display modes and windows are put back (the cover shows this key
@@ -156,6 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let self else { return completion(false) }
                 self.askToPairRemotePhone(name, requestID: requestID, completion)
             }
+            remote.onRevoked = { [host] phoneID in host.media.endRemoteViewers(phoneID: phoneID) }
             self.remote = remote
             remote.apply()
         }
@@ -171,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         Task {
+            if serverPort != 0 { await waitForPort(serverPort) }
             do { try await server.run() }
             catch {
                 startupError = error.localizedDescription
@@ -226,9 +253,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     guard let self else { return }
                     // A viewer's resolution on the Mac's own screen is undone
                     // when it leaves; after a crash or a power cut, here.
+                    self.host.displays.loadSettings()
                     if self.host.media.sessionCount == 0 { self.host.displays.restorePhysicalModes() }
                     do { try await self.host.displays.restoreVirtual() }
                     catch { self.host.displayError = error.localizedDescription }
+                    // Windows it had moved go back too, unless the phone is
+                    // here again before the usual wait is over.
+                    self.host.windows.pruneQuitApps()
+                    if self.host.media.sessionCount == 0, !self.host.windows.placements.isEmpty {
+                        self.host.scheduleDropRestore()
+                    }
                     self.mainWindow?.model.refreshLocal()
                 }
                 self.updater.startAutomaticChecks()
@@ -238,6 +272,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.startupError = error.localizedDescription
             }
         }
+    }
+
+    /// Another app has the port (the official TailRemote, say): say so in the
+    /// window and the menu, and go on as soon as it is free.
+    private func waitForPort(_ port: UInt16) async {
+        // The app this one replaces may need a moment to let go of it.
+        for _ in 0..<4 {
+            if LocalPort.isFree(port) { return }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        while !LocalPort.isFree(port) {
+            guard LocalPort.isHeld(port) else {
+                try? await Task.sleep(for: .milliseconds(500))
+                continue
+            }
+            let text = LocalPort.officialAppRunning ? LocalPort.heldByOfficialApp : LocalPort.heldByAnother
+            if startupError != text {
+                NSLog("TailRemote HTTP: port %d is in use, waiting for it", Int(port))
+                startupError = text
+                host.networkError = text
+                mainWindow?.model.refreshLocal()
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+        guard startupError != nil else { return }
+        startupError = nil
+        host.networkError = nil
+        mainWindow?.model.refreshLocal()
     }
 
     private var logTailnetErrors = false
@@ -261,6 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.tailnetRecovery.handleWake()
+                    self?.remote?.checkConnection()
                 }
             }
         }
@@ -273,6 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let hadInitialSnapshot = self.lastNetworkPathStatus != nil
                     self.lastNetworkPathStatus = status
                     if hadInitialSnapshot && status == .satisfied {
+                        self.remote?.checkConnection()
                         self.tailnetRecovery.handleNetworkSatisfied(isConnected: self.isTailnetOnline)
                     }
                 }
@@ -434,8 +498,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Passkey unlock (see PlatformUnlock)
 
-    private static var chinese: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") == true }
-    private static func tr(_ en: String, _ zh: String) -> String { chinese ? zh : en }
+    private static func tr(_ en: String, _ zh: String) -> String { AppLanguage.tr(en, zh) }
 
     private func makeUnlockMenuItem() -> NSMenuItem {
         let item = NSMenuItem(title: Self.tr("Passkey Unlock", "通行密钥解锁"), action: nil, keyEquivalent: "")
@@ -496,8 +559,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } catch {
             let fail = NSAlert()
             fail.messageText = Self.tr("Password not saved", "密码没有保存")
-            fail.informativeText = Self.tr("Check the password for this Mac account and try again.",
-                                           "请确认这是当前 Mac 账户的密码，再试一次。")
+            // Only the Keychain's own refusal is a PlatformError here.
+            fail.informativeText = error is PlatformError
+                ? Self.tr("The password is right, but macOS didn't let TailRemote keep it in the Keychain. Unlock the login keychain in Keychain Access, then try again.",
+                          "密码是对的，但 macOS 没让 TailRemote 存进钥匙串。请在“钥匙串访问”里解锁“登录”钥匙串，再试一次。")
+                : Self.tr("Check the password for this Mac account and try again.",
+                          "请确认这是当前 Mac 账户的密码，再试一次。")
             fail.runModal()
             return
         }
@@ -514,6 +581,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func forgetUnlockPassword() {
         host.unlock.forgetPassword()
+    }
+
+    private func askToForgetUnlockPassword() {
+        let alert = NSAlert()
+        alert.messageText = Self.tr("Turn off Remote unlock?", "关闭远程解锁？")
+        alert.informativeText = Self.tr(
+            "The saved Mac password is removed from the Keychain, and your phone can't unlock this Mac any more. Phones you set up are kept: turn it on again and they work as before.",
+            "保存的 Mac 密码会从钥匙串里删掉，手机不能再解锁这台 Mac。设置过的手机会保留，重新开启后照常能用。")
+        alert.addButton(withTitle: Self.tr("Turn Off", "关闭"))
+        alert.addButton(withTitle: Self.tr("Cancel", "取消"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        forgetUnlockPassword()
     }
 
     @objc private func removeUnlockDevices() {
@@ -620,6 +699,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func pairRemotePhone() {
         guard let remote, let link = remote.makePairingLink(macName: host.deviceName) else { return }
+        // A window still open shows the code before this one, which is dead now.
+        NonModalAlert.close(tag: "remote-pair")
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = Self.tr("Scan with the phone to pair", "用手机扫码配对")
@@ -722,7 +803,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: AppLanguage.t("menu.open"), action: #selector(openMainWindow), keyEquivalent: ",").target = self
         menu.addItem(makeUnlockMenuItem())
         if remote != nil { menu.addItem(makeRemoteMenuItem()) }
-        if host.networkError != nil {
+        if host.networkError != nil, startupError == nil {
             menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
         }
         let updateTitle: String?
@@ -786,7 +867,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.discoveryMessage = AppLanguage.t("menu.noPeers")
                 case .failure(let error):
                     self.peers = []
-                    self.discoveryMessage = error.localizedDescription
+                    self.discoveryMessage = AppLanguage.shown(error.localizedDescription)
                 }
                 self.updatePeerItemsInPlace(in: menu)
             }
@@ -1059,6 +1140,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 readRecent: { [weak self] in self?.recent ?? [:] }
             )
             model.connectingPeerIDs = openingPeerIDs
+            if AppIdentity.isTouchExperiment {
+                model.serviceHooks.askToSwitchUnlock = { [weak self] on in
+                    if on { self?.saveUnlockPassword() } else { self?.askToForgetUnlockPassword() }
+                }
+            }
             hubModel = model
             mainWindow = MainWindowController(model: model)
         }

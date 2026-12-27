@@ -70,4 +70,30 @@ final class AppLanguage {
     static func t(_ key: String, _ args: [String: String] = [:]) -> String {
         shared.t(key, args)
     }
+
+    /// Texts of this fork's own features: Chinese or English.
+    static func tr(_ en: String, _ zh: String) -> String {
+        shared.resolvedCode.hasPrefix("zh") ? zh : en
+    }
+
+    /// Tailscale's states are compared by their English text, so they are
+    /// made in English and translated here, where they are shown.
+    static func shown(_ error: String) -> String {
+        switch error {
+        case "Connect to Tailscale.", "Connect Tailscale to continue.":
+            return tr(error, "请先连接 Tailscale。")
+        case TSAccess.AccessError.reconnecting.errorDescription:
+            return tr(error, "Tailscale 正在重新连接…")
+        case TSAccess.AccessError.notInstalled.errorDescription:
+            return t("tailscale.notInstalled")
+        case TSAccess.AccessError.tunRequired.errorDescription:
+            return t("tailscale.tunRequired")
+        case "Tailscale address unavailable.", "A Tailscale address and DNS name are required for HTTPS.":
+            return tr(error, "这台 Mac 还没有可用的 Tailscale 地址。")
+        case _ where error.contains("login.tailscale.com/admin/dns"):
+            return t("tailscale.httpsRequired")
+        default:
+            return error
+        }
+    }
 }

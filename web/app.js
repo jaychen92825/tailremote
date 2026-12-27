@@ -20,6 +20,10 @@ import { installPwaViewport } from './pwa-viewport.js';
 import { createRemoteMic } from './mic.js';
 import { BACK_AGAIN_MS, createBackGuard, needsBackGuard } from './back-guard.js';
 
+// Resizing the Mac's display takes a second or two; past this the page goes on
+// with the size it has.
+const MODE_TIMEOUT_MS = 10_000;
+
 function measureViewerHz() {
   return new Promise((resolve) => {
     let done = false;
@@ -337,7 +341,32 @@ function startViewer() {
   }
   refreshPin();
 
-  async function load() {
+  let displayGoneAt = -Infinity;
+  // The page couldn't reach the Mac at all (opened before Wi-Fi or Tailscale
+  // was up): try again when the network or the page comes back, and now and
+  // then by itself while it is looked at.
+  const LOAD_RETRY_MS = [4000, 8000, 15000, 30000];
+  let loadRetry = null; // { tries, timer }
+  function retryLoadLater() {
+    const tries = loadRetry?.tries ?? 0;
+    clearTimeout(loadRetry?.timer);
+    loadRetry = { tries: tries + 1, timer: 0 };
+    if (tries < 12) loadRetry.timer = setTimeout(retryLoad, LOAD_RETRY_MS[Math.min(tries, LOAD_RETRY_MS.length - 1)]);
+  }
+  function retryLoad() {
+    if (!loadRetry || document.visibilityState !== 'visible') return;
+    if ($('connection').hidden || getCurrent()) { loadRetry = null; return; }
+    clearTimeout(loadRetry.timer);
+    void load({ again: true });
+  }
+  window.addEventListener('online', retryLoad);
+  document.addEventListener('visibilitychange', retryLoad);
+
+  async function load({ again = false } = {}) {
+    if (!again) {
+      clearTimeout(loadRetry?.timer);
+      loadRetry = null;
+    }
     const generation = beginSelection();
     panels?.closePanel();
     session.stopSession({ replace: true });
@@ -349,6 +378,7 @@ function startViewer() {
     try {
       const status = await api('/api/status');
       if (!isSelectionCurrent(generation)) return;
+      loadRetry = null;
       host = status;
       if (overlay.completedUpdateVersion && status.update?.current !== overlay.completedUpdateVersion) {
         overlay.clearCompletedUpdateVersion();
@@ -384,12 +414,15 @@ function startViewer() {
     } catch (error) {
       if (!isSelectionCurrent(generation)) return;
       if (error.status === 401 || error.authRequired) {
+        loadRetry = null; // it answered; a retry would empty a half-typed code
         overlay.showAuth();
         return;
       }
       const isPrereq = error.message === t('conn.needScreenPerm') || error.message === t('conn.displayGone');
       if (isPrereq) overlay.showConnection(error.message, true);
       else overlay.showConnection(t('conn.failed'), true, { context: 'Web Viewer status', error: error.detail || error.message || String(error) });
+      // No answer, or a proxy's: a retry can help.
+      if (!isPrereq && (!error.status || error.status >= 500)) retryLoadLater();
     }
   }
 
@@ -403,7 +436,7 @@ function startViewer() {
       const curHiDPI = !isWin && (next.pixelWidth || next.width) > next.width;
       if (curW !== target.width || curH !== target.height || curHiDPI !== target.hiDPI) {
         try {
-          next = await api('/api/displays/' + encodeURIComponent(next.id) + '/mode', 'POST', target);
+          next = await api('/api/displays/' + encodeURIComponent(next.id) + '/mode', 'POST', target, { timeoutMs: MODE_TIMEOUT_MS });
         } catch {
           // Keep current virtual mode if the host cannot apply this geometry.
         }
@@ -503,6 +536,8 @@ function startViewer() {
     // meant a second connection and every window on the Mac laid out twice.
     if (touchViewer && display?.isVirtual && touchFitBody()) {
       clearTimeout(touchFitTimer);
+      // The picture is gone from here on: say what is going on.
+      overlay.showConnection(t('conn.connectingTo', { name: host.name }));
       await applyTouchFit({ reconnect: false }).catch(() => {});
       if (!isSelectionCurrent(generation)) return;
     }
@@ -572,6 +607,14 @@ function startViewer() {
     },
     onDisplayChange: createDisplayConfigHandler,
     onSessionReady: applyViewerFps,
+    onDisplayGone: () => {
+      if (performance.now() - displayGoneAt < 10_000) return false;
+      displayGoneAt = performance.now();
+      void load().then(() => {
+        if (display && getCurrent()) transfer?.showToast(t('conn.displayGoneNow', { name: display.name }), 6000);
+      });
+      return true;
+    },
     getInput: () => input,
     getTransfer: () => transfer,
     getOverlay: () => overlay,
@@ -592,7 +635,7 @@ function startViewer() {
   };
   $('switchDirection').onclick = () => session.connect(true);
   $('keepDirection').onclick = () => overlay.showConnection(t('conn.kept'), true);
-  $('reconnect').onclick = load;
+  $('reconnect').onclick = () => load();
   $('dataSaverButton').onclick = () => {
     if (overlay.hostUpdating || !display || !prefs) return;
     session.resetStartupRecovery();
@@ -644,7 +687,11 @@ function startViewer() {
   const remoteMic = createRemoteMic({
     getSession: getCurrent,
     showToast: (msg, ms) => transfer?.showToast(msg, ms),
-    onChange: (on) => $('micButton')?.setAttribute('aria-pressed', String(on)),
+    onChange: (on) => {
+      $('micButton')?.setAttribute('aria-pressed', String(on));
+      // The microphone's own button is inside the More menu.
+      $('moreButton')?.classList.toggle('mic-live', on);
+    },
   });
   if ($('micButton')) $('micButton').onclick = () => remoteMic.toggle();
   window.addEventListener('pagehide', () => remoteMic.stop());
@@ -707,6 +754,7 @@ function startViewer() {
   } catch {}
   $('disconnectButton').onclick = () => {
     if (!session.canDisconnect()) return;
+    remoteMic.stop();
     void session.disconnect();
   };
   // Files can't go over the direct (no Tailscale) connection yet: no button
@@ -744,6 +792,8 @@ function startViewer() {
     getDisplay,
     getHostName: () => host?.name || 'host',
     restoreStageFocus,
+    // No files over the direct (no Tailscale) connection yet.
+    filesAllowed: !remoteIceServers().length,
   });
   const tempMouse = { on: false };
   const pressGate = createPressGate({
@@ -932,7 +982,7 @@ function startViewer() {
     touchFitBusy = true;
     try {
       bumpDisplayModeVersion();
-      const updated = await api('/api/displays/' + encodeURIComponent(display.id) + '/mode', 'POST', target);
+      const updated = await api('/api/displays/' + encodeURIComponent(display.id) + '/mode', 'POST', target, { timeoutMs: MODE_TIMEOUT_MS });
       bumpDisplayModeVersion();
       if (!isSelectionCurrent(generation) || display?.id !== updated.id) return;
       input?.releaseAll?.();

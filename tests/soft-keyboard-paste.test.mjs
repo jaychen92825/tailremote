@@ -21,7 +21,7 @@ function field() {
   };
 }
 
-function setup(t, { mod = 'MetaLeft' } = {}) {
+function setup(t, { mod = 'MetaLeft', latched = new Set() } = {}) {
   const store = new Map();
   const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -29,16 +29,16 @@ function setup(t, { mod = 'MetaLeft' } = {}) {
   } });
   t.after(() => (prev ? Object.defineProperty(globalThis, 'localStorage', prev) : delete globalThis.localStorage));
   const kb = field();
-  const sent = [], keys = [], pastes = [];
+  const sent = [], keys = [], pastes = [], taps = [];
   installSoftKeyboard({
-    stage: { focus() {} }, softKeyboard: kb, latched: new Set(), modifiers: () => 0,
+    stage: { focus() {} }, softKeyboard: kb, latched, modifiers: () => (latched.size ? 8 : 0),
     send: (m) => sent.push(m), transmit: (m) => sent.push(m),
     emitKey: (action, code) => keys.push([action, code]), enqueue: (fn) => fn(),
     paste: async (command, payloadPromise) => { pastes.push(await payloadPromise); command(); },
-    keyTap() {}, clearLatched() {}, consumeLatched: () => [], releaseLatchedCodes() {},
+    keyTap: (code) => { taps.push(code); latched.clear(); }, clearLatched() {}, consumeLatched: () => [], releaseLatchedCodes() {},
     onBeforePaste: () => true, onRemoteClipboardAction() {}, pasteModifier: () => mod,
   });
-  return { kb, sent, keys, pastes };
+  return { kb, sent, keys, pastes, taps };
 }
 
 const clipboardEvent = (text) => ({
@@ -74,4 +74,23 @@ test('with clipboard sync off a paste is typed as text', async (t) => {
   f.kb.fire('input', { inputType: 'insertFromPaste', isComposing: false });
   assert.deepEqual(f.pastes, []);
   assert.deepEqual(f.sent, [{ type: 'text', text: 'hi' }]);
+});
+
+test('with Command waiting, the first letter of a pinyin word is the shortcut', (t) => {
+  const f = setup(t, { latched: new Set(['MetaLeft']) });
+  f.kb.fire('compositionstart');
+  f.kb.value = '\u200ba';
+  f.kb.fire('input', { inputType: 'insertCompositionText', isComposing: true, data: 'a' });
+  assert.deepEqual(f.taps, ['KeyA']);
+  assert.equal(f.kb.value, '\u200b');
+  // What the keyboard makes of the dropped word is not typed.
+  f.kb.value = '\u200b啊';
+  f.kb.fire('input', { inputType: 'insertFromComposition', isComposing: false, data: '啊' });
+  f.kb.fire('compositionend');
+  assert.deepEqual(f.sent, []);
+  // Without a modifier the word is composed as always.
+  f.kb.fire('compositionstart');
+  f.kb.value = '\u200bn';
+  f.kb.fire('input', { inputType: 'insertCompositionText', isComposing: true, data: 'n' });
+  assert.deepEqual(f.taps, ['KeyA']);
 });

@@ -322,14 +322,14 @@ final class HubViewController: NSViewController {
             emptyCard.isHidden = false
             peersCard.isHidden = true
             clearPeerRowsIfNeeded()
-            let showAI = !AITroubleshoot.isSimpleTailscalePrerequisite(error)
+            let showAI = !AITroubleshoot.isSimpleTailscalePrerequisite(error) && !LocalPort.isBusyMessage(error)
             let tunRequired = error == TSAccess.AccessError.tunRequired.errorDescription
             emptyIconView.image = HubTheme.symbolImage("wifi.exclamationmark", size: 22, weight: .regular)
             emptyTitleLabel.stringValue = lang.t("devices.errorTitle")
             if error == TSAccess.AccessError.notInstalled.errorDescription {
                 emptySubtitleLabel.stringValue = lang.t("tailscale.notInstalled")
             } else {
-                emptySubtitleLabel.stringValue = tunRequired ? lang.t("tailscale.tunRequired") : (showAI ? lang.t("ai.tailscaleFailed") : error)
+                emptySubtitleLabel.stringValue = tunRequired ? lang.t("tailscale.tunRequired") : (showAI ? lang.t("ai.tailscaleFailed") : AppLanguage.shown(error))
             }
             emptyAICopyButton.isHidden = !showAI
             if showAI {
@@ -360,13 +360,15 @@ final class HubViewController: NSViewController {
         ]
         remoteUnlockCheckbox.attributedTitle = NSAttributedString(string: lang.t("footer.remoteUnlock"), attributes: checkboxAttrs)
         remoteUnlockCheckbox.state = state.lockScreenAccess ? .on : .off
-        remoteUnlockCheckbox.toolTip = AppIdentity.isTouchExperiment ? "Remote Unlock is reserved for the officially signed app." : lang.t("footer.remoteUnlockHelp")
-        remoteUnlockCheckbox.isEnabled = !AppIdentity.isTouchExperiment
+        remoteUnlockCheckbox.toolTip = AppIdentity.isTouchExperiment
+            ? AppLanguage.tr("Unlock this Mac from your phone with its fingerprint or face. Turning it on asks for the Mac password once.",
+                             "锁屏时，用手机的指纹或面容解锁这台 Mac。开启时要输入一次 Mac 密码。")
+            : lang.t("footer.remoteUnlockHelp")
 
         launchAtLoginCheckbox.attributedTitle = NSAttributedString(string: lang.t("footer.launchAtLogin"), attributes: checkboxAttrs)
         launchAtLoginCheckbox.state = state.launchAtLogin ? .on : .off
-        launchAtLoginCheckbox.isEnabled = !AppIdentity.isTouchExperiment
-        if AppIdentity.isTouchExperiment { launchAtLoginCheckbox.toolTip = "Launch the Touch experiment manually after quitting the original app." }
+        launchAtLoginCheckbox.toolTip = AppLanguage.tr("Open TailRemote when you log in to this Mac, so your phone can always connect.",
+                                                       "登录这台 Mac 时自动打开 TailRemote，手机随时都能连上。")
 
         notifyDesiredHeight()
     }
@@ -452,6 +454,9 @@ final class HubViewController: NSViewController {
             next = makeFooterIconButton(symbol: "exclamationmark.circle.fill", size: 15, tint: .systemOrange, tooltip: message, a11y: a11y) {
                 updater.retryInstall()
             }
+        case .idle where AppIdentity.isTouchExperiment, .checking where AppIdentity.isTouchExperiment:
+            // This edition has no updates to look for: just the version.
+            next = HubTheme.makeLabel("v\(state.appVersion)", size: 12, weight: .medium, monospaced: true, color: .secondaryLabelColor)
         case .idle, .checking:
             let btn = makeFooterHoverControl(hoverTint: .labelColor, hoverAlpha: 0.06)
             let versionLabel = HubTheme.makeLabel("v\(state.appVersion)", size: 12, weight: .medium, monospaced: true, color: .secondaryLabelColor)

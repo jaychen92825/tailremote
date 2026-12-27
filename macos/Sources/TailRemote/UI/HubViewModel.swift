@@ -77,7 +77,14 @@ final class HubViewModel {
         var setLaunchAtLogin: @MainActor (Bool) async throws -> Void = { enabled in
             try await LoginItemService.setEnabled(enabled)
         }
-        var lockScreenStatus: @MainActor () -> SMAppService.Status = { AppIdentity.isTouchExperiment ? .notRegistered : PrivilegedDaemonService.service.status }
+        var lockScreenStatus: @MainActor () -> SMAppService.Status = {
+            guard AppIdentity.isTouchExperiment else { return PrivilegedDaemonService.service.status }
+            return PlatformUnlock.isPasswordSaved ? .enabled : .notRegistered
+        }
+        /// This edition has no system service for the Lock Screen: its Remote
+        /// Unlock is passkey unlock, turned on by saving the Mac password and
+        /// off by forgetting it. Both ask first (see AppDelegate).
+        var askToSwitchUnlock: (@MainActor (Bool) -> Void)?
         var setLockScreen: @MainActor (Bool) throws -> Void = { try PrivilegedDaemonService.setEnabled($0) }
         var openLoginItemsSettings: @MainActor () -> Void = { SMAppService.openSystemSettingsLoginItems() }
         var presentError: @MainActor (
@@ -635,7 +642,6 @@ final class HubViewModel {
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
-        guard !AppIdentity.isTouchExperiment else { return }
         Task { [weak self] in
             guard let self else { return }
             var caught: Error?
@@ -655,7 +661,11 @@ final class HubViewModel {
     }
 
     func setLockScreenAccess(_ enabled: Bool) {
-        guard !AppIdentity.isTouchExperiment else { return }
+        if let ask = serviceHooks.askToSwitchUnlock {
+            ask(enabled)
+            refreshLocal()
+            return
+        }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             var caught: Error?

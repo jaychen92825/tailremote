@@ -53,10 +53,13 @@ final class PlatformUnlock {
         var kind: String
     }
 
-    static let keychainService = AppIdentity.bundleIdentifier + ".unlock"
-    static let keychainAccount = "mac-password"
+    nonisolated static let keychainService = AppIdentity.bundleIdentifier + ".unlock"
+    nonisolated static let keychainAccount = "mac-password"
 
-    static let enabledKey = "unlockPasswordSaved"
+    nonisolated static let enabledKey = "unlockPasswordSaved"
+
+    /// Called when the password is saved or forgotten, here or from a phone.
+    var onSwitch: (() -> Void)?
 
     private(set) var devices: [Device] = []
     /// The saved password, read from the Keychain while the Mac is unlocked
@@ -97,8 +100,10 @@ final class PlatformUnlock {
 
     /// Whether the password was saved (a flag, so it doesn't depend on the
     /// Keychain answering at the Lock Screen).
-    var passwordSaved: Bool {
-        (SettingsStore.readDictionary()[Self.enabledKey] as? Bool) == true
+    var passwordSaved: Bool { Self.isPasswordSaved }
+
+    nonisolated static var isPasswordSaved: Bool {
+        (SettingsStore.readDictionary()[enabledKey] as? Bool) == true
     }
 
     /// allowPrompt: let macOS ask on the Mac whether this build may read the
@@ -119,24 +124,41 @@ final class PlatformUnlock {
     /// and turns the feature on.
     func savePassword(_ password: String) throws {
         try Self.verify(password)
+        try store(password)
+    }
+
+    /// Throws a PlatformError (a wrong password is OpenDirectory's error).
+    private func store(_ password: String) throws {
+        // Deleted and added, not changed: the new item belongs to this build,
+        // so macOS doesn't ask whether it may use it.
         Self.deleteKeychainItem()
-        let query: [String: Any] = [
+        let item: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.keychainService,
             kSecAttrAccount as String: Self.keychainAccount,
+        ]
+        var status = SecItemAdd(item.merging([
             kSecAttrLabel as String: "TailRemote passkey unlock",
             kSecValueData as String: Data(password.utf8),
-        ]
-        let status = SecItemAdd(query as CFDictionary, nil)
-        guard status == errSecSuccess else { throw PlatformError("Couldn't save to the Keychain (\(status)).") }
+        ]) { $1 } as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            status = SecItemUpdate(item as CFDictionary, [kSecValueData as String: Data(password.utf8)] as CFDictionary)
+        }
+        guard status == errSecSuccess else {
+            // The old one is gone too: don't say unlocking is on.
+            if SecItemCopyMatching(item as CFDictionary, nil) == errSecItemNotFound { forgetPassword() }
+            throw PlatformError("The Mac couldn't save the password in its Keychain (\(status)).", status: 500)
+        }
         cachedPassword = password
         try? SettingsStore.update { $0[Self.enabledKey] = true }
+        onSwitch?()
     }
 
     func forgetPassword() {
         Self.deleteKeychainItem()
         cachedPassword = nil
         try? SettingsStore.update { $0.removeValue(forKey: Self.enabledKey) }
+        onSwitch?()
     }
 
     func statusPayload(rpID: String?) -> [String: Any] {
@@ -194,11 +216,12 @@ final class PlatformUnlock {
         if let password = body["password"] as? String, !password.isEmpty {
             try limitFailures()
             do {
-                try savePassword(password)
+                try Self.verify(password)
             } catch {
                 failures.append(Date())
                 throw PlatformError("That isn't the password of this Mac account.", status: 401)
             }
+            try store(password)
         } else if !passwordSaved || (Self.screenLocked && !pairedPhone) {
             throw PlatformError("Enter the Mac password to set up unlock.", status: 409)
         }

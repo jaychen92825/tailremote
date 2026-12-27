@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SUPPORTED_LOCALES } from '../web/i18n.js';
+import { HOST_ERRORS, SUPPORTED_LOCALES } from '../web/i18n.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const I18N_PACKS_DIR = path.resolve(__dirname, '../web/i18n');
@@ -31,5 +31,17 @@ test('all 8 external locale JSON packs exist and contain valid non-empty string 
     }
     assert.ok(typeof pack['conn.connect'] === 'string' && pack['conn.connect'] !== 'conn.connect');
     assert.ok(typeof pack['stage.aria'] === 'string' && pack['stage.aria'] !== 'stage.aria');
+  }
+});
+
+test('what the Mac says is translated by the text it really sends', () => {
+  const swift = path.resolve(__dirname, '../macos/Sources/TailRemote');
+  const source = fs.readdirSync(swift, { recursive: true })
+    .filter((f) => String(f).endsWith('.swift'))
+    .map((f) => fs.readFileSync(path.join(swift, String(f)), 'utf8')).join('\n');
+  const [hans, hant] = [HOST_ERRORS['zh-Hans'], HOST_ERRORS['zh-Hant']];
+  assert.deepEqual(Object.keys(hans), Object.keys(hant));
+  for (const text of Object.keys(hans)) {
+    assert.ok(source.includes('"' + text), `the Mac no longer says: ${text}`);
   }
 });

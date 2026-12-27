@@ -206,10 +206,25 @@ final class MediaEngine {
         return sessions.values.contains { $0.viewer?.TailscaleIPs?.contains(address) == true }
     }
 
+    /// Viewers on the Mac's direct address (not paired phones on remote
+    /// access, whose sessions are marked direct too).
     func endDirectViewers() {
-        var ids: [String] = []
-        for (id, session) in sessions where session.direct { ids.append(id) }
-        for id in ids { close(sessionID: id) }
+        for (id, session) in sessions where session.direct && session.ownerClientIP?.hasPrefix(Self.remoteOwner) != true {
+            close(sessionID: id)
+        }
+    }
+
+    /// The client id of a paired phone on remote access is this and its id.
+    nonisolated static let remoteOwner = "p2p:"
+
+    /// Ends the sessions of a paired phone (all of them without an id): it was
+    /// removed, or remote access was turned off. Not left to its page.
+    func endRemoteViewers(phoneID: String? = nil) {
+        for (id, session) in sessions {
+            guard let owner = session.ownerClientIP, owner.hasPrefix(Self.remoteOwner),
+                  phoneID == nil || owner == Self.remoteOwner + phoneID! else { continue }
+            close(sessionID: id, as: .finished)
+        }
     }
 
     func endViewers(address: String?) {

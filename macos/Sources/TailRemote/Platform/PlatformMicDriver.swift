@@ -49,7 +49,7 @@ enum PlatformMicDriver {
             "/usr/sbin/chown -R root:wheel \(dest)",
             restartSoundService,
         ].joined(separator: "; ")
-        try await runAsAdministrator(command, prompt: "TailRemote wants to install TailRemote Microphone.")
+        try await runAsAdministrator(command, prompt: await AppLanguage.tr("TailRemote wants to install TailRemote Microphone.", "TailRemote 要安装 TailRemote 麦克风。"))
     }
 
     /// Removes the plug-in and restarts the sound service.
@@ -58,7 +58,7 @@ enum PlatformMicDriver {
             "/bin/rm -rf \(shellQuote(installedPath))",
             restartSoundService,
         ].joined(separator: "; ")
-        try await runAsAdministrator(command, prompt: "TailRemote wants to remove TailRemote Microphone.")
+        try await runAsAdministrator(command, prompt: await AppLanguage.tr("TailRemote wants to remove TailRemote Microphone.", "TailRemote 要移除 TailRemote 麦克风。"))
     }
 
     private static let restartSoundService =

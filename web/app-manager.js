@@ -158,6 +158,8 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   const active = () => !controller.signal.aborted && box.isConnected;
   let tab = start === 'shortcuts' ? 'settings' : 'running';
   const shortcutEditor = { open: false, id: '', mods: [], key: '' };
+  // Explanations opened in Settings; they stay open when it is drawn again.
+  const openHints = new Set();
   let query = '';
   let running = null;
   let installed = null;
@@ -243,7 +245,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       else render();
     } catch (err) {
       if (!active()) return;
-      showToast?.(err.message || String(err));
+      showToast?.(err.message || String(err), 6000);
       await loadRunning();
     } finally {
       busy = false;
@@ -440,7 +442,47 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     const footer = el('div', null, 'appSettings');
     list.append(footer);
     renderShortcutSettings(footer, { editor: shortcutEditor, redraw: render, showToast });
+    // One switch; what it does opens under it (a phone has no tooltips).
+    const option = (parent, { id, label, hint, checked, onChange }) => {
+      const row = el('div', null, 'appOption');
+      const line = el('label', null, 'appFollow');
+      const check = el('input');
+      check.type = 'checkbox';
+      check.checked = Boolean(checked);
+      check.onchange = () => onChange(check.checked);
+      line.append(check, el('span', label));
+      row.append(line);
+      if (hint) {
+        const text = el('p', hint, 'appOptionHint');
+        text.id = 'appHint-' + id;
+        const info = el('button', null, 'appOptionInfo');
+        info.type = 'button';
+        info.innerHTML = '<svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.4v3.4M8 5.1v.1"/></svg>';
+        info.setAttribute('aria-label', t('apps.about', { name: label }));
+        info.setAttribute('aria-controls', text.id);
+        const show = (on) => {
+          text.hidden = !on;
+          info.setAttribute('aria-expanded', String(on));
+        };
+        info.onclick = () => {
+          if (openHints.has(id)) openHints.delete(id); else openHints.add(id);
+          show(openHints.has(id));
+        };
+        show(openHints.has(id));
+        row.append(info, text);
+      }
+      parent.append(row);
+      return check;
+    };
+    const group = (title) => {
+      const section = el('section', null, 'appSettingsGroup');
+      section.append(el('h3', title));
+      footer.append(section);
+      return section;
+    };
+
     // Size of what's on the virtual display, and whether it stays put.
+    const view = group(t('apps.group.view'));
     const fitPrefs = readFitPrefs();
     const changeFit = (next) => {
       writeFitPrefs({ ...readFitPrefs(), ...next });
@@ -458,147 +500,122 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       sizes.append(b);
     }
     sizeRow.append(sizes);
-    footer.append(sizeRow);
-    const lockLabel = el('label', null, 'appFollow');
-    const lockCheck = el('input');
-    lockCheck.type = 'checkbox';
-    lockCheck.checked = fitPrefs.lock;
-    lockCheck.onchange = () => changeFit({ lock: lockCheck.checked });
-    lockLabel.title = t('apps.lockSizeHint');
-    lockLabel.append(lockCheck, el('span', t('apps.lockSize')));
-    footer.append(lockLabel);
+    view.append(sizeRow);
+    option(view, {
+      id: 'lockSize', label: t('apps.lockSize'), hint: t('apps.lockSizeHint'),
+      checked: fitPrefs.lock, onChange: (lock) => changeFit({ lock }),
+    });
     // Magnifier next to the pointer in mouse mode.
-    const lensLabel = el('label', null, 'appFollow');
-    const lensCheck = el('input');
-    lensCheck.type = 'checkbox';
-    lensCheck.checked = mouseLensEnabled();
-    lensCheck.onchange = () => setMouseLensEnabled(lensCheck.checked);
-    lensLabel.title = t('lens.hint');
-    lensLabel.append(lensCheck, el('span', t('lens.setting')));
-    footer.append(lensLabel);
+    option(view, {
+      id: 'lens', label: t('lens.setting'), hint: t('lens.hint'),
+      checked: mouseLensEnabled(), onChange: setMouseLensEnabled,
+    });
+    // The rest is the Mac's side: not known before it has answered.
     if (running) {
-      const label = el('label', null, 'appFollow');
-      const check = el('input');
-      check.type = 'checkbox';
-      check.checked = Boolean(follow && follow === displayId());
-      check.onchange = () => act(null, async () => {
-        const result = await api('/api/windows/follow', 'POST', { enabled: check.checked, display: displayId(), fill: fill(), fontSteps: fontSteps() });
-        follow = result.follow ?? null;
-      }, false);
-      label.append(check, el('span', t('apps.follow')));
-      footer.append(label);
-    }
-    if (running && virtualId && virtualId === displayId()) {
-      const label = el('label', null, 'appFollow');
-      const check = el('input');
-      check.type = 'checkbox';
-      check.checked = autoMain;
-      check.onchange = () => act(null, async () => {
-        const result = await api('/api/main-display/auto', 'POST', { enabled: check.checked });
-        autoMain = Boolean(result.enabled);
-      }, false);
-      label.title = t('apps.autoMainHint');
-      label.append(check, el('span', t('apps.autoMain')));
-      footer.append(label);
-    }
-    if (running && blankHost) {
-      const label = el('label', null, 'appFollow');
-      const check = el('input');
-      check.type = 'checkbox';
-      check.checked = Boolean(blankHost.enabled);
-      check.onchange = () => act(null, async () => {
-        blankHost = await api('/api/host-blank', 'POST', { enabled: check.checked });
-      }, false);
-      label.title = t(blankHost.keyboard ? 'apps.blankHostHintKeyboard' : 'apps.blankHostHint');
-      label.append(check, el('span', t('apps.blankHost')));
-      footer.append(label);
-      if (blankHost.enabled) {
-        const picker = el('input');
-        picker.type = 'file';
-        picker.accept = 'image/*';
-        picker.hidden = true;
-        picker.onchange = () => {
-          const file = picker.files?.[0];
-          if (!file) return;
-          act(null, async () => {
-            const image = await pictureToJpegBase64(file);
-            blankHost = await api('/api/host-blank/picture', 'POST', { image });
-          }, false);
-        };
-        footer.append(picker, actionButton(t(blankHost.picture ? 'apps.blankPictureChange' : 'apps.blankPicturePick'), () => picker.click(), false, 'picture', true));
-        if (blankHost.picture) {
-          footer.append(actionButton(t('apps.blankPictureClear'), (b) => act(b, async () => {
-            blankHost = await api('/api/host-blank/picture', 'POST', { image: null });
-          }, false), false, 'black', true));
+      const mac = group(t('apps.group.mac'));
+      const follows = option(mac, {
+        id: 'follow', label: t('apps.follow'), hint: t('apps.followHint'),
+        checked: follow && follow === displayId(),
+        onChange: () => act(null, async () => {
+          const result = await api('/api/windows/follow', 'POST', { enabled: follows.checked, display: displayId(), fill: fill(), fontSteps: fontSteps() });
+          follow = result.follow ?? null;
+        }, false),
+      });
+      if (virtualId && virtualId === displayId()) {
+        option(mac, {
+          id: 'autoMain', label: t('apps.autoMain'), hint: t('apps.autoMainHint'), checked: autoMain,
+          onChange: (enabled) => act(null, async () => {
+            const result = await api('/api/main-display/auto', 'POST', { enabled });
+            autoMain = Boolean(result.enabled);
+          }, false),
+        });
+      }
+      if (blankHost) {
+        option(mac, {
+          id: 'blankHost', label: t('apps.blankHost'), checked: blankHost.enabled,
+          hint: t(blankHost.keyboard ? 'apps.blankHostHintKeyboard' : 'apps.blankHostHint'),
+          onChange: (enabled) => act(null, async () => {
+            blankHost = await api('/api/host-blank', 'POST', { enabled });
+          }, false),
+        });
+        if (blankHost.enabled) {
+          const picker = el('input');
+          picker.type = 'file';
+          picker.accept = 'image/*';
+          picker.hidden = true;
+          picker.onchange = () => {
+            const file = picker.files?.[0];
+            if (!file) return;
+            act(null, async () => {
+              const image = await pictureToJpegBase64(file);
+              blankHost = await api('/api/host-blank/picture', 'POST', { image });
+            }, false);
+          };
+          const buttons = el('div', null, 'appOptionButtons');
+          buttons.append(picker, actionButton(t(blankHost.picture ? 'apps.blankPictureChange' : 'apps.blankPicturePick'), () => picker.click(), false, 'picture', true));
+          if (blankHost.picture) {
+            buttons.append(actionButton(t('apps.blankPictureClear'), (b) => act(b, async () => {
+              blankHost = await api('/api/host-blank/picture', 'POST', { image: null });
+            }, false), false, 'black', true));
+          }
+          mac.append(buttons);
         }
       }
-    }
-    // This phone's clipboard and the Mac's follow each other (on by default).
-    if (running) {
-      const label = el('label', null, 'appFollow');
-      const check = el('input');
-      check.type = 'checkbox';
-      check.checked = clipboardSyncEnabled();
-      check.onchange = () => setClipboardSyncEnabled(check.checked);
-      label.title = t('apps.clipboardSyncHint');
-      label.append(check, el('span', t('apps.clipboardSync')));
-      footer.append(label);
-    }
-    // Keep the Mac's layout while this phone is in the background.
-    if (running && backgroundHold) {
-      const label = el('label', null, 'appFollow');
-      const check = el('input');
-      check.type = 'checkbox';
-      check.checked = Boolean(backgroundHold.enabled);
-      check.onchange = () => act(null, async () => {
-        backgroundHold = await api('/api/background-hold', 'POST', { enabled: check.checked });
-      }, false);
-      label.title = t('apps.backgroundHoldHint');
-      label.append(check, el('span', t('apps.backgroundHold')));
-      footer.append(label);
-      if (backgroundHold.enabled) {
-        const row = el('div', null, 'appTextSize');
-        row.append(el('span', t('apps.backgroundHoldFor')));
-        const select = el('select', null, 'menuSelect');
-        for (const minutes of backgroundHold.choices || [1, 3, 5, 10, 30]) {
-          const option = el('option', t('apps.backgroundHoldMinutes', { n: minutes }));
-          option.value = String(minutes);
-          option.selected = minutes === backgroundHold.minutes;
-          select.append(option);
+      const link = group(t('apps.group.link'));
+      // This phone's clipboard and the Mac's follow each other (on by default).
+      option(link, {
+        id: 'clipboard', label: t('apps.clipboardSync'), hint: t('apps.clipboardSyncHint'),
+        checked: clipboardSyncEnabled(), onChange: setClipboardSyncEnabled,
+      });
+      // Keep the Mac's layout while this phone is in the background.
+      if (backgroundHold) {
+        option(link, {
+          id: 'hold', label: t('apps.backgroundHold'), hint: t('apps.backgroundHoldHint'), checked: backgroundHold.enabled,
+          onChange: (enabled) => act(null, async () => {
+            backgroundHold = await api('/api/background-hold', 'POST', { enabled });
+          }, false),
+        });
+        if (backgroundHold.enabled) {
+          const row = el('div', null, 'appTextSize');
+          row.append(el('span', t('apps.backgroundHoldFor')));
+          const select = el('select', null, 'menuSelect');
+          select.setAttribute('aria-label', t('apps.backgroundHoldFor'));
+          for (const minutes of backgroundHold.choices || [1, 3, 5, 10, 30]) {
+            const option = el('option', t('apps.backgroundHoldMinutes', { n: minutes }));
+            option.value = String(minutes);
+            option.selected = minutes === backgroundHold.minutes;
+            select.append(option);
+          }
+          select.onchange = () => act(null, async () => {
+            backgroundHold = await api('/api/background-hold', 'POST', { minutes: Number(select.value) });
+          }, false);
+          row.append(select);
+          link.append(row);
         }
-        select.onchange = () => act(null, async () => {
-          backgroundHold = await api('/api/background-hold', 'POST', { minutes: Number(select.value) });
-        }, false);
-        row.append(select);
-        footer.append(row);
       }
     }
     // TailRemote Microphone, the Mac audio plug-in behind the remote microphone.
     if (mic?.bundled) {
+      const sound = group(t('mic.settingsLabel'));
       const row = el('div', null, 'appTextSize');
       const state = mic.needsUpdate ? 'mic.stateUpdate' : (mic.installed ? (mic.ready ? 'mic.stateOn' : 'mic.stateLoading') : 'mic.stateOff');
-      row.append(el('span', t('mic.settingsLabel') + ' · ' + t(state)));
+      row.append(el('span', t(state)));
       const install = !mic.installed || mic.needsUpdate;
       const button = actionButton(t(install ? 'mic.install' : 'mic.uninstall'), (b) => act(b, async () => {
         showToast?.(t('mic.passwordOnMac'), 8000);
         mic = await api(install ? '/api/mic/install' : '/api/mic/uninstall', 'POST');
       }, false), false, install ? 'mic' : 'close', true);
       row.append(button);
-      footer.append(row);
+      sound.append(row);
       if (mic.installed) {
-        const label = el('label', null, 'appFollow');
-        const check = el('input');
-        check.type = 'checkbox';
-        check.checked = mic.autoDefault !== false;
-        check.onchange = () => act(null, async () => {
-          mic = await api('/api/mic/auto-default', 'POST', { enabled: check.checked });
-        }, false);
-        label.title = t('mic.autoDefaultHint');
-        label.append(check, el('span', t('mic.autoDefault')));
-        footer.append(label);
+        option(sound, {
+          id: 'mic', label: t('mic.autoDefault'), hint: t('mic.autoDefaultHint'), checked: mic.autoDefault !== false,
+          onChange: (enabled) => act(null, async () => {
+            mic = await api('/api/mic/auto-default', 'POST', { enabled });
+          }, false),
+        });
       }
     }
-    if (!footer.childElementCount) footer.append(el('div', t('apps.empty'), 'appEmpty'));
   }
 
   let shownWindows = '';

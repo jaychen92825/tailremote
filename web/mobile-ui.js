@@ -1,7 +1,7 @@
 import { t } from './i18n.js';
 import { noteDismissTap } from './dismiss-tap.js';
 import { installHoldKey } from './hold-key.js';
-import { readShortcuts, shortcutIcon, shortcutLabel, shortcutName, shortcutRepeats, shortcutSlides } from './shortcuts.js';
+import { readShortcuts, shortcutIcon, shortcutLabel, shortcutName, shortcutRepeats, shortcutSlides, writeShortcuts } from './shortcuts.js';
 import { shortcutIconSvg } from './shortcut-settings.js';
 import { installDockLayout } from './dock-layout.js';
 import { installGestureCard } from './gesture-card.js';
@@ -110,6 +110,9 @@ export function installMobileUI({
     toolbar: $('toolbar'),
     showToast,
     t,
+    // Shortcuts dragged into another order: their list in Settings follows.
+    onOrder: (ids) => writeShortcuts(readShortcuts({ platform: getHost()?.platform })
+      .sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id))),
     // Same as a text-size change: forget the locked fit and fit again.
     onStripChange: () => globalThis.dispatchEvent?.(new Event('tailremote:fitprefs')),
   });
@@ -889,8 +892,8 @@ export function installMobileUI({
     // own button at the bottom.
     const groups = [
       { label: 'toolbar.group.view', ids: ['qualityButton', 'sound', 'pipButton'] },
-      { label: 'toolbar.group.input', ids: ['shortcutsButton', 'keyBarToggle', 'micButton', 'uploadButton', 'gestureButton'] },
-      { label: 'toolbar.group.mac', ids: ['widenButton', 'unlockButton', 'dockArrange'] },
+      { label: 'toolbar.group.input', ids: ['shortcutsButton', 'dockArrange', 'keyBarToggle', 'micButton', 'uploadButton', 'gestureButton'] },
+      { label: 'toolbar.group.mac', ids: ['widenButton', 'unlockButton'] },
       { label: '', ids: ['disconnectButton'], className: 'moreDanger' },
     ];
     const sections = [];

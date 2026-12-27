@@ -358,7 +358,7 @@ final class TailscaleShareCard {
     func update(state: HubState, lang: AppLanguage) {
         let httpsRequired = state.networkError?.contains("login.tailscale.com/admin/dns") == true
         let notInstalled = state.networkError == TSAccess.AccessError.notInstalled.errorDescription
-        let showAI = state.networkError.map { !AITroubleshoot.isSimpleTailscalePrerequisite($0) } ?? false
+        let showAI = state.networkError.map { !AITroubleshoot.isSimpleTailscalePrerequisite($0) && !LocalPort.isBusyMessage($0) } ?? false
 
         deviceNameLabel.stringValue = state.deviceName
         if let error = state.networkError {
@@ -373,7 +373,7 @@ final class TailscaleShareCard {
             } else if httpsRequired {
                 subtitleLabel.setPlainText(lang.t("tailscale.httpsRequired"), color: .systemOrange)
             } else {
-                let text = tunRequired ? lang.t("tailscale.tunRequired") : (showAI ? lang.t("ai.tailscaleFailed") : error)
+                let text = tunRequired ? lang.t("tailscale.tunRequired") : (showAI ? lang.t("ai.tailscaleFailed") : AppLanguage.shown(error))
                 subtitleLabel.setPlainText(text, color: .systemOrange)
             }
         } else if state.remoteURL != nil {

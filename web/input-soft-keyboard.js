@@ -437,8 +437,7 @@ export function installSoftKeyboard({
     });
   }
 
-  function flushText() {
-    const value = softKeyboard.value.replace(/^\u200b/, '');
+  function flushText(value = softKeyboard.value.replace(/^\u200b/, '')) {
     if (value) {
       const mods = latched.size ? modifiers() : 0;
       const shortcut = mods ? resolveSoftShortcut(value, mods) : null;
@@ -532,8 +531,21 @@ export function installSoftKeyboard({
     composing = true;
     compositionCancelled = false;
   });
+  // With Command, Control or Option waiting for its key, a letter is that key,
+  // also on a keyboard that composes (pinyin), where it would only start a
+  // word: the shortcut is sent and the word dropped.
+  function takeComposedShortcut(event) {
+    if (compositionCancelled || !latched.size || !(modifiers() & 14)) return;
+    const letter = (event.data || softKeyboard.value.replace(/^\u200b/, ''))[0] || '';
+    if (!/^[a-z]$/i.test(letter)) return;
+    flushText(letter);
+    cancelSoftKeyboard();
+  }
   softKeyboard.addEventListener('input', (event) => {
-    if (event.isComposing) return;
+    if (event.isComposing) {
+      takeComposedShortcut(event);
+      return;
+    }
     // A paste that came without a paste event (some keyboards).
     if (event.inputType === 'insertFromPaste') {
       const text = softKeyboard.value.replace(/^\u200b/, '');
