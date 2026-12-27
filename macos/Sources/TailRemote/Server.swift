@@ -17,6 +17,8 @@ struct HostRequest: Sendable {
     /// Paired phone id when the request came through the native P2P tunnel
     /// (then direct is true and directToken nil).
     let remotePeer: String?
+    /// That tunnel runs over Tailscale, because no direct path worked.
+    let remoteOverTailscale: Bool
 
     init(
         method: String,
@@ -28,7 +30,8 @@ struct HostRequest: Sendable {
         clientIP: String?,
         hostHeader: String?,
         query: [String: String] = [:],
-        remotePeer: String? = nil
+        remotePeer: String? = nil,
+        remoteOverTailscale: Bool = false
     ) {
         self.method = method
         self.path = path
@@ -40,6 +43,7 @@ struct HostRequest: Sendable {
         self.hostHeader = hostHeader
         self.query = query
         self.remotePeer = remotePeer
+        self.remoteOverTailscale = remoteOverTailscale
     }
 }
 
@@ -544,7 +548,8 @@ actor HostHTTPServer {
                     clientIP: clientIP,
                     hostHeader: nil,
                     query: request.query,
-                    remotePeer: request.phoneId
+                    remotePeer: request.phoneId,
+                    remoteOverTailscale: request.overTailscale
                 ))
             } catch {
                 return .error(error.localizedDescription, status: 400)

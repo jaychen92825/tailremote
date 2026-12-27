@@ -9,6 +9,8 @@ struct RemoteTunnelRequest: Sendable {
     let headers: [String: String]
     let body: Data
     let phoneId: String
+    /// No direct path worked and the phone's link runs over Tailscale.
+    var overTailscale = false
 }
 
 /// The data-only TailRTC session a paired phone opens through the signaling
@@ -97,8 +99,8 @@ final class RemoteControlSession {
         rtc = created
     }
 
-    /// Answers the phone's offer: public (STUN) candidate plus LAN candidates,
-    /// never Tailscale ones, so the path is the same with Tailscale on or off.
+    /// Answers the phone's offer: LAN candidates, a public (STUN) one, and
+    /// this Mac's Tailscale addresses held back for when neither works.
     func answer(offer: String) async throws -> String {
         guard let rtc, !closed else { throw MediaError("Session closed.") }
         let publicAddress = await RemoteSTUN.gatherPublicCandidate(rtc)
@@ -106,6 +108,7 @@ final class RemoteControlSession {
         remoteLog.info("control session \(shortID(self.phoneId), privacy: .public): public address \(publicAddress ?? "none (LAN only)", privacy: .public)")
         var hostIPs = RemoteConnect.lanAddresses()
         if hostIPs.isEmpty { hostIPs = ["0.0.0.0"] }
+        hostIPs += RemoteConnect.tailscaleAddresses()
         let (rc, sdp) = TailRTCSession.callOfferAPI(offerSDP: RemoteConnect.stripTailscaleCandidates(offer), hostIPs: hostIPs) { offerPtr, ips, count, buf, cap in
             tailrtc_handle_offer(rtc, offerPtr, ips, count, buf, cap)
         }
@@ -119,7 +122,7 @@ final class RemoteControlSession {
         }
         connectTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: timeout)
-        return sdp
+        return RemoteConnect.holdBackTailscale(sdp)
     }
 
     func close() {
@@ -195,7 +198,8 @@ final class RemoteControlSession {
             query: query,
             headers: req.headers,
             body: req.body,
-            phoneId: phoneId
+            phoneId: phoneId,
+            overTailscale: RemoteConnect.pathKind(selectedPeer) == "Tailscale"
         )
         let dispatch = self.dispatch
         Task { @MainActor [weak self] in

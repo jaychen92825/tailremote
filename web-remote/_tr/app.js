@@ -1,4 +1,4 @@
-import { $, connect, deviceKeyNotice, pair, pathInfo, readPairingLink, startBridge, store, tr } from './remote.js';
+import { $, askTailscalePage, connect, DIRECT_FIRST_MS, deviceKeyNotice, pair, pathInfo, readPairingLink, startBridge, store, tr } from './remote.js';
 import { closeOnOutsideTap, closeSheet, el, fillSteps, hidePath, macNote, menuItem, openSheet, sheetButtons, show, showMacs, showPath } from './home.js';
 import { DiagLog, copyText, label } from './diag.js';
 import { StaticCache } from './static-cache.js';
@@ -16,6 +16,7 @@ let diag = new DiagLog((d) => d.render($('diag')));
 // that a retry can't fix (no longer paired, an answer not signed by the Mac).
 const RETRY_WAITS_MS = [1000, 2000, 4000, 8000, 15000, 30000, 30000, 30000];
 let auto = null; // { mac, attempt, timer }
+let lastPath = ''; // the kind of path the last connection used
 
 function nextRetryWait(attempt) {
   return attempt < RETRY_WAITS_MS.length ? RETRY_WAITS_MS[attempt] : null;
@@ -26,7 +27,7 @@ function stopAuto() {
   auto = null;
 }
 
-function scheduleReconnect(mac) {
+function scheduleReconnect(mac, error = null) {
   if (!auto || auto.mac.macId !== mac.macId) auto = { mac, attempt: 0, timer: 0 };
   if (auto.timer) return;
   const wait = nextRetryWait(auto.attempt);
@@ -38,18 +39,20 @@ function scheduleReconnect(mac) {
     }
     stopAuto();
     showFailure(mac, tr('Check the network on this phone and that the Mac is awake.', '请检查手机的网络，并确认 Mac 没有睡眠。'),
-      tr(`${mac.name} can't be reached`, `连不上 ${mac.name}`));
+      { title: tr(`${mac.name} can't be reached`, `连不上 ${mac.name}`), error });
     return;
   }
   auto.attempt += 1;
   const seconds = Math.round(wait / 1000);
+  const other = tailscaleInstead(mac, error);
+  const next = seconds > 2
+    ? tr(`Trying ${mac.name} again in ${seconds} seconds.`, `${seconds} 秒后再次连接 ${mac.name}。`)
+    : tr(`Reconnecting to ${mac.name}…`, `正在重新连接 ${mac.name}…`);
   show({
     face: 'stuck',
     title: tr('Connection lost', '连接断开了'),
-    text: seconds > 2
-      ? tr(`Trying ${mac.name} again in ${seconds} seconds.`, `${seconds} 秒后再次连接 ${mac.name}。`)
-      : tr(`Reconnecting to ${mac.name}…`, `正在重新连接 ${mac.name}…`),
-    primary: { label: tr('Reconnect now', '立即重连'), run: reconnectNow },
+    text: other ? next + ' ' + other.hint : next,
+    primary: other || { label: tr('Reconnect now', '立即重连'), run: reconnectNow },
     secondary: { label: tr('Stop', '停止'), run: () => { stopAuto(); render(); } },
   });
   auto.timer = setTimeout(() => {
@@ -91,14 +94,35 @@ function showDetails() {
   if (!$('diag').open) $('diag').showModal();
 }
 
+/**
+ * The signaling server is out of reach, or the Mac isn't there: the Mac's own
+ * Tailscale page needs neither. A button and not a redirect, because it is
+ * another address, with its own unlock setup. Null when it can't help.
+ */
+function tailscaleInstead(mac, error) {
+  if (!error?.signaling || !mac.tailscale) return null;
+  return {
+    label: tr('Open over Tailscale', '用 Tailscale 打开'),
+    hint: tr('With Tailscale on, this phone can open the Mac without the server.', '手机开着 Tailscale 的话，不经过服务器也能打开这台 Mac。'),
+    run: () => {
+      stopAuto();
+      render();
+      location.assign(mac.tailscale);
+    },
+  };
+}
+
 /** Couldn't connect: what happened, what to do, and the steps one tap away. */
-function showFailure(mac, text, title = tr(`Couldn't connect to ${mac.name}`, `没连上 ${mac.name}`), again = null) {
+function showFailure(mac, text, { title = tr(`Couldn't connect to ${mac.name}`, `没连上 ${mac.name}`), again = null, error = null } = {}) {
+  const retry = again || { label: tr('Try again', '重试'), run: () => start(mac) };
+  const other = tailscaleInstead(mac, error);
   show({
     face: 'stuck',
     title,
-    text,
-    primary: again || { label: tr('Try again', '重试'), run: () => start(mac) },
-    secondary: { label: tr('Connection details', '连接详情'), run: showDetails },
+    text: other ? text + ' ' + other.hint : text,
+    primary: other || retry,
+    // The details are in the More menu as well.
+    secondary: other ? retry : { label: tr('Connection details', '连接详情'), run: showDetails },
     back: () => render(),
   });
 }
@@ -160,8 +184,8 @@ function pasteLink() {
   wrong.hidden = true;
   const go = el('button', 'primary', tr('Pair', '配对'));
   go.type = 'submit';
-  form.append(el('p', '', tr('On the P2P page of the TailRemote window on the Mac, click Copy Link and send it to this phone. It works once, for 5 minutes.',
-    '在 Mac 上 TailRemote 窗口的「P2P」页点「复制链接」，发到这台手机。链接只能用一次，5 分钟内有效。')), field, wrong, go);
+  form.append(el('p', '', tr('In the TailRemote window on the Mac, click Copy Link under P2P Access and send it to this phone. It works once, for 5 minutes.',
+    '在 Mac 的 TailRemote 窗口里，点「P2P 连接」里的「复制链接」，发到这台手机。链接只能用一次，5 分钟内有效。')), field, wrong, go);
   form.onsubmit = (event) => {
     event.preventDefault();
     const link = readPairingLink(field.value);
@@ -306,10 +330,13 @@ async function start(mac, { auto: automatic = false } = {}) {
     conn?.pc?.close();
   };
   try {
-    conn = await connect(mac, progress, log, { signal: attempt.signal });
+    // Back to a network where only Tailscale worked: don't wait as long again.
+    const directMs = automatic && lastPath === 'Tailscale' ? 1500 : DIRECT_FIRST_MS;
+    conn = await connect(mac, progress, log, { signal: attempt.signal, directMs });
     attempt.signal.throwIfAborted();
     stopBridge = await startBridge(conn.tunnel, log, { macId: mac.macId });
     const info = await pathInfo(conn.pc);
+    lastPath = info?.kind || '';
     attempt.signal.throwIfAborted();
     progress(tr('Opening the desktop…', '正在打开桌面…'), 4);
     // The connect screen stays up until the viewer page has really loaded in
@@ -322,7 +349,7 @@ async function start(mac, { auto: automatic = false } = {}) {
     show({ face: 'awake', lit: 1, title: mac.name });
     revealViewer();
     console.info('TailRemote remote path', info, 'setup ms', conn.setupMs);
-    store.putMac({ ...mac, lastConnected: Date.now() }).catch(() => {});
+    remember(live);
     watchConnection(live);
     watchFirstFrame(live, info, conn.setupMs, startedAt);
   } catch (error) {
@@ -333,14 +360,25 @@ async function start(mac, { auto: automatic = false } = {}) {
     resetViewer();
     if (automatic && !error.permanent && !deviceKeyNotice()) {
       diag.log('reconnect', 'failed', { error: error.message || String(error) });
-      scheduleReconnect(mac);
+      scheduleReconnect(mac, error);
       return;
     }
     stopAuto();
     const repair = Boolean(deviceKeyNotice()) || error.code === 'not-paired';
-    showFailure(mac, deviceKeyNotice() || error.message || String(error), undefined,
-      repair ? { label: tr('Pair again', '重新配对'), run: showGuide } : null);
+    showFailure(mac, deviceKeyNotice() || error.message || String(error),
+      { again: repair ? { label: tr('Pair again', '重新配对'), run: showGuide } : null, error });
   }
+}
+
+/** Keeps when this Mac was last reached, and its Tailscale page if it has one. */
+async function remember(session) {
+  const save = (more) => {
+    session.mac = { ...session.mac, ...more };
+    return store.putMac(session.mac).catch(() => {});
+  };
+  await save({ lastConnected: Date.now() });
+  const page = await askTailscalePage(session.tunnel);
+  if (live === session && page !== null && page !== (session.mac.tailscale || '')) await save({ tailscale: page });
 }
 
 // Drops: "failed" or "closed" right away; "disconnected" may come back by
@@ -572,8 +610,10 @@ async function runPairing(link) {
   } catch (error) {
     pairing = false;
     const expired = link.e && Date.now() / 1000 > link.e;
-    showFailure({ name }, error.message || String(error), tr(`Couldn't pair with ${name}`, `没能和 ${name} 配对`),
-      expired ? { label: tr('How to pair', '查看配对步骤'), run: showGuide } : { label: tr('Try again', '重试'), run: () => runPairing(link) });
+    showFailure({ name }, error.message || String(error), {
+      title: tr(`Couldn't pair with ${name}`, `没能和 ${name} 配对`),
+      again: expired ? { label: tr('How to pair', '查看配对步骤'), run: showGuide } : { label: tr('Try again', '重试'), run: () => runPairing(link) },
+    });
   }
 }
 

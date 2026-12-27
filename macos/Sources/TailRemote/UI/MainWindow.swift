@@ -14,10 +14,7 @@ final class HubViewController: NSViewController {
     )
 
     // Titlebar controls
-    let titlebarTabsContainer = ThemedView(style: .fill(.labelColor, alpha: 0.06))
-    var tailscaleTabBtn: ShareTabButton!
-    var directTabBtn: ShareTabButton!
-    var p2pTabBtn: ShareTabButton!
+    private let macNameLabel = HubTheme.makeLabel("", size: 13, weight: .semibold)
     let statusPill = ThemedView(pill: true)
     private let statusDot = HubTheme.makeDot(size: 7, color: .systemGreen)
     let statusLabel = HubTheme.makeLabel("", size: 12, weight: .semibold)
@@ -30,7 +27,11 @@ final class HubViewController: NSViewController {
     // Share section
     private let shareTitleLabel = HubTheme.makeLabel("", size: 12, weight: .semibold, color: .secondaryLabelColor)
     var permissionsBanner: PermissionsBanner!
+    /// The best way that is set up; the rest are in `otherWays`.
     let shareCard = HubTheme.makeCard(cornerRadius: 14, hasShadow: true)
+    private let shareCardContent = HubTheme.makeStack(orientation: .vertical, alignment: .width)
+    var otherWays: OtherWaysBox!
+    private var placedWays: [HubState.Way] = []
     let tailscaleCard = TailscaleShareCard()
     let directCard = DirectShareCard()
     let p2pCard = P2PShareCard()
@@ -103,21 +104,12 @@ final class HubViewController: NSViewController {
         titlebarContainer.addSubview(titlebarBar)
         rootView.addSubview(titlebarContainer)
 
-        tailscaleTabBtn = ShareTabButton(title: "Tailscale") { [weak self] in self?.model.shareTab = .tailscale }
-        directTabBtn = ShareTabButton(title: "LAN / VPN") { [weak self] in self?.model.shareTab = .direct }
-        p2pTabBtn = ShareTabButton(title: "P2P") { [weak self] in self?.model.shareTab = .p2p }
-        titlebarTabsContainer.layer?.cornerRadius = 8
-        titlebarTabsContainer.layer?.cornerCurve = .continuous
-        let tabsStack = HubTheme.makeStack([tailscaleTabBtn.control, directTabBtn.control, p2pTabBtn.control], orientation: .horizontal, alignment: .centerY, spacing: 2)
-        titlebarTabsContainer.addSubview(tabsStack)
-        tabsStack.pinEdges(to: titlebarTabsContainer, inset: 2)
-
         // Status pill
         let statusStack = HubTheme.makeStack([statusDot, statusLabel], orientation: .horizontal, alignment: .centerY, spacing: 6)
         statusPill.addSubview(statusStack)
         statusStack.pinEdges(to: statusPill, horizontal: 10, vertical: 5)
 
-        titlebarBar.addSubview(titlebarTabsContainer)
+        titlebarBar.addSubview(macNameLabel)
         titlebarBar.addSubview(statusPill)
 
         NSLayoutConstraint.activate([
@@ -131,10 +123,10 @@ final class HubViewController: NSViewController {
             titlebarBar.trailingAnchor.constraint(equalTo: titlebarContainer.trailingAnchor),
             titlebarBar.heightAnchor.constraint(equalToConstant: 36),
 
-            titlebarTabsContainer.centerXAnchor.constraint(equalTo: titlebarBar.centerXAnchor),
-            titlebarTabsContainer.centerYAnchor.constraint(equalTo: titlebarBar.centerYAnchor),
+            macNameLabel.centerXAnchor.constraint(equalTo: titlebarBar.centerXAnchor),
+            macNameLabel.centerYAnchor.constraint(equalTo: titlebarBar.centerYAnchor),
 
-            statusPill.leadingAnchor.constraint(greaterThanOrEqualTo: titlebarTabsContainer.trailingAnchor, constant: 8),
+            statusPill.leadingAnchor.constraint(greaterThanOrEqualTo: macNameLabel.trailingAnchor, constant: 8),
             statusPill.trailingAnchor.constraint(equalTo: titlebarBar.trailingAnchor, constant: -13),
             statusPill.centerYAnchor.constraint(equalTo: titlebarBar.centerYAnchor)
         ])
@@ -156,14 +148,14 @@ final class HubViewController: NSViewController {
 
         // Share section
         permissionsBanner = PermissionsBanner { [weak self] kind in self?.model.requestPermission(kind) }
-        let shareCardContent = HubTheme.makeStack([tailscaleCard.view, directCard.view, p2pCard.view], orientation: .vertical, alignment: .width, spacing: 0)
         shareCard.addSubview(shareCardContent)
         shareCardContent.pinEdges(to: shareCard, inset: 16)
+        otherWays = OtherWaysBox { [weak self] in self?.model.toggleOthers() }
 
         unlockBox.addSubview(unlockCard.view)
         unlockCard.view.pinEdges(to: unlockBox, inset: 16)
 
-        let shareSection = HubTheme.makeStack([shareTitleLabel, permissionsBanner.view, shareCard, unlockBox], orientation: .vertical, alignment: .width, spacing: 9)
+        let shareSection = HubTheme.makeStack([shareTitleLabel, permissionsBanner.view, shareCard, otherWays.view, unlockBox], orientation: .vertical, alignment: .width, spacing: 9)
         bodyStack.addArrangedSubview(shareSection)
 
         // Devices section
@@ -294,15 +286,11 @@ final class HubViewController: NSViewController {
         let lang = AppLanguage.shared
         let permissionsReady = state.screenRecording && state.accessibility
 
-        // Titlebar tabs & right controls
+        // Titlebar
+        macNameLabel.stringValue = state.deviceName
         let tsActive = state.remoteURL != nil && state.networkError == nil
         let dnActive = state.directEnabled && state.directError == nil
-        tailscaleTabBtn.update(selected: state.shareTab == .tailscale, active: tsActive)
-        directTabBtn.update(selected: state.shareTab == .direct, active: dnActive)
         let p2pActive = state.p2p.link == .online
-        p2pTabBtn.update(selected: state.shareTab == .p2p, active: p2pActive)
-        p2pTabBtn.control.isHidden = !state.p2p.available
-        titlebarTabsContainer.isHidden = !permissionsReady
 
         let online = tsActive || dnActive || p2pActive
         let ready = online && permissionsReady
@@ -322,20 +310,27 @@ final class HubViewController: NSViewController {
         shareTitleLabel.stringValue = lang.t("share.title")
         permissionsBanner.view.isHidden = permissionsReady
         shareCard.isHidden = !permissionsReady
+        otherWays.view.isHidden = !permissionsReady
         if !permissionsReady {
             directCard.closePortPopover()
             permissionsBanner.update(state: state, lang: lang)
         } else {
-            let tab = state.shareTab == .p2p && !state.p2p.available ? .tailscale : state.shareTab
-            tailscaleCard.view.isHidden = tab != .tailscale
-            directCard.view.isHidden = tab != .direct
-            p2pCard.view.isHidden = tab != .p2p
-            if tab != .direct { directCard.closePortPopover() }
-            switch tab {
-            case .tailscale: tailscaleCard.update(state: state, lang: lang)
-            case .direct: directCard.update(state: state, lang: lang)
-            case .p2p: p2pCard.update(state: state, lang: lang)
+            placeCards(state)
+            if state.mainWay != .direct && !state.othersShown { directCard.closePortPopover() }
+            for way in [state.mainWay] + (state.othersShown ? state.otherWays : []) {
+                switch way {
+                case .tailscale: tailscaleCard.update(state: state, lang: lang)
+                case .direct: directCard.update(state: state, lang: lang)
+                case .p2p: p2pCard.update(state: state, lang: lang)
+                }
             }
+            otherWays.update(names: state.otherWays.map { way in
+                switch way {
+                case .p2p: P2PShareCard.title
+                case .tailscale: "Tailscale"
+                case .direct: DirectShareCard.title
+                }
+            }, open: state.othersShown)
         }
         unlockBox.isHidden = !permissionsReady
         unlockCard.update(state: state)
@@ -399,6 +394,27 @@ final class HubViewController: NSViewController {
                                                        "登录这台 Mac 时自动打开 TailRemote，手机随时都能连上。")
 
         notifyDesiredHeight()
+    }
+
+    /// Puts the card of the main way on top and the others in their box.
+    private func placeCards(_ state: HubState) {
+        let ways = [state.mainWay] + state.otherWays
+        guard ways != placedWays else { return }
+        placedWays = ways
+        directCard.closePortPopover()
+        let cards = ways.map { way in
+            switch way {
+            case .p2p: p2pCard.view
+            case .tailscale: tailscaleCard.view
+            case .direct: directCard.view
+            }
+        }
+        for old in shareCardContent.arrangedSubviews {
+            shareCardContent.removeArrangedSubview(old)
+            old.removeFromSuperview()
+        }
+        otherWays.setCards(Array(cards.dropFirst()))
+        shareCardContent.addArrangedSubview(cards[0])
     }
 
     private func makeFooterHoverControl(hoverTint: NSColor, hoverAlpha: CGFloat) -> HubActionControl {

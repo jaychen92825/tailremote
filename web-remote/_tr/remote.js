@@ -75,20 +75,26 @@ function signalFailureText(e) {
   if (e.message === 'mac-offline' || e.serverCode === 'offline') return tr('The Mac isn\'t online. Check that it is awake and that its TailRemote menu shows remote access as Online.', 'Mac 不在线。请确认它没有睡眠，并且 TailRemote 菜单里的远程访问显示「在线」。');
   const stage = {
     'ws-open': tr('Could not open a WebSocket to the signaling server', '无法和信令服务器建立 WebSocket'),
-    'poll-open': tr('Could not reach the signaling server over HTTPS', '无法通过 HTTPS 连到信令服务器'),
+    'poll-open': tr('Can\'t reach the signaling server. Check this phone\'s network', '连不上信令服务器，请检查手机的网络'),
     challenge: tr('The signaling server did not send its challenge', '信令服务器没有发来 Challenge'),
     sign: tr('This browser could not sign with the device key', '浏览器无法用设备密钥签名'),
     ready: tr('The signaling server did not accept this phone', '信令服务器没有接受这台手机'),
+    answer: tr('The Mac did not answer', 'Mac 没有回应'),
   }[e.stage];
-  return (stage || tr('Signaling failed', '信令失败')) + (e.message ? ` (${e.message})` : '');
+  // What exactly went wrong is in the connection details.
+  if (stage) return stage + tr('.', '。');
+  return tr('Signaling failed', '信令失败') + (e.message ? ` (${e.message})` : '');
 }
+
+/** The phone and the Mac couldn't meet at the signaling server: another way in may still work. */
+const signalError = (e) => Object.assign(new Error(signalFailureText(e)), { signaling: true });
 
 /** Opens and authenticates signaling, with each step in the log. */
 async function joinMac(macId, key, log) {
   try {
     return await openSignal({ role: 'phone', macId, key, sign, log });
   } catch (e) {
-    throw new Error(signalFailureText(e));
+    throw signalError(e);
   }
 }
 
@@ -206,6 +212,70 @@ export function waitGathering(pc, ms, afterPublicMs = 250) {
   });
 }
 
+// How long the local network and the direct path get before Tailscale, and
+// how long each round may take in all.
+export const DIRECT_FIRST_MS = 5000;
+const DIRECT_LIMIT_MS = 15_000;
+const TAILSCALE_LIMIT_MS = 12_000;
+const HELD_BACK = 'a=x-tr-tailscale:';
+
+/**
+ * Splits the Mac's answer into what the browser gets now and the Mac's
+ * Tailscale addresses for later (RemoteConnect.holdBackTailscale marks them).
+ * A Mac without Tailscale, or from before this, sends none.
+ */
+export function heldBack(sdp) {
+  const later = [];
+  let section = -1;
+  let lines = sdp.split('\r\n').filter((line) => {
+    if (line.startsWith('m=')) section += 1;
+    if (!line.startsWith(HELD_BACK)) return true;
+    later.push({ candidate: 'candidate:' + line.slice(HELD_BACK.length), sdpMLineIndex: Math.max(section, 0) });
+    return false;
+  });
+  // Not the end of them: more may follow.
+  if (later.length) lines = lines.filter((line) => line !== 'a=end-of-candidates');
+  return { sdp: lines.join('\r\n'), later };
+}
+
+/**
+ * Waits for the channel to open. The local network and the direct path are
+ * tried from the start, at the same time; the addresses in `later` only after
+ * `directMs`, or as soon as the browser gives up on the first ones.
+ */
+export function openPath(pc, dc, later, { directMs = DIRECT_FIRST_MS, limitMs = DIRECT_LIMIT_MS, laterMs = TAILSCALE_LIMIT_MS, signal, onLater = () => {} } = {}) {
+  return new Promise((ok, bad) => {
+    if (dc.readyState === 'open') { ok(); return; }
+    let waiting = later.length > 0;
+    let limit = 0;
+    let head = 0;
+    const done = (error) => {
+      clearTimeout(limit);
+      clearTimeout(head);
+      if (error) bad(error); else ok();
+    };
+    const noPath = () => done(new Error(later.length
+      ? tr('Neither a direct path nor Tailscale reached the Mac. Check that Tailscale is on on this phone, or try another network.', '直连和 Tailscale 都没连上 Mac。请确认手机上的 Tailscale 已打开，或者换个网络再试。')
+      : tr('This network has no direct path to the Mac. Try switching between Wi-Fi and mobile data.', '当前网络到 Mac 没有直连路径。可以在 Wi-Fi 和移动数据之间切换后再试。')));
+    const addLater = () => {
+      waiting = false;
+      clearTimeout(head);
+      clearTimeout(limit);
+      limit = setTimeout(noPath, laterMs);
+      onLater();
+      for (const candidate of later) pc.addIceCandidate(candidate).catch(() => {});
+    };
+    limit = setTimeout(noPath, waiting ? directMs + laterMs : limitMs);
+    if (waiting) head = setTimeout(addLater, directMs);
+    signal?.addEventListener('abort', () => done(signal.reason), { once: true });
+    dc.onopen = () => done();
+    pc.addEventListener('iceconnectionstatechange', () => {
+      if (pc.iceConnectionState !== 'failed') return;
+      if (waiting) addLater(); else noPath();
+    });
+  });
+}
+
 /**
  * Opens the control session to a paired Mac. Resolves with the tunnel and
  * diagnostics once the DataChannel is open. The signaling socket is closed
@@ -213,7 +283,7 @@ export function waitGathering(pc, ms, afterPublicMs = 250) {
  * onStatus(text, step) gets the stage, 1 to 3. `signal` (an AbortSignal)
  * gives up: everything opened so far is closed and the call fails.
  */
-export async function connect(mac, onStatus = () => {}, log = () => {}, { signal } = {}) {
+export async function connect(mac, onStatus = () => {}, log = () => {}, { signal, directMs } = {}) {
   const t0 = performance.now();
   await preflight(log);
   const key = await phoneKey(log);
@@ -245,7 +315,8 @@ export async function connect(mac, onStatus = () => {}, log = () => {}, { signal
     const types = (pc.localDescription.sdp.match(/ typ (\w+)/g) || []).map((t) => t.slice(5));
     log('ice-gather', 'ok', { ms: Math.round(performance.now() - gatherStart),
       value: gathered.reason + '; ' + ['host', 'srflx', 'relay'].map((k) => `${k} ${types.filter((t) => t === k).length}`).join(', ') });
-    // Never offer Tailscale addresses: the remote path must work without it.
+    // This phone's Tailscale addresses stay out: the direct paths go first,
+    // and Tailscale starts from the Mac's address (heldBack).
     const offer = pc.localDescription.sdp.split('\r\n')
       .filter((l) => !(l.startsWith('a=candidate:') && isTailscaleIp(l.split(' ')[4])))
       .join('\r\n');
@@ -269,16 +340,13 @@ export async function connect(mac, onStatus = () => {}, log = () => {}, { signal
       // Someone may be in between: never retry this on its own.
       throw Object.assign(new Error(tr('The answer was not signed by your Mac. Not connecting.', '回复不是你的 Mac 签的，已停止连接。')), { permanent: true });
     }
-    await pc.setRemoteDescription({ type: 'answer', sdp: reply.sdp });
+    const { sdp, later } = heldBack(reply.sdp);
+    await pc.setRemoteDescription({ type: 'answer', sdp });
     onStatus(tr('Opening a direct connection…', '正在建立直连…'), 3);
-    await new Promise((ok, bad) => {
-      if (dc.readyState === 'open') return ok();
-      const noPath = () => new Error(tr('This network has no direct path to the Mac. Try switching between Wi-Fi and mobile data.', '当前网络到 Mac 没有直连路径。可以在 Wi-Fi 和移动数据之间切换后再试。'));
-      signal?.addEventListener('abort', () => bad(signal.reason), { once: true });
-      const timer = setTimeout(() => bad(noPath()), 15_000);
-      dc.onopen = () => { clearTimeout(timer); ok(); };
-      pc.addEventListener('iceconnectionstatechange', () => { if (pc.iceConnectionState === 'failed') { clearTimeout(timer); bad(noPath()); } });
-    });
+    await openPath(pc, dc, later, { directMs, signal, onLater: () => {
+      log('tailscale-path', 'info');
+      onStatus(tr('No direct path here. Trying Tailscale…', '这个网络直连不通，正在改走 Tailscale…'), 3);
+    } });
     log('dc-open', 'ok');
     signal?.removeEventListener('abort', giveUp);
     sig.close();
@@ -306,8 +374,27 @@ export async function connect(mac, onStatus = () => {}, log = () => {}, { signal
     if (!signal?.aborted) log('dc-open', 'failed', { error: error.message, wsState: sig.state() });
     sig.close();
     pc.close();
-    throw error;
+    throw error.stage && !signal?.aborted ? signalError(error) : error;
   }
+}
+
+/** A Mac's Tailscale page, if that is what the address is; '' otherwise. */
+export function tailscalePage(address) {
+  try {
+    const url = new URL(address);
+    return url.protocol === 'https:' && url.hostname.endsWith('.ts.net') ? url.origin + '/' : '';
+  } catch { return ''; }
+}
+
+/**
+ * Asks the connected Mac for its Tailscale page, the way in when the signaling
+ * server can't be reached. '' without Tailscale, null when it didn't say.
+ */
+export async function askTailscalePage(tunnel) {
+  try {
+    const r = await tunnel.request({ path: '/api/status' });
+    return r.status === 200 ? tailscalePage(JSON.parse(new TextDecoder().decode(r.body)).url) : null;
+  } catch { return null; }
 }
 
 /** Which path the selected candidate pair uses: LAN, Direct P2P, Relay or Tailscale. */

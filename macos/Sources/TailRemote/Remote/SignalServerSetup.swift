@@ -46,7 +46,7 @@ enum SignalServerSetup {
             : "运行 npx --yes wrangler@4 deployments list --name \(name)。提示不存在（code 10007）是正常的，继续。如果已经有了，先问我：是更新它，还是换一个名字。"
         let finish = update
             ? "告诉我更新好了。地址没有变，TailRemote 里不用改，手机也不用重新配对。"
-            : "把地址（https:// 开头）单独一行发给我，并告诉我：打开 TailRemote 窗口，选「P2P」，点「填写地址…」，粘贴进去。"
+            : "把地址（https:// 开头）单独一行发给我，并告诉我：打开 TailRemote 窗口，在「P2P 连接」里点「填写地址…」，粘贴进去。"
         return """
         \(goal)
 
@@ -79,7 +79,7 @@ enum SignalServerSetup {
             : "Run npx --yes wrangler@4 deployments list --name \(name). That it doesn't exist (code 10007) is expected: go on. If it does exist, ask me first whether to update it or to use another name."
         let finish = update
             ? "Tell me it is up to date. The address is the same, so nothing changes in TailRemote and my phones stay paired."
-            : "Give me the address (starting with https://) on a line of its own, and tell me to open the TailRemote window, choose P2P, click Enter Address… and paste it there."
+            : "Give me the address (starting with https://) on a line of its own, and tell me to open the TailRemote window, click Enter Address… under P2P Access and paste it there."
         return """
         \(goal)
 

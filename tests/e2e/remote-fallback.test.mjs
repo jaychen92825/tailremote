@@ -1,0 +1,150 @@
+// The phone page of remote access in a real browser: it uses a direct path
+// when there is one, falls back to the Mac's Tailscale address when there
+// isn't, and offers the Mac's Tailscale page when the signaling server is
+// gone. The Mac here is a second connection in the same page, which follows
+// RemoteControlSession.swift and RemoteConnect.swift.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { startServer } from '../../signaling/server.mjs';
+import { startChrome } from '../helpers/chrome.mjs';
+
+/** Runs in the page. `mac.direct` / `mac.tailscale`: which addresses work. */
+async function installMac() {
+  const { b64url, sha256B64, sign, verify } = await import('/_tr/crypto.js');
+  const { msg } = await import('/_tr/protocol.js');
+  const { T, frame, parseFrame } = await import('/_tr/tunnel.js');
+  const { store } = await import('/_tr/store.js');
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const id = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', raw))).slice(0, 22);
+  const mac = window.mac = { direct: true, tailscale: false, offers: [] };
+  const enc = new TextEncoder();
+  const text = [];
+  new MutationObserver(() => text.push(document.getElementById('status').textContent))
+    .observe(document.getElementById('status'), { childList: true, characterData: true, subtree: true });
+  mac.said = text;
+
+  const answer = async (sdp) => {
+    const pc = new RTCPeerConnection();
+    mac.pc = pc;
+    pc.ondatachannel = ({ channel }) => {
+      channel.binaryType = 'arraybuffer';
+      const paths = new Map();
+      channel.onmessage = ({ data }) => {
+        const f = parseFrame(data);
+        if (f.type === T.PING) channel.send(frame(T.PONG, 0));
+        if (f.type === T.REQ_HEAD) paths.set(f.id, JSON.parse(new TextDecoder().decode(f.payload)).p);
+        if (f.type !== T.REQ_END) return;
+        const status = paths.get(f.id).startsWith('/api/status');
+        const body = status ? JSON.stringify({ url: 'https://studio.tail1234.ts.net:7443' })
+          : '<!doctype html><title>viewer</title><video id="screen"></video>';
+        channel.send(frame(T.RES_HEAD, f.id, enc.encode(JSON.stringify({ s: 200, h: { 'content-type': status ? 'application/json' : 'text/html' } }))));
+        channel.send(frame(T.RES_BODY, f.id, enc.encode(body)));
+        channel.send(frame(T.RES_END, f.id));
+      };
+    };
+    // The phone has to do the reaching: this side doesn't know its addresses.
+    await pc.setRemoteDescription({ type: 'offer', sdp: sdp.split('\r\n').filter((l) => !l.startsWith('a=candidate:')).join('\r\n') });
+    await pc.setLocalDescription(await pc.createAnswer());
+    while (pc.iceGatheringState !== 'complete') await new Promise((r) => setTimeout(r, 20));
+    const own = pc.localDescription.sdp;
+    if (mac.direct) return own;
+    return own.split('\r\n').flatMap((line) => {
+      if (!line.startsWith('a=candidate:')) return [line];
+      const nowhere = 'a=candidate:9 1 udp 2122260223 192.0.2.1 50000 typ host generation 0';
+      return mac.tailscale ? [nowhere, line.replace('a=candidate:', 'a=x-tr-tailscale:')] : [nowhere];
+    }).join('\r\n');
+  };
+
+  const ws = new WebSocket(location.origin.replace('http', 'ws') + '/v1/ws');
+  const phones = new Map();
+  ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', role: 'mac', v: 1 }));
+  await new Promise((ready) => {
+    ws.onmessage = async ({ data }) => {
+      const m = JSON.parse(data);
+      if (m.t === 'challenge') ws.send(JSON.stringify({ t: 'auth', pub: b64url(raw), sig: await sign(pair.privateKey, 'tr-sig-v1|mac-auth|' + m.nonce) }));
+      if (m.t === 'ready') ready();
+      if (m.t === 'peer-joined') phones.set(m.peer, m);
+      if (m.t !== 'msg' || m.body.k !== 'offer') return;
+      const { nonce, ts, sdp, sig } = m.body;
+      const phone = phones.get(m.from);
+      const trusted = await verify(phone.pub, sig, msg.offer(id, phone.phoneId, nonce, ts, await sha256B64(sdp)));
+      mac.offers.push({ trusted, sdp });
+      const reply = await answer(sdp);
+      ws.send(JSON.stringify({ t: 'msg', to: m.from, body: { k: 'answer', nonce, sdp: reply,
+        sig: await sign(pair.privateKey, msg.answer(id, phone.phoneId, nonce, await sha256B64(reply))) } }));
+    };
+  });
+  await store.putMac({ macId: id, pub: b64url(raw), name: 'Studio', paired: Date.now() });
+  mac.stored = async () => (await store.listMacs())[0];
+}
+
+const connected = `document.getElementById('viewer').classList.contains('shown')`;
+const press = (id) => `document.getElementById('${id}').click()`;
+const label = (id) => `document.getElementById('${id}').hidden ? '' : document.getElementById('${id}').textContent`;
+
+test('direct first, then Tailscale, then the Tailscale page', { timeout: 90_000 }, async (t) => {
+  const server = await startServer({ port: 0, log: () => {} });
+  let up = true;
+  let page;
+  try {
+    page = await startChrome();
+    await page.send('Page.enable');
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await page.send('Page.navigate', { url: `http://127.0.0.1:${server.port}/_tr/` });
+    await page.wait(`document.readyState === 'complete' && document.getElementById('title').textContent !== ''`);
+    await page.evaluate(`(${installMac.toString()})()`);
+    const leave = async () => {
+      await page.evaluate(`document.getElementById('viewer').contentWindow.eval("parent.postMessage({ type: 'tr-disconnect' }, location.origin)")`);
+      await page.wait(`!(${connected}) && ${label('primary')} === 'Connect'`);
+      await page.evaluate('mac.pc.close(); mac.said.length = 0');
+    };
+    const shot = async (name) => {
+      if (!process.env.WEB_E2E_SHOTS) return;
+      const { data } = await page.send('Page.captureScreenshot', { format: 'png' });
+      await writeFile(`${process.env.WEB_E2E_SHOTS}/${name}.png`, Buffer.from(data, 'base64'));
+    };
+    // The page was drawn before it had a Mac.
+    await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { origin: location.origin, source: document.getElementById('viewer').contentWindow, data: { type: 'tr-disconnect' } }))`);
+    await page.wait(`${label('primary')} === 'Connect'`);
+
+    await t.test('a direct path is used without waiting, and Tailscale is left alone', async () => {
+      const started = Date.now();
+      await page.evaluate(press('primary'));
+      await page.wait(connected);
+      assert.ok(Date.now() - started < 4500, `took ${Date.now() - started} ms`);
+      assert.equal(await page.evaluate('mac.offers.at(-1).trusted'), true);
+      assert.equal(await page.evaluate(`mac.said.some((s) => /Tailscale/.test(s))`), false);
+    });
+
+    await t.test('the phone keeps the address of the Mac\'s Tailscale page', async () => {
+      await page.wait(`mac.stored().then((m) => m.tailscale === 'https://studio.tail1234.ts.net:7443/')`);
+      await leave();
+    });
+
+    await t.test('without a direct path the Mac\'s Tailscale address is added after five seconds', async () => {
+      await page.evaluate('mac.direct = false; mac.tailscale = true');
+      const started = Date.now();
+      await page.evaluate(press('primary'));
+      await page.wait(`mac.said.some((s) => /Trying Tailscale/.test(s))`);
+      await shot('phone-trying-tailscale');
+      await page.wait(connected);
+      const took = Date.now() - started;
+      assert.ok(took >= 5000 && took < 9000, `took ${took} ms`);
+      await leave();
+    });
+
+    await t.test('with the signaling server gone the page offers Tailscale instead', async () => {
+      await server.close();
+      up = false;
+      await page.evaluate(press('primary'));
+      await page.wait(`${label('primary')} === 'Open over Tailscale'`, 20_000);
+      assert.equal(await page.evaluate(label('secondary')), 'Try again');
+      await shot('phone-server-gone');
+    });
+  } finally {
+    await page?.close();
+    if (up) await server.close();
+  }
+});

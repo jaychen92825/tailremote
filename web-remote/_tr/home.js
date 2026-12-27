@@ -24,7 +24,7 @@ export function macDrawing(id) {
 export function pairingSteps() {
   return [
     tr('On the Mac, open the TailRemote window.', '在 Mac 上打开 TailRemote 窗口。'),
-    tr('Choose P2P at the top and turn it on.', '选上面的「P2P」，打开开关。'),
+    tr('Find P2P Access and turn it on. No code there? Click Pair a Phone.', '找到「P2P 连接」，打开开关。没看到二维码就点「配对新手机」。'),
     tr('Scan the code with this phone\'s camera, then click Allow on the Mac.', '用这台手机的相机扫码，然后在 Mac 上点「允许」。'),
   ];
 }
@@ -156,7 +156,7 @@ export function pathText(info) {
     LAN: tr('Direct, same network', '同一网络直连'),
     'Direct P2P': tr('Direct over the internet', '公网直连'),
     Relay: tr('Relayed', '经中转连接'),
-    Tailscale: tr('Direct over Tailscale', '经 Tailscale 直连'),
+    Tailscale: tr('Over Tailscale', '经 Tailscale 连接'),
   }[info.kind] || info.kind;
   return info.rttMs == null ? how : tr(`${how}, ${info.rttMs} ms`, `${how}，延迟 ${info.rttMs} ms`);
 }

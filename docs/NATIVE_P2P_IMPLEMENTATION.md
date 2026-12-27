@@ -218,15 +218,15 @@ success rates (Phase 5).
   - `RemoteControlSession` (data-only TailRTC session + HTTP tunnel framing,
     30 s connect timeout, send-queue backpressure).
   - `RemoteConnect` (pair-req / offer handling, signatures, nonce + clock
-    checks, max 4 sessions, revocation closes live sessions, strips Tailscale
-    candidates).
+    checks, max 4 sessions, revocation closes live sessions; Tailscale is
+    kept for last, see 2.5.11).
   - `HostHTTPServer.tunnelResponse` (auth context: `direct: true`,
     `remotePeer: <phone id>`, client id `p2p:<phone id>`); `/api/files/*`
     answers 501 over the tunnel for now.
   - `handleOffer`: remote viewers get LAN host IPs + STUN public candidate on
     the media session (`MediaTransportOfferOptions.publicCandidate`);
     TailRTCSession defers destroying the engine if closed mid-lookup.
-  - Main window, P2P page (a submenu of the menu bar icon before 2.5.9):
+  - Main window, P2P card (a submenu of the menu bar icon before 2.5.9):
     switch, Server, the pairing code, paired phones with their path (LAN /
     Direct P2P / Tailscale) and Remove; Allow/Deny prompt (Deny default) when
     a phone proves the pairing code.
@@ -256,10 +256,11 @@ success rates (Phase 5).
 ### Trying it before any public deployment
 
 Signaling can run on the Mac itself and be reached over Tailscale HTTPS just
-for the exchange; the data path still excludes Tailscale:
+for the exchange; the data path uses Tailscale only when nothing direct works
+(2.5.11):
 1. `node signaling/server.mjs` (Node 20+), and expose it with
    `tailscale serve --bg --https=8443 http://127.0.0.1:8787`.
-2. TailRemote window > P2P: turn it on and enter
+2. TailRemote window, P2P Access: turn it on and enter
    `wss://<mac>.<tailnet>.ts.net:8443` as the server.
 3. Scan the QR on the phone (Tailscale on, Wi-Fi off), Allow on the Mac, tap
    Connect. The badge shows the path (should read Direct P2P). Then turn
@@ -1146,6 +1147,44 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   pairing link can be pasted, for an app whose storage is apart from the
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
+
+### 2.5.11: one link that finds its own way; one page in the main window
+
+- Question: can one link try the ways in order? The address of the remote page
+  now does: the local network and a direct path at the same time (the browser
+  prefers the local one), and the Mac's Tailscale address when neither has
+  worked after 5 s, or as soon as the browser gives up on them. It stays one
+  page, so pairing, settings and unlock are the same on every path. The path
+  in use is shown as before.
+- How: the Mac puts its Tailscale address in its answer as
+  `a=x-tr-tailscale:` instead of `a=candidate:` (`holdBackTailscale`).
+  Browsers skip that line, so a page from before this works as it did;
+  the new page takes it out and adds it later (`heldBack`, `openPath` in
+  `_tr/remote.js`). The Mac's signature covers it. The phone's own Tailscale
+  address is still left out: the engine learns it from the first packet. The
+  media session gets the Mac's Tailscale address only when the control session
+  came over Tailscale. The Mac waits 30 s for a phone, the phone tries for at
+  most 17 s.
+- The signaling server sees the Mac's Tailscale address in the answer, as it
+  already did the LAN addresses.
+- After a connection over Tailscale, an automatic reconnect waits 1.5 s
+  instead of 5 before it adds Tailscale.
+- When the signaling server can't be reached there is nothing to fall back
+  within: the page then offers a button, Open over Tailscale, to the Mac's own
+  `https://….ts.net:7443`. A button, not a redirect: it is another address,
+  with its own settings and unlock setup. The phone asks the Mac for that
+  address while connected and only takes an https one under ts.net. Without
+  Tailscale there is no button and no mention of it.
+- Main window: one page instead of three. On top the best way that is set up:
+  P2P, else Tailscale, else LAN / VPN (also while Tailscale is broken and the
+  LAN link works). The others are below, under Other Ways to Connect, which is
+  open by itself while nothing is set up or P2P still needs its server, and
+  otherwise stays as the user left it. The Mac's name is the window's title.
+- Tests: `tests/remote-path-order.test.mjs`; `tests/e2e/remote-fallback.test.mjs`
+  (real browser, the Mac's side simulated; run by hand with `WEB_E2E_CHROME`);
+  `RemotePathOrderTests.swift`. Once by hand with the real engine and this
+  Mac's Tailscale address: added after 5.0 s, open 0.06 s later. Not tried
+  yet: a real phone on a network where the direct path fails.
 
 ### 2.5.10: a signaling server set up by the user's AI
 

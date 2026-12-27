@@ -555,7 +555,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard case .failure(let error) = result else { return }
             NSLog("TailRemote Direct Network: %@", error.localizedDescription)
             self.showMainWindow(refreshPeers: false)
-            self.hubModel?.shareTab = .direct
+            self.hubModel?.reveal(.direct)
         }
     }
 
@@ -639,7 +639,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// An address that was just entered is being tried.
     private var serverCheck: Task<Void, Never>?
 
-    /// For the P2P page of the main window (all but the code on show).
+    /// For the P2P card of the main window (all but the code on show).
     private func p2pState(_ remote: RemoteConnect) -> P2PState {
         var state = P2PState(available: true)
         if !RemoteSettings.enabled {
@@ -687,10 +687,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleRemoteAccess() {
         setRemoteAccess(!RemoteSettings.enabled)
-        // On, but nothing to connect to yet: the P2P page says what to do.
+        // On, but nothing to connect to yet: the P2P card says what to do.
         guard RemoteSettings.enabled, RemoteSettings.signalURL == nil else { return }
         showMainWindow(refreshPeers: true)
-        hubModel?.shareTab = .p2p
+        hubModel?.reveal(.p2p)
     }
 
     private func setRemoteAccess(_ on: Bool) {
@@ -792,10 +792,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         remote?.apply()
     }
 
-    /// The code is on the P2P page of the main window.
+    /// The code is on the P2P card of the main window.
     @objc private func pairRemotePhone() {
         showMainWindow(refreshPeers: true)
-        hubModel?.shareTab = .p2p
+        hubModel?.reveal(.p2p)
         hubModel?.startPairing()
     }
 

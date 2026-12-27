@@ -322,7 +322,7 @@ final class TailscaleShareCard {
         set { aiCopyButton.onClick = newValue }
     }
 
-    private let deviceNameLabel = HubTheme.makeLabel("", size: 15, weight: .semibold)
+    private let titleLabel = HubTheme.makeLabel("Tailscale", size: 15, weight: .semibold)
     private let subtitleLabel = InlineLinkLabel(size: 12.5)
     private let tailscaleActionButton = ModernButton(variant: .secondary, compact: true)
     private let aiCopyButton = ModernButton(variant: .secondary, compact: true, title: AppLanguage.shared.t("ai.copy"))
@@ -339,9 +339,8 @@ final class TailscaleShareCard {
             tone: .accent
         )
         view.translatesAutoresizingMaskIntoConstraints = false
-        deviceNameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let titleStack = HubTheme.makeStack([deviceNameLabel, subtitleLabel], orientation: .vertical, alignment: .leading, spacing: 2)
+        let titleStack = HubTheme.makeStack([titleLabel, subtitleLabel], orientation: .vertical, alignment: .leading, spacing: 2)
         let headerRow = HubTheme.makeStack([iconBadge.view, titleStack], orientation: .horizontal, alignment: .centerY, spacing: 12)
 
         aiCopyButton.isHidden = true
@@ -358,7 +357,6 @@ final class TailscaleShareCard {
         let notInstalled = state.networkError == TSAccess.AccessError.notInstalled.errorDescription
         let showAI = state.networkError.map { !AITroubleshoot.isSimpleTailscalePrerequisite($0) && !LocalPort.isBusyMessage($0) } ?? false
 
-        deviceNameLabel.stringValue = state.deviceName
         if let error = state.networkError {
             let tunRequired = error == TSAccess.AccessError.tunRequired.errorDescription
             if notInstalled, let downloadURL = URL(string: "https://tailscale.com/download/mac") {
@@ -408,6 +406,9 @@ final class TailscaleShareCard {
 
 @MainActor
 final class DirectShareCard: NSObject {
+    /// Not "Direct Network": P2P connects directly as well.
+    static var title: String { AppLanguage.tr("LAN / VPN", "局域网 / VPN") }
+
     let view = NSView()
     var onToggleEnabled: ((Bool) -> Void)?
     var onSelectAddress: ((String) -> Void)?
@@ -544,7 +545,7 @@ final class DirectShareCard: NSObject {
     }
 
     func update(state: HubState, lang: AppLanguage) {
-        titleLabel.stringValue = lang.t("direct.title")
+        titleLabel.stringValue = Self.title
         currentPort = state.directPort
         portLabel.stringValue = ":\(state.directPort)"
         portPill.customAccessibilityLabel = "\(lang.t("direct.portTitle")) :\(state.directPort)"

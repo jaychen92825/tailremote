@@ -219,9 +219,11 @@ extension HostController {
             let viewer: TSAccess.Node?
             if req.remotePeer != nil {
                 // Native P2P viewer: LAN candidates plus a STUN public one (added
-                // by the media session); never Tailscale addresses.
+                // by the media session). Tailscale addresses only when the
+                // phone's link already had to fall back to Tailscale.
                 let lan = RemoteConnect.lanAddresses()
-                hostIPs = lan.isEmpty ? ["0.0.0.0"] : lan
+                hostIPs = (lan.isEmpty ? ["0.0.0.0"] : lan)
+                    + (req.remoteOverTailscale ? RemoteConnect.tailscaleAddresses() : [])
                 viewer = nil
             } else if req.direct {
                 guard let hostIP = DirectNetwork.resolveHostIP(hostHeader: req.hostHeader, clientIP: req.clientIP) else {
@@ -242,7 +244,8 @@ extension HostController {
                 viewer = link.viewer
             }
             let result = try await media.answer(
-                sdp: req.remotePeer != nil ? RemoteConnect.stripTailscaleCandidates(parsed.sdp) : parsed.sdp,
+                sdp: req.remotePeer != nil && !req.remoteOverTailscale
+                    ? RemoteConnect.stripTailscaleCandidates(parsed.sdp) : parsed.sdp,
                 displayID: parsed.display, fps: parsed.fps,
                 maxBitrateMbps: parsed.maxBitrateMbps, showCursor: parsed.showCursor,
                 codec: parsed.codec, preferredCodec: parsed.preferredCodec, hdr: parsed.hdr, hevcLevel: parsed.hevcLevel,

@@ -261,54 +261,62 @@ private func makeSignalBarsView(isRelayed: Bool, latencyMs: Int?) -> CustomDrawV
 
 // MARK: - Pure-Swift Composite Hub Components
 
+/// "Other ways to connect": a line that opens the cards of the ways that
+/// aren't the main one.
 @MainActor
-struct ShareTabButton {
-    let control = HubActionControl()
-    let dot = HubTheme.makeDot(size: 6, color: .systemGreen)
-    private let label: NSTextField
+final class OtherWaysBox {
+    let view = HubTheme.makeCard(cornerRadius: 14, hasShadow: true)
+    let toggle = HubActionControl()
+    private let cards = HubTheme.makeStack(orientation: .vertical, alignment: .width, spacing: 16)
+    private let body = NSView()
+    private let titleLabel = HubTheme.makeLabel("", size: 13, weight: .semibold)
+    private let namesLabel = HubTheme.makeLabel("", size: 12, color: .secondaryLabelColor)
+    private let chevron = HubTheme.makeSymbolView("chevron.right", size: 11, weight: .semibold, tint: .secondaryLabelColor)
 
-    init(title: String, onSelect: @escaping () -> Void) {
-        self.label = HubTheme.makeLabel(title, size: 11.5, weight: .medium, color: .secondaryLabelColor)
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
-        control.wantsLayer = true
-        control.translatesAutoresizingMaskIntoConstraints = false
-        control.customAccessibilityRole = .radioButton
-        control.customAccessibilityLabel = title
-        control.customAccessibilityValue = 0
-        control.focusRingCornerRadius = 6
-        control.layer?.cornerRadius = 6
-        control.layer?.cornerCurve = .continuous
-        control.onClick = onSelect
+    init(onToggle: @escaping () -> Void) {
+        toggle.wantsLayer = true
+        toggle.translatesAutoresizingMaskIntoConstraints = false
+        toggle.customAccessibilityRole = .disclosureTriangle
+        toggle.focusRingCornerRadius = 14
+        toggle.layer?.cornerRadius = 14
+        toggle.layer?.cornerCurve = .continuous
+        toggle.tracksHover = true
+        toggle.hoverFill = (.labelColor, 0, 0.035)
+        toggle.onClick = onToggle
+        titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        chevron.pinSize(width: 14, height: 14)
+        let row = HubTheme.makeStack([titleLabel, HubTheme.makeSpacer(minWidth: 8, priority: .init(1)), namesLabel, chevron],
+                                     orientation: .horizontal, alignment: .centerY, spacing: 8)
+        toggle.addSubview(row)
+        row.pinEdges(to: toggle, horizontal: 16, vertical: 13)
 
-        let stack = HubTheme.makeStack([dot, label], orientation: .horizontal, alignment: .centerY, spacing: 5)
-        control.addSubview(stack)
-        stack.pinEdges(to: control, horizontal: 9, vertical: 4)
+        body.translatesAutoresizingMaskIntoConstraints = false
+        body.addSubview(cards)
+        cards.pinEdges(to: body, leading: 16, bottom: 16, trailing: 16)
+        let stack = HubTheme.makeStack([toggle, body], orientation: .vertical, alignment: .width)
+        view.addSubview(stack)
+        stack.pinEdges(to: view)
+    }
 
-        control.onAppearance = { ctrl, dark, _ in
-            guard let layer = ctrl.layer else { return }
-            if (ctrl.customAccessibilityValue as? Int) == 1 {
-                layer.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.controlBackgroundColor).cgColor
-                layer.borderWidth = dark ? 0.75 : 0
-                layer.borderColor = (dark ? NSColor.white.withAlphaComponent(0.10) : NSColor.clear).cgColor
-                layer.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.25 : 0.08).cgColor
-                layer.shadowRadius = 1.5
-                layer.shadowOffset = CGSize(width: 0, height: -0.5)
-                layer.shadowOpacity = 1
-            } else {
-                layer.backgroundColor = NSColor.clear.cgColor
-                layer.borderWidth = 0
-                layer.shadowOpacity = 0
-            }
+    func setCards(_ views: [NSView]) {
+        for old in cards.arrangedSubviews {
+            cards.removeArrangedSubview(old)
+            old.removeFromSuperview()
+        }
+        for card in views {
+            cards.addArrangedSubview(HubTheme.makeDivider(alpha: 0.45))
+            cards.addArrangedSubview(card)
         }
     }
 
-    func update(selected: Bool, active: Bool) {
-        control.customAccessibilityValue = selected ? 1 : 0
-        label.font = NSFont.systemFont(ofSize: 11.5, weight: selected ? .semibold : .medium)
-        label.textColor = selected ? .labelColor : .secondaryLabelColor
-        dot.style = active ? .fill(.systemGreen) : .fill(.secondaryLabelColor, alpha: 0.35)
-        control.refreshAppearance()
+    func update(names: [String], open: Bool) {
+        titleLabel.stringValue = AppLanguage.tr("Other Ways to Connect", "其他连接方式")
+        namesLabel.stringValue = names.joined(separator: AppLanguage.tr(", ", "、"))
+        namesLabel.isHidden = open
+        chevron.image = HubTheme.symbolImage(open ? "chevron.down" : "chevron.right", size: 11, weight: .semibold)
+        body.isHidden = !open
+        toggle.customAccessibilityLabel = titleLabel.stringValue
+        toggle.customAccessibilityValue = open ? 1 : 0
     }
 }
 

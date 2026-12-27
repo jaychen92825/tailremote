@@ -32,12 +32,46 @@ struct HubState: Equatable {
     let selectedDirectAddress: String
     let directError: String?
     let directCopied: Bool
-    let shareTab: HubViewModel.ShareTab
     let aiCopiedTarget: AICopyTarget?
     let updaterState: AppUpdater.State
     let appVersion: String
     var p2p = P2PState()
     var unlock = PhoneUnlockState()
+    /// Whether the user opened or closed the other ways to connect; nil until then.
+    var othersChoice: Bool?
+
+    /// A way for a phone to reach this Mac.
+    enum Way: CaseIterable {
+        case p2p, tailscale, direct
+    }
+
+    /// The one the window shows first: the best that is set up. P2P picks
+    /// among the local network, a direct path and Tailscale by itself, so it
+    /// goes before the single ones.
+    var mainWay: Way {
+        switch p2p.link {
+        case .connecting, .online, .waiting:
+            if p2p.available { return .p2p }
+        case .off, .noServer:
+            break
+        }
+        switch networkError {
+        case nil, TSAccess.AccessError.reconnecting.errorDescription: return .tailscale
+        case TSAccess.AccessError.notInstalled.errorDescription: return .direct
+        // Tailscale is there but doesn't work: a link that does goes first,
+        // without one its card says what to fix.
+        default: return directEnabled && directError == nil ? .direct : .tailscale
+        }
+    }
+
+    var otherWays: [Way] {
+        Way.allCases.filter { $0 != mainWay && ($0 != .p2p || p2p.available) }
+    }
+
+    /// Open by itself while nothing is set up, or P2P is only half set up.
+    var othersShown: Bool {
+        othersChoice ?? (p2p.link == .noServer || (mainWay == .direct && !directEnabled))
+    }
 
     static func activeDirectIP(
         enabled: Bool,
@@ -217,22 +251,23 @@ final class HubViewModel {
     /// When "Pair a Phone" was clicked, until a phone was paired or it was
     /// cancelled. The first phone needs no click: the page shows its code.
     private var pairingSince: Date?
-    var shareTab: ShareTab = UserDefaults.standard.string(forKey: "ShareTab").flatMap(ShareTab.init) ?? .tailscale {
-        didSet {
-            #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
-            if !UITestHarness.isEnabled(CommandLine.arguments) {
-                UserDefaults.standard.set(shareTab.rawValue, forKey: "ShareTab")
-            }
-            #else
-            UserDefaults.standard.set(shareTab.rawValue, forKey: "ShareTab")
-            #endif
-            guard shareTab != oldValue else { return }
-            performBatch {
-                notifyChange()
-                if oldValue == .p2p { pairingSince = nil }
-                refreshP2P()
-            }
-        }
+    var othersChoice = UserDefaults.standard.object(forKey: "OtherWaysShown") as? Bool {
+        didSet { if othersChoice != oldValue { notifyChange() } }
+    }
+
+    /// The user opened or closed the other ways to connect: remembered.
+    func toggleOthers() {
+        let shown = !makeState().othersShown
+        othersChoice = shown
+        #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
+        if UITestHarness.isEnabled(CommandLine.arguments) { return }
+        #endif
+        UserDefaults.standard.set(shown, forKey: "OtherWaysShown")
+    }
+
+    /// Makes sure this way is on show, for now.
+    func reveal(_ way: HubState.Way) {
+        if makeState().mainWay != way { othersChoice = true }
     }
 
     private var directInFlight = false
@@ -243,10 +278,6 @@ final class HubViewModel {
     private var aiCopyResetWork: DispatchWorkItem?
     private var pairingCopyResetWork: DispatchWorkItem?
     private var promptCopyResetWork: DispatchWorkItem?
-
-    enum ShareTab: String {
-        case tailscale, direct, p2p
-    }
 
     var directShareURL: String? {
         HubState.activeDirectIP(
@@ -321,12 +352,12 @@ final class HubViewModel {
             selectedDirectAddress: selectedDirectAddress,
             directError: directError,
             directCopied: directCopied,
-            shareTab: shareTab,
             aiCopiedTarget: aiCopiedTarget,
             updaterState: updater.state,
             appVersion: updater.currentVersion,
             p2p: p2p,
-            unlock: unlock
+            unlock: unlock,
+            othersChoice: othersChoice
         )
     }
 
@@ -396,7 +427,7 @@ final class HubViewModel {
         guard let hooks = p2pHooks else { return }
         var next = hooks.state()
         if let since = pairingSince, next.phones.contains(where: { $0.paired > since }) { pairingSince = nil }
-        if next.link == .online, shareTab == .p2p, windowVisible, next.phones.isEmpty || pairingSince != nil {
+        if next.link == .online, windowVisible, next.phones.isEmpty || pairingSince != nil {
             next.pairingLink = hooks.pairingLink()
         }
         next.copied = p2p.copied && next.pairingLink == p2p.pairingLink
@@ -407,6 +438,8 @@ final class HubViewModel {
     func setP2PEnabled(_ enabled: Bool) {
         p2pHooks?.setEnabled(enabled)
         refreshP2P()
+        // Its card may have just moved to the other ways: keep it in sight.
+        reveal(.p2p)
     }
 
     func startPairing() {

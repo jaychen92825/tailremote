@@ -1,7 +1,7 @@
 import AppKit
 
 // The two cards of the main window that are about phones: pairing one for P2P
-// access (no Tailscale), and letting one unlock this Mac.
+// access (works without Tailscale), and letting one unlock this Mac.
 
 // MARK: - State
 
@@ -101,6 +101,8 @@ private func replaceRows(in stack: NSStackView, with rows: [PhoneRow]) {
 
 @MainActor
 final class P2PShareCard: NSObject {
+    static var title: String { AppLanguage.tr("P2P Access", "P2P 连接") }
+
     let view = NSView()
     var onToggleEnabled: ((Bool) -> Void)?
     var onSetServer: (() -> Void)?
@@ -228,7 +230,7 @@ final class P2PShareCard: NSObject {
         let languageChanged = renderedLanguage != state.languageCode
         renderedLanguage = state.languageCode
 
-        titleLabel.stringValue = AppLanguage.tr("P2P Access", "P2P 连接")
+        titleLabel.stringValue = Self.title
         serverLabel.stringValue = AppLanguage.tr("Server", "服务器")
         serverPill.toolTip = p2p.server ?? AppLanguage.tr("Signaling server", "信令服务器")
         serverPill.isEnabled = !p2p.checkingServer
@@ -254,7 +256,10 @@ final class P2PShareCard: NSObject {
             subtitleLabel.textColor = .systemOrange
             subtitleLabel.toolTip = error
         case .online:
-            subtitleLabel.stringValue = AppLanguage.tr("Ready. Your phone can connect from any network", "已就绪，手机在任何网络都能连")
+            // What the phone tries, in this order.
+            subtitleLabel.stringValue = state.remoteURL != nil && state.networkError == nil
+                ? AppLanguage.tr("Ready: local network, direct, then Tailscale", "已就绪，依次走局域网、公网直连、Tailscale")
+                : AppLanguage.tr("Ready: local network or a direct path", "已就绪，自动走局域网或公网直连")
         }
 
         if p2p.checkingServer {

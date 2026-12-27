@@ -291,14 +291,36 @@ final class RemoteConnect {
             .map(\.address)
     }
 
+    /// This Mac's own Tailscale addresses (IPv4); empty while Tailscale is off.
+    static func tailscaleAddresses() -> [String] {
+        DirectNetwork.interfaces()
+            .filter { $0.name.hasPrefix("utun") && isTailscale($0.address) }
+            .map(\.address)
+    }
+
+    /// Turns the Tailscale candidates of an answer into lines browsers skip.
+    /// The phone page tries the local network and the direct path first and
+    /// adds these only when neither works in time (remote.js, heldBack). They
+    /// stay inside the answer, so the Mac's signature covers them; a page from
+    /// before this ignores them.
+    static func holdBackTailscale(_ sdp: String) -> String {
+        let candidate = "a=candidate:"
+        return sdp.components(separatedBy: "\r\n").map { line in
+            guard line.hasPrefix(candidate) else { return line }
+            let fields = line.split(separator: " ")
+            guard fields.count > 4, isTailscale(String(fields[4])) else { return line }
+            return "a=x-tr-tailscale:" + line.dropFirst(candidate.count)
+        }.joined(separator: "\r\n")
+    }
+
     static func isTailscale(_ ip: String) -> Bool {
         let parts = ip.split(separator: ".").compactMap { Int($0) }
         if parts.count == 4 { return parts[0] == 100 && (64...127).contains(parts[1]) }
         return ip.lowercased().hasPrefix("fd7a:115c:a1e0")
     }
 
-    /// Removes the phone's Tailscale candidates from an offer, so a remote
-    /// session never runs over Tailscale even when the phone has it on.
+    /// Removes the phone's Tailscale candidates from an offer, so the Mac
+    /// doesn't start on Tailscale while a direct path is still being tried.
     static func stripTailscaleCandidates(_ sdp: String) -> String {
         let lines = sdp.components(separatedBy: "\r\n")
         let kept = lines.filter { line in

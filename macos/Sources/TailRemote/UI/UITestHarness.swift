@@ -21,6 +21,7 @@ enum UITestHarness {
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
         checkPhones(model, vc)
+        checkWays(model, vc)
         model.performBatch {
             model.deviceName = "MacBook Pro"
             model.screenRecording = true
@@ -38,26 +39,46 @@ enum UITestHarness {
         let devices: [PhoneUnlockState.Device] = [
             .init(id: "a", name: "iPhone 17 Pro", approved: true), .init(id: "b", name: "Pixel 10", approved: false),
         ]
-        let shots: [(String, HubViewModel.ShareTab, P2PState, PhoneUnlockState)] = [
-            ("tailscale", .tailscale, .init(available: true), .init()),
-            ("p2p-off", .p2p, .init(available: true), .init()),
-            ("p2p-no-server", .p2p, .init(available: true, link: .noServer, canDeployServer: true), .init()),
-            ("p2p-prompt-copied", .p2p, .init(available: true, link: .noServer, canDeployServer: true, promptCopied: true), .init()),
-            ("p2p-checking", .p2p, .init(available: true, link: .noServer, checkingServer: true, canDeployServer: true), .init()),
-            ("p2p-no-server-no-files", .p2p, .init(available: true, link: .noServer), .init()),
-            ("p2p-first-code", .p2p, .init(available: true, link: .online, pairingLink: link), .init(on: true)),
-            ("p2p-phones", .p2p, .init(available: true, link: .online, phones: phones), .init(on: true, devices: devices)),
-            ("p2p-second-code", .p2p, .init(available: true, link: .online, phones: phones, pairingLink: link), .init(on: true, devices: devices)),
-            ("p2p-offline", .p2p, .init(available: true, link: .waiting(error: "timeout"), phones: phones), .init(on: true, devices: [devices[0]])),
+        let noTailscale = TSAccess.AccessError.notInstalled.errorDescription
+        struct Shot {
+            var name: String
+            var p2p = P2PState(available: true)
+            var unlock = PhoneUnlockState()
+            /// What the user did to the other ways to connect, if anything.
+            var others: Bool?
+            var tailscale: String?
+            var lan = false
+        }
+        let shots: [Shot] = [
+            .init(name: "tailscale"),
+            .init(name: "tailscale-others", others: true, lan: true),
+            .init(name: "tailscale-broken", tailscale: "Connect to Tailscale."),
+            .init(name: "lan", tailscale: noTailscale, lan: true),
+            .init(name: "nothing-yet", tailscale: noTailscale),
+            .init(name: "p2p-no-server", p2p: .init(available: true, link: .noServer, canDeployServer: true)),
+            .init(name: "p2p-prompt-copied", p2p: .init(available: true, link: .noServer, canDeployServer: true, promptCopied: true)),
+            .init(name: "p2p-checking", p2p: .init(available: true, link: .noServer, checkingServer: true, canDeployServer: true)),
+            .init(name: "p2p-no-server-no-files", p2p: .init(available: true, link: .noServer)),
+            .init(name: "p2p-first-code", p2p: .init(available: true, link: .online, pairingLink: link), unlock: .init(on: true)),
+            .init(name: "p2p-only", p2p: .init(available: true, link: .online, phones: phones), tailscale: noTailscale),
+            .init(name: "p2p-phones", p2p: .init(available: true, link: .online, phones: phones), unlock: .init(on: true, devices: devices)),
+            .init(name: "p2p-others", p2p: .init(available: true, link: .online, phones: phones), others: true, lan: true),
+            .init(name: "p2p-second-code", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link), unlock: .init(on: true, devices: devices)),
+            .init(name: "p2p-offline", p2p: .init(available: true, link: .waiting(error: "timeout"), phones: phones), unlock: .init(on: true, devices: [devices[0]])),
         ]
         for (code, dark) in [("zh-Hans", false), ("en", true)] {
             AppLanguage.shared.overrideCode = code
             win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            for (name, tab, p2p, unlock) in shots {
+            for shot in shots {
                 model.performBatch {
-                    model.shareTab = tab
-                    model.p2p = p2p
-                    model.unlock = unlock
+                    model.p2p = shot.p2p
+                    model.unlock = shot.unlock
+                    model.othersChoice = shot.others
+                    model.networkError = shot.tailscale
+                    model.remoteURL = shot.tailscale == nil ? "https://smoke-mac.ts.net:7443" : nil
+                    model.directEnabled = shot.lan
+                    model.directToken = shot.lan ? "ABCD2345" : ""
+                    model.directInterfaces = makeIfaces()
                 }
                 vc.render(model.makeState(), force: true)
                 win.setContentSize(NSSize(width: HubTheme.windowWidth, height: vc.naturalContentHeight()))
@@ -66,7 +87,7 @@ enum UITestHarness {
                 win.displayIfNeeded()
                 guard let view = win.contentView?.superview, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { fail("snapshot") }
                 view.cacheDisplay(in: view.bounds, to: rep)
-                let file = folder.appending(path: "\(code)-\(name).png")
+                let file = folder.appending(path: "\(code)-\(shot.name).png")
                 try? rep.representation(using: .png, properties: [:])?.write(to: file)
                 log("[ui-snapshot] \(file.lastPathComponent) \(Int(view.bounds.height)) pt")
             }
@@ -74,8 +95,45 @@ enum UITestHarness {
         exit(0)
     }
 
-    /// The P2P page: the first phone's code shows by itself, another one's
-    /// only when asked for, and none on a page or in a window nobody sees.
+    private static func onShow(_ view: NSView) -> Bool { !view.isHiddenOrHasHiddenAncestor && view.superview != nil }
+
+    /// Which way to connect comes first, and what is left to the others.
+    private static func checkWays(_ model: HubViewModel, _ vc: HubViewController) {
+        let set = { (p2p: P2PState.Link, tailscale: String?, lan: Bool) in
+            model.performBatch {
+                model.p2p = .init(available: true, link: p2p)
+                model.networkError = tailscale
+                model.remoteURL = tailscale == nil ? "https://smoke-mac.ts.net:7443" : nil
+                model.directEnabled = lan
+            }
+            return model.makeState()
+        }
+        let none = TSAccess.AccessError.notInstalled.errorDescription
+        let kept = (model.p2p, model.networkError, model.remoteURL, model.directEnabled, model.othersChoice)
+        model.othersChoice = nil
+        check(set(.online, nil, true).mainWay == .p2p, "ways-p2p-before-tailscale")
+        check(onShow(vc.p2pCard.view) && !onShow(vc.tailscaleCard.view) && !onShow(vc.directCard.view), "ways-others-closed")
+        check(set(.waiting(error: "x"), none, true).mainWay == .p2p, "ways-p2p-set-up-but-offline")
+        check(set(.off, nil, true).mainWay == .tailscale, "ways-tailscale-before-lan")
+        check(set(.off, "Connect to Tailscale.", false).mainWay == .tailscale, "ways-tailscale-says-what-to-fix")
+        check(set(.off, "Connect to Tailscale.", true).mainWay == .direct, "ways-lan-while-tailscale-is-down")
+        check(set(.off, TSAccess.AccessError.reconnecting.errorDescription, true).mainWay == .tailscale, "ways-no-jump-on-a-short-drop")
+        check(set(.off, none, true).mainWay == .direct && !onShow(vc.p2pCard.view), "ways-lan-only")
+        check(set(.off, none, false).othersShown && onShow(vc.p2pCard.view), "ways-all-open-while-nothing-is-set-up")
+        check(set(.noServer, nil, false).mainWay == .tailscale && onShow(vc.p2pCard.view), "ways-half-set-up-p2p-in-sight")
+        _ = set(.off, nil, false)
+        check(!onShow(vc.directCard.view) && vc.otherWays.toggle.accessibilityPerformPress(), "ways-open")
+        check(onShow(vc.directCard.view) && onShow(vc.p2pCard.view), "ways-opened")
+        check(vc.otherWays.toggle.accessibilityPerformPress() && !onShow(vc.directCard.view), "ways-closed-again")
+        model.reveal(.direct)
+        check(onShow(vc.directCard.view), "ways-reveal")
+        model.performBatch {
+            (model.p2p, model.networkError, model.remoteURL, model.directEnabled, model.othersChoice) = kept
+        }
+    }
+
+    /// The P2P card: the first phone's code shows by itself, another one's
+    /// only when asked for, and none in a window nobody sees.
     private static func checkPhones(_ model: HubViewModel, _ vc: HubViewController) {
         // Asking about unlocking reads the real state again: put this back after.
         let ready = {
@@ -103,9 +161,8 @@ enum UITestHarness {
             serverPrompt: { prompts += 1; return nil }
         )
         model.windowVisible = true
-        check(!vc.p2pTabBtn.control.isHidden, "phones-tab")
-        check(vc.p2pTabBtn.control.accessibilityPerformPress(), "phones-tab-press")
-        check(!vc.p2pCard.view.isHidden && vc.p2pCard.enableSwitch.state == .off, "phones-off")
+        model.reveal(.p2p)
+        check(onShow(vc.p2pCard.view) && vc.p2pCard.enableSwitch.state == .off, "phones-off")
 
         vc.p2pCard.enableSwitch.performClick(nil)
         check(vc.p2pCard.enableSwitch.state == .on && !vc.p2pCard.serverRow.isHidden, "phones-on-without-a-server")
@@ -133,10 +190,12 @@ enum UITestHarness {
         model.windowVisible = false
         check(model.p2p.pairingLink == nil, "phones-no-code-in-a-closed-window")
         model.windowVisible = true
-        model.shareTab = .tailscale
-        check(model.p2p.pairingLink == nil, "phones-no-code-on-another-page")
-        model.shareTab = .p2p
         check(model.p2p.pairingLink != nil, "phones-code-again")
+        model.othersChoice = nil
+        vc.p2pCard.enableSwitch.performClick(nil)
+        check(model.makeState().mainWay == .tailscale && onShow(vc.p2pCard.view), "phones-switched-off-stays-in-sight")
+        vc.p2pCard.enableSwitch.performClick(nil)
+        check(model.makeState().mainWay == .p2p && vc.p2pCard.enableSwitch.state == .on, "phones-back-on-top")
 
         state.phones = [.init(id: "one", name: "One", paired: Date(timeIntervalSinceNow: -60), lastSeen: nil, path: nil)]
         model.refreshP2P()
@@ -158,7 +217,7 @@ enum UITestHarness {
         model.askToSwitchPhoneUnlock = nil
         model.windowVisible = false
         model.p2p = .init()
-        model.shareTab = .tailscale
+        model.othersChoice = nil
         ready()
     }
 
@@ -336,9 +395,10 @@ enum UITestHarness {
         check(vc.permissionsBanner.view.isHidden && !vc.shareCard.isHidden, "smoke-share")
         check(!vc.peersCard.isHidden && vc.emptyCard.isHidden, "smoke-peers")
 
-        check(vc.directTabBtn.control.accessibilityPerformPress(), "smoke-tab-direct")
+        model.othersChoice = false
+        check(!onShow(vc.directCard.view) && vc.otherWays.toggle.accessibilityPerformPress(), "smoke-others-open")
         win.layoutIfNeeded()
-        check(model.shareTab == .direct && !vc.directCard.view.isHidden, "smoke-tab-direct-state")
+        check(onShow(vc.directCard.view) && onShow(vc.tailscaleCard.view), "smoke-others-opened")
 
         check(vc.directCard.portPill.accessibilityPerformPress(), "smoke-popover-open")
         pump(0.02)
@@ -368,11 +428,12 @@ enum UITestHarness {
         pump(0.02)
         check(vc.directCard.portPill.accessibilityPerformPress(), "smoke-disabled-popover-close")
 
-        check(vc.tailscaleTabBtn.control.accessibilityPerformPress(), "smoke-tab-ts")
+        check(vc.otherWays.toggle.accessibilityPerformPress(), "smoke-others-close")
         win.layoutIfNeeded()
-        check(model.shareTab == .tailscale && !vc.tailscaleCard.view.isHidden, "smoke-tab-ts-state")
+        check(!onShow(vc.directCard.view) && onShow(vc.tailscaleCard.view), "smoke-others-closed")
 
         checkPhones(model, vc)
+        checkWays(model, vc)
 
         let prevConnections = model.connections
         model.connections = 1
@@ -538,10 +599,8 @@ enum UITestHarness {
                 if !ready { popoverOpen = false }
             case 3:
                 if isOpen && model.screenRecording && model.accessibility {
-                    let toTailscale = (nextRand(&state) & 1) == 0
-                    let btn = toTailscale ? vc.tailscaleTabBtn.control : vc.directTabBtn.control
-                    _ = btn.accessibilityPerformPress()
-                    if toTailscale { popoverOpen = false }
+                    _ = vc.otherWays.toggle.accessibilityPerformPress()
+                    if !onShow(vc.directCard.view) { popoverOpen = false }
                 }
             case 4:
                 let on = (nextRand(&state) & 1) == 1
@@ -554,7 +613,7 @@ enum UITestHarness {
                     model.directError = hasErr ? "Port in use" : nil
                 }
             case 5:
-                if isOpen && model.screenRecording && model.accessibility && model.shareTab == .direct {
+                if isOpen && model.screenRecording && model.accessibility && onShow(vc.directCard.view) {
                     vc.directCard.togglePortPopover()
                     popoverOpen.toggle()
                 }
