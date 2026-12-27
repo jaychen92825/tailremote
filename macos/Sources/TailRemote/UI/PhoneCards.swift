@@ -27,6 +27,15 @@ struct P2PState: Equatable {
     /// The link in the QR code; nil while no code is on show.
     var pairingLink: String?
     var copied = false
+    /// The signaling server in use, as shown to the user.
+    var server: String?
+    /// An address was entered and is being tried.
+    var checkingServer = false
+    /// The app brings the server's files, so an AI agent can deploy one.
+    var canDeployServer = false
+    /// The server in use is one it can bring up to date.
+    var canUpdateServer = false
+    var promptCopied = false
 
     var enabled: Bool { link != .off }
 }
@@ -95,6 +104,8 @@ final class P2PShareCard: NSObject {
     let view = NSView()
     var onToggleEnabled: ((Bool) -> Void)?
     var onSetServer: (() -> Void)?
+    var onCopyPrompt: (() -> Void)?
+    var onCopyUpdatePrompt: (() -> Void)?
     var onPair: (() -> Void)?
     var onHideCode: (() -> Void)?
     var onCopyLink: (() -> Void)?
@@ -111,7 +122,11 @@ final class P2PShareCard: NSObject {
     let enableSwitch = NSSwitch()
 
     private let body = HubTheme.makeStack(orientation: .vertical, alignment: .width, spacing: 14)
-    let serverButton = ModernButton(variant: .primary)
+    let serverButton = ModernButton(variant: .secondary)
+    let promptButton = ModernButton(variant: .primary, leadingSymbol: "doc.on.doc")
+    private let serverHint = HubTheme.makeLabel("", size: 12.5, color: .secondaryLabelColor, singleLine: false)
+    private let serverSteps = (0..<3).map { _ in HubTheme.makeLabel("", size: 13, singleLine: false) }
+    private let serverStepsStack: NSStackView
     let codeRow: NSStackView
     private let stepOne = HubTheme.makeLabel("", size: 13, singleLine: false)
     private let stepTwo = HubTheme.makeLabel("", size: 13, singleLine: false)
@@ -123,18 +138,13 @@ final class P2PShareCard: NSObject {
     private let phonesStack = HubTheme.makeStack(orientation: .vertical, alignment: .width, spacing: 10)
     let pairButton = ModernButton(variant: .secondary, leadingSymbol: "qrcode")
     private let pairRow: NSStackView
-    private let serverRow: NSStackView
+    let serverRow: NSStackView
     private var renderedPhones: [P2PState.Phone]?
     private var isOn = false
     private var renderedLanguage: String?
 
     override init() {
-        let numbered = [stepOne, stepTwo].enumerated().map { index, label in
-            let number = HubTheme.makeLabel("\(index + 1)", size: 13, weight: .semibold, color: .secondaryLabelColor)
-            number.setContentHuggingPriority(.required, for: .horizontal)
-            number.setContentCompressionResistancePriority(.required, for: .horizontal)
-            return HubTheme.makeStack([number, label], orientation: .horizontal, alignment: .firstBaseline, spacing: 8)
-        }
+        let numbered = Self.numbered([stepOne, stepTwo])
         let steps = HubTheme.makeStack(numbered, orientation: .vertical, alignment: .leading, spacing: 8)
         let buttons = HubTheme.makeStack([copyButton, hideButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
         let left = HubTheme.makeStack([steps, buttons, codeNote], orientation: .vertical, alignment: .leading, spacing: 14)
@@ -149,7 +159,18 @@ final class P2PShareCard: NSObject {
             orientation: .horizontal, alignment: .centerY, spacing: 0
         )
         pairRow = HubTheme.makeStack([pairButton, HubTheme.makeSpacer(priority: .init(1))], orientation: .horizontal, alignment: .centerY)
-        serverRow = HubTheme.makeStack([serverButton, HubTheme.makeSpacer(priority: .init(1))], orientation: .horizontal, alignment: .centerY)
+        let numberedServerSteps = Self.numbered(serverSteps)
+        serverStepsStack = HubTheme.makeStack(numberedServerSteps, orientation: .vertical, alignment: .leading, spacing: 8)
+        let serverButtons = HubTheme.makeStack([promptButton, serverButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
+        serverRow = HubTheme.makeStack([serverHint, serverStepsStack, serverButtons], orientation: .vertical, alignment: .leading, spacing: 14)
+        for stack in [serverStepsStack, serverRow] { stack.setHuggingPriority(.required, for: .vertical) }
+        // Below the labels' own resistance, or a second line is cut off.
+        for stack in numberedServerSteps { stack.setHuggingPriority(.init(700), for: .vertical) }
+        let bodyWidth = HubTheme.windowWidth - 2 * (18 + 16)
+        for (label, width) in [(serverHint, bodyWidth)] + serverSteps.map({ ($0, bodyWidth - 20) }) {
+            label.preferredMaxLayoutWidth = width
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
         super.init()
         view.translatesAutoresizingMaskIntoConstraints = false
 
@@ -162,7 +183,7 @@ final class P2PShareCard: NSObject {
         serverLabel.pinEdges(to: serverPill, horizontal: 7, vertical: 2)
         serverPill.hoverLabel = serverLabel
         serverPill.hoverFill = (.labelColor, 0.06, 0.11)
-        serverPill.onClick = { [weak self] in self?.onSetServer?() }
+        serverPill.onClick = { [weak self] in self?.showServerMenu() }
 
         enableSwitch.controlSize = .small
         enableSwitch.translatesAutoresizingMaskIntoConstraints = false
@@ -170,6 +191,7 @@ final class P2PShareCard: NSObject {
         enableSwitch.action = #selector(switchToggled(_:))
 
         serverButton.onClick = { [weak self] in self?.onSetServer?() }
+        promptButton.onClick = { [weak self] in self?.onCopyPrompt?() }
         pairButton.onClick = { [weak self] in self?.onPair?() }
         hideButton.onClick = { [weak self] in self?.onHideCode?() }
         copyButton.onClick = { [weak self] in self?.onCopyLink?() }
@@ -189,14 +211,27 @@ final class P2PShareCard: NSObject {
         root.pinEdges(to: view)
     }
 
+    /// Labels as numbered steps, one under the other.
+    private static func numbered(_ labels: [NSTextField]) -> [NSStackView] {
+        labels.enumerated().map { index, label in
+            let number = HubTheme.makeLabel("\(index + 1)", size: 13, weight: .semibold, color: .secondaryLabelColor)
+            number.setContentHuggingPriority(.required, for: .horizontal)
+            number.setContentCompressionResistancePriority(.required, for: .horizontal)
+            return HubTheme.makeStack([number, label], orientation: .horizontal, alignment: .firstBaseline, spacing: 8)
+        }
+    }
+
     func update(state: HubState, lang: AppLanguage) {
         let p2p = state.p2p
+        server = p2p.server
+        canUpdateServer = p2p.canUpdateServer
         let languageChanged = renderedLanguage != state.languageCode
         renderedLanguage = state.languageCode
 
         titleLabel.stringValue = AppLanguage.tr("P2P Access", "P2P 连接")
         serverLabel.stringValue = AppLanguage.tr("Server", "服务器")
-        serverPill.toolTip = AppLanguage.tr("Change the signaling server", "更改信令服务器")
+        serverPill.toolTip = p2p.server ?? AppLanguage.tr("Signaling server", "信令服务器")
+        serverPill.isEnabled = !p2p.checkingServer
         serverPill.isHidden = !p2p.enabled || p2p.link == .noServer
         badge.configure(symbol: "iphone.radiowaves.left.and.right", tone: p2p.enabled ? .accent : .muted)
         isOn = p2p.enabled
@@ -210,7 +245,7 @@ final class P2PShareCard: NSObject {
             subtitleLabel.stringValue = AppLanguage.tr("Reach this Mac from any network, without Tailscale",
                                                        "手机在任何网络都能连，不用装 Tailscale")
         case .noServer:
-            subtitleLabel.stringValue = AppLanguage.tr("Add your signaling server first", "先填信令服务器的地址")
+            subtitleLabel.stringValue = AppLanguage.tr("One step left: set up a signaling server", "还差一步：设置信令服务器")
             subtitleLabel.textColor = .systemOrange
         case .connecting:
             subtitleLabel.stringValue = AppLanguage.tr("Connecting to the signaling server…", "正在连接信令服务器…")
@@ -222,8 +257,34 @@ final class P2PShareCard: NSObject {
             subtitleLabel.stringValue = AppLanguage.tr("Ready. Your phone can connect from any network", "已就绪，手机在任何网络都能连")
         }
 
+        if p2p.checkingServer {
+            subtitleLabel.stringValue = AppLanguage.tr("Checking the server…", "正在检查服务器…")
+            subtitleLabel.textColor = .secondaryLabelColor
+            subtitleLabel.toolTip = nil
+        }
+
         serverRow.isHidden = p2p.link != .noServer
-        serverButton.configure(title: AppLanguage.tr("Set Server…", "填写服务器地址…"))
+        if p2p.link == .noServer {
+            serverHint.stringValue = p2p.canDeployServer
+                ? AppLanguage.tr("It helps your phone and this Mac find each other. Your AI can put one on your own Cloudflare account; the free plan is enough.",
+                                 "它帮手机和这台 Mac 找到彼此。让 AI 帮你装到自己的 Cloudflare 账号里，免费版就够用。")
+                : AppLanguage.tr("It helps your phone and this Mac find each other. Enter the address of one you run or trust.",
+                                 "它帮手机和这台 Mac 找到彼此。请填你自己运行或信任的服务器地址。")
+            serverSteps[0].stringValue = AppLanguage.tr("Paste the prompt to Claude Code, Codex or another AI that can run commands on this Mac",
+                                                        "把提示词粘贴给这台 Mac 上的 Claude Code 或 Codex")
+            serverSteps[1].stringValue = AppLanguage.tr("Sign in to Cloudflare when it opens the browser", "它打开浏览器后，登录你的 Cloudflare")
+            serverSteps[2].stringValue = AppLanguage.tr("Enter the address it gives you here", "把它给你的地址填到这里")
+            serverStepsStack.isHidden = !p2p.canDeployServer
+            promptButton.isHidden = !p2p.canDeployServer
+            promptButton.variant = p2p.promptCopied ? .success : .primary
+            let copy = AppLanguage.tr("Copy AI Prompt", "复制 AI 提示词")
+            let copied = AppLanguage.tr("Copied", "已复制")
+            promptButton.setStableWidth(forTitles: [copy, copied], leadingSymbols: ["doc.on.doc", "checkmark"])
+            promptButton.configure(title: p2p.promptCopied ? copied : copy, leadingSymbol: p2p.promptCopied ? "checkmark" : "doc.on.doc")
+            serverButton.variant = p2p.canDeployServer ? .secondary : .primary
+            serverButton.configure(title: AppLanguage.tr("Enter Address…", "填写地址…"))
+            serverButton.isEnabled = !p2p.checkingServer
+        }
 
         codeRow.isHidden = p2p.pairingLink == nil
         qrBadge.update(url: p2p.pairingLink)
@@ -263,9 +324,36 @@ final class P2PShareCard: NSObject {
         body.isHidden = serverRow.isHidden && codeRow.isHidden && phones.isEmpty
     }
 
+    private var server: String?
+    private var canUpdateServer = false
+
+    /// The server in use, and what can be done about it.
+    private func showServerMenu() {
+        let menu = makeServerMenu()
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: serverPill.isFlipped ? serverPill.bounds.maxY + 4 : -4), in: serverPill)
+    }
+
+    func makeServerMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if let server {
+            menu.addItem(withTitle: server, action: nil, keyEquivalent: "").isEnabled = false
+            menu.addItem(.separator())
+        }
+        menu.addItem(withTitle: AppLanguage.tr("Change Address…", "更改地址…"), action: #selector(changeServer), keyEquivalent: "").target = self
+        if canUpdateServer {
+            menu.addItem(withTitle: AppLanguage.tr("Copy AI Prompt to Update It", "复制更新用的 AI 提示词"),
+                         action: #selector(copyUpdatePrompt), keyEquivalent: "").target = self
+        }
+        return menu
+    }
+
+    @objc private func changeServer() { onSetServer?() }
+    @objc private func copyUpdatePrompt() { onCopyUpdatePrompt?() }
+
     @objc private func switchToggled(_ sender: NSSwitch) {
         let wanted = sender.state == .on
-        // Stays as it was if the question about the server is cancelled.
+        // Moves once the setting really changed.
         sender.state = isOn ? .on : .off
         onToggleEnabled?(wanted)
     }

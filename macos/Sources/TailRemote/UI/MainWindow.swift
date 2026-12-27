@@ -258,6 +258,8 @@ final class HubViewController: NSViewController {
 
         p2pCard.onToggleEnabled = { [weak self] in self?.model.setP2PEnabled($0) }
         p2pCard.onSetServer = { [weak self] in self?.model.p2pHooks?.setServer() }
+        p2pCard.onCopyPrompt = { [weak self] in self?.model.copyServerPrompt() }
+        p2pCard.onCopyUpdatePrompt = { [weak self] in self?.model.p2pHooks?.copyUpdatePrompt() }
         p2pCard.onPair = { [weak self] in self?.model.startPairing() }
         p2pCard.onHideCode = { [weak self] in self?.model.stopPairing() }
         p2pCard.onCopyLink = { [weak self] in self?.model.copyPairingLink() }

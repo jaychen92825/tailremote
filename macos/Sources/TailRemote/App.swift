@@ -524,6 +524,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var items: [NSMenuItem] = []
         if let remote {
             var title = Self.tr("P2P Access", "P2P 连接")
+            if RemoteSettings.enabled, RemoteSettings.signalURL == nil { title += Self.tr(" (needs a server)", "（还没设置服务器）") }
             if case .waiting = remote.signalingState { title += Self.tr(" (offline, trying again)", "（离线，正在重试）") }
             items.append(makeSwitchItem(title, on: RemoteSettings.enabled, action: #selector(toggleRemoteAccess)))
         }
@@ -635,6 +636,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Remote access (native P2P)
 
+    /// An address that was just entered is being tried.
+    private var serverCheck: Task<Void, Never>?
+
     /// For the P2P page of the main window (all but the code on show).
     private func p2pState(_ remote: RemoteConnect) -> P2PState {
         var state = P2PState(available: true)
@@ -649,6 +653,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .waiting(_, let error): state.link = .waiting(error: error)
             }
         }
+        let server = RemoteSettings.signalURL
+        state.server = server.flatMap { url in url.host.map { $0 + (url.port.map { ":\($0)" } ?? "") } }
+        state.checkingServer = serverCheck != nil
+        state.canDeployServer = SignalServerSetup.folder != nil
+        state.canUpdateServer = state.canDeployServer && SignalServerSetup.workerName(of: server) != nil
         state.phones = remote.devices.devices.map { device in
             let session = remote.activeSessions.first { $0.phoneId == device.id && $0.connected }
             let path = session.map { RemoteConnect.pathKind($0.selectedPeer) }
@@ -671,46 +680,114 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     text: Self.tr("It is disconnected and can no longer reach this Mac over P2P. To use it again, pair it with a new code.",
                                   "它会立刻断开，不能再用 P2P 连这台 Mac。以后想再用，要重新扫码配对。"),
                     remove: { remote.removeDevice(id: phone.id) })
-            })
+            },
+            serverPrompt: { Self.serverPrompt(updating: nil) },
+            copyUpdatePrompt: { [weak self] in self?.copyServerUpdatePrompt() })
     }
 
-    @objc private func toggleRemoteAccess() { setRemoteAccess(!RemoteSettings.enabled) }
+    @objc private func toggleRemoteAccess() {
+        setRemoteAccess(!RemoteSettings.enabled)
+        // On, but nothing to connect to yet: the P2P page says what to do.
+        guard RemoteSettings.enabled, RemoteSettings.signalURL == nil else { return }
+        showMainWindow(refreshPeers: true)
+        hubModel?.shareTab = .p2p
+    }
 
     private func setRemoteAccess(_ on: Bool) {
-        if on && RemoteSettings.signalURL == nil {
-            setRemoteSignalServer()
-            guard RemoteSettings.signalURL != nil else { return }
-        }
         RemoteSettings.enabled = on
         remote?.apply()
     }
 
-    @objc private func setRemoteSignalServer() {
-        NSApp.activate(ignoringOtherApps: true)
+    private static func serverPrompt(updating worker: String?) -> String? {
+        SignalServerSetup.folder.map {
+            SignalServerSetup.prompt(folder: $0.path, updating: worker, chinese: AppLanguage.shared.resolvedCode.hasPrefix("zh"))
+        }
+    }
+
+    private func copyServerUpdatePrompt() {
+        guard let worker = SignalServerSetup.workerName(of: RemoteSettings.signalURL),
+              let prompt = Self.serverPrompt(updating: worker) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(prompt, forType: .string)
         let alert = NSAlert()
-        alert.messageText = Self.tr("Signaling server for remote access", "远程访问用的信令服务器")
+        alert.messageText = Self.tr("Prompt copied", "提示词已复制")
         alert.informativeText = Self.tr(
-            "The address of a TailRemote signaling service you run or trust, such as wss://signal.example.com. It only helps the phone and this Mac find each other; video and control go directly between them.",
-            "填你自己运行或信任的 TailRemote 信令服务地址，例如 wss://signal.example.com。它只负责让手机和这台 Mac 找到彼此，画面和操作直接在两者之间传。")
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        field.stringValue = RemoteSettings.signalURL?.absoluteString ?? ""
-        field.placeholderString = "wss://signal.example.com"
+            "Paste it to an AI that can run commands on this Mac, such as Claude Code or Codex. It brings the server up to this version of TailRemote. The address stays the same, and your phones stay paired.",
+            "粘贴给能在这台 Mac 上运行命令的 AI，比如 Claude Code 或 Codex。它会把服务器更新到和这个 TailRemote 一样的版本，地址不变，手机不用重新配对。")
+        NonModalAlert.present(alert, tag: "signal-update-prompt")
+    }
+
+    /// Asks for the address, tries it, and only then uses it. `typed` is what
+    /// was entered before, when that has to be corrected.
+    private func setRemoteSignalServer(_ typed: String? = nil) {
+        guard serverCheck == nil else { return }
+        NonModalAlert.close(tag: "signal-check")
+        NSApp.activate(ignoringOtherApps: true)
+        let current = RemoteSettings.signalURL
+        let alert = NSAlert()
+        alert.messageText = Self.tr("Signaling server address", "信令服务器地址")
+        alert.informativeText = Self.tr(
+            "The address your AI gave you, or that of a TailRemote signaling server you run or trust. It only helps the phone and this Mac find each other; video and control don't go through it.",
+            "填 AI 给你的地址，或你自己运行、信任的 TailRemote 信令服务器。它只帮手机和这台 Mac 找到彼此，画面和操作不经过它。")
+            + (current == nil ? "" : "\n\n" + Self.tr(
+                "With another address, phones have to be paired and set up for unlocking again.",
+                "换成别的地址后，手机要重新扫码配对，手机解锁也要重新设置。"))
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 24))
+        field.stringValue = typed ?? current?.absoluteString ?? ""
+        field.placeholderString = "https://tailremote-signal.example.workers.dev"
         alert.accessoryView = field
+        alert.window.initialFirstResponder = field
         alert.addButton(withTitle: Self.tr("Save", "保存"))
         alert.addButton(withTitle: Self.tr("Cancel", "取消"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty {
-            RemoteSettings.signalURL = nil
-        } else if let url = RemoteSettings.validatedSignalURL(text) {
-            RemoteSettings.signalURL = url
-        } else {
+        guard !text.isEmpty else { return useSignalServer(nil) }
+        // A bare host name is what people copy, too.
+        guard let url = RemoteSettings.validatedSignalURL(text.contains("://") ? text : "https://" + text) else {
             let bad = NSAlert()
             bad.messageText = Self.tr("That address can't be used", "这个地址不能用")
-            bad.informativeText = Self.tr("Use wss:// (or ws:// only for localhost).", "请用 wss://（ws:// 只能用于 localhost）。")
+            bad.informativeText = Self.tr("It has to start with https:// or wss://.", "地址要以 https:// 或 wss:// 开头。")
             bad.runModal()
-            return
+            return setRemoteSignalServer(text)
         }
+        serverCheck = Task { [weak self] in
+            let result = await SignalServerSetup.check(url)
+            guard let self else { return }
+            self.serverCheck = nil
+            self.hubModel?.refreshP2P()
+            if result == .ok { self.useSignalServer(url) } else { self.askAboutSignalServer(url, typed: text, result) }
+        }
+        hubModel?.refreshP2P()
+    }
+
+    private func askAboutSignalServer(_ url: URL, typed: String, _ result: SignalServerSetup.CheckResult) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        if case .unreachable(let error) = result {
+            alert.messageText = Self.tr("Can't reach this server", "连不上这个服务器")
+            alert.informativeText = Self.tr(
+                "Check the address and this Mac's network. A server that was just deployed can take a few minutes.",
+                "请检查地址和这台 Mac 的网络。刚部署好的服务器可能要等几分钟。") + "\n\n" + error
+        } else {
+            alert.messageText = Self.tr("There is no TailRemote signaling server at this address", "这个地址上没有 TailRemote 信令服务器")
+            alert.informativeText = Self.tr(
+                "Something else answers there. Check that the address is complete and has no typing mistake.",
+                "那里有别的服务在回应。请检查地址有没有写全、写错。")
+        }
+        alert.addButton(withTitle: Self.tr("Change Address", "修改地址"))
+        alert.addButton(withTitle: Self.tr("Use Anyway", "仍然使用"))
+        alert.addButton(withTitle: Self.tr("Cancel", "取消"))
+        NonModalAlert.present(alert, tag: "signal-check") { [weak self] response in
+            switch response {
+            case .alertFirstButtonReturn: self?.setRemoteSignalServer(typed)
+            case .alertSecondButtonReturn: self?.useSignalServer(url)
+            default: break
+            }
+        }
+    }
+
+    private func useSignalServer(_ url: URL?) {
+        RemoteSettings.signalURL = url
         remote?.stop()
         remote?.apply()
     }

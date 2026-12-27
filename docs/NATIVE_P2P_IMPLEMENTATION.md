@@ -1147,6 +1147,29 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.10: a signaling server set up by the user's AI
+
+- Question: can the app put the Cloudflare part in place itself, or give a
+  prompt for an AI? An address gives no right to deploy, and an API token
+  pasted into the app would be a powerful secret to look after. So: a prompt.
+- The app brings the server as a folder that stands alone
+  (`Contents/Resources/SignalServer`, made by `scripts/pack-signal-server.py`
+  from `signaling/` and `web-remote/`, about 300 KB). The server is then
+  always the version the app was built with.
+- P2P page, no server yet: Copy AI Prompt, the three steps, and Enter
+  Address. The prompt (`SignalServerSetup.swift`) has the agent copy the
+  folder, let the user sign in in the browser, deploy, check `/healthz` and
+  give back the address. It must not ask for passwords or tokens, buy
+  anything, or touch other Workers; it asks before it replaces a Worker of
+  the same name or installs Node.js.
+- An address is tried (`/healthz`) before it is used. When nothing or
+  something else answers there: change it, or use it anyway.
+- The Server button now opens a menu with the address in use, Change Address,
+  and for a server on workers.dev a prompt that updates it in place (same
+  name, same address: phones stay paired).
+- Turning P2P on without a server no longer opens a question; it is on, and
+  the page says what is missing.
+
 ### 2.5.9: P2P and phone unlock in the main window
 
 - Report: connecting a phone over P2P and unlocking from the phone were both

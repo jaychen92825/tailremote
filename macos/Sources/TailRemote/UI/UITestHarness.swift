@@ -41,7 +41,10 @@ enum UITestHarness {
         let shots: [(String, HubViewModel.ShareTab, P2PState, PhoneUnlockState)] = [
             ("tailscale", .tailscale, .init(available: true), .init()),
             ("p2p-off", .p2p, .init(available: true), .init()),
-            ("p2p-no-server", .p2p, .init(available: true, link: .noServer), .init()),
+            ("p2p-no-server", .p2p, .init(available: true, link: .noServer, canDeployServer: true), .init()),
+            ("p2p-prompt-copied", .p2p, .init(available: true, link: .noServer, canDeployServer: true, promptCopied: true), .init()),
+            ("p2p-checking", .p2p, .init(available: true, link: .noServer, checkingServer: true, canDeployServer: true), .init()),
+            ("p2p-no-server-no-files", .p2p, .init(available: true, link: .noServer), .init()),
             ("p2p-first-code", .p2p, .init(available: true, link: .online, pairingLink: link), .init(on: true)),
             ("p2p-phones", .p2p, .init(available: true, link: .online, phones: phones), .init(on: true, devices: devices)),
             ("p2p-second-code", .p2p, .init(available: true, link: .online, phones: phones, pairingLink: link), .init(on: true, devices: devices)),
@@ -86,14 +89,18 @@ enum UITestHarness {
         ready()
         var state = P2PState(available: true)
         var serverSet = false
+        var asksForAddress = 0
+        var prompts = 0
         var codes = 0
         var removed: String?
         model.p2pHooks = .init(
             state: { state },
             pairingLink: { codes += 1; return "https://signal.example/#pair=test" },
-            setEnabled: { if $0 && serverSet { state.link = .online } else { state.link = .off } },
-            setServer: { serverSet = true },
-            askToRemove: { removed = $0.id }
+            setEnabled: { state.link = !$0 ? .off : serverSet ? .online : .noServer },
+            setServer: { asksForAddress += 1 },
+            askToRemove: { removed = $0.id },
+            // No text: the self-test leaves the clipboard alone.
+            serverPrompt: { prompts += 1; return nil }
         )
         model.windowVisible = true
         check(!vc.p2pTabBtn.control.isHidden, "phones-tab")
@@ -101,10 +108,26 @@ enum UITestHarness {
         check(!vc.p2pCard.view.isHidden && vc.p2pCard.enableSwitch.state == .off, "phones-off")
 
         vc.p2pCard.enableSwitch.performClick(nil)
-        check(vc.p2pCard.enableSwitch.state == .off, "phones-cancelled-switch-goes-back")
+        check(vc.p2pCard.enableSwitch.state == .on && !vc.p2pCard.serverRow.isHidden, "phones-on-without-a-server")
+        check(vc.p2pCard.promptButton.isHidden, "phones-no-prompt-without-the-files")
+        state.canDeployServer = true
+        model.refreshP2P()
+        check(vc.p2pCard.promptButton.accessibilityPerformPress() && prompts == 1, "phones-prompt")
+        check(vc.p2pCard.serverButton.accessibilityPerformPress() && asksForAddress == 1, "phones-enter-address")
+        state.checkingServer = true
+        model.refreshP2P()
+        check(!vc.p2pCard.serverButton.isEnabled, "phones-one-address-at-a-time")
+        state.checkingServer = false
         serverSet = true
-        vc.p2pCard.enableSwitch.performClick(nil)
-        check(vc.p2pCard.enableSwitch.state == .on, "phones-on")
+        state.link = .online
+        state.server = "signal.example"
+        model.refreshP2P()
+        check(vc.p2pCard.serverRow.isHidden, "phones-server-set")
+        check(vc.p2pCard.makeServerMenu().items.filter { $0.action != nil }.count == 1, "phones-menu-own-server")
+        state.canUpdateServer = true
+        model.refreshP2P()
+        check(vc.p2pCard.makeServerMenu().items.filter { $0.action != nil }.count == 2, "phones-menu-cloudflare")
+        checkServerSetup()
         check(model.p2p.pairingLink != nil && !vc.p2pCard.codeRow.isHidden, "phones-first-code")
 
         model.windowVisible = false
@@ -137,6 +160,24 @@ enum UITestHarness {
         model.p2p = .init()
         model.shareTab = .tailscale
         ready()
+    }
+
+    /// Which servers can be updated, and what the prompt tells the AI.
+    private static func checkServerSetup() {
+        let name = { SignalServerSetup.workerName(of: URL(string: $0)) }
+        check(name("wss://tailremote-signal.me.workers.dev/v1/ws") == "tailremote-signal", "server-worker-name")
+        for other in ["wss://signal.example.com/v1/ws", "wss://me.workers.dev/v1/ws", "wss://a.b.me.workers.dev/v1/ws",
+                      "wss://x.me.workers.dev.example.com/v1/ws", "ws://localhost:8787/v1/ws", "wss://-x.me.workers.dev/v1/ws"] {
+            check(name(other) == nil, "server-not-ours-to-update \(other)")
+        }
+        for chinese in [true, false] {
+            let new = SignalServerSetup.prompt(folder: "/Users/o'hara/My App.app/SignalServer", updating: nil, chinese: chinese)
+            let update = SignalServerSetup.prompt(folder: "/x", updating: "other-name", chinese: chinese)
+            check(new.contains("'/Users/o'\\''hara/My App.app/SignalServer'"), "server-prompt-folder-quoted")
+            check(new.contains("deploy --name tailremote-signal"), "server-prompt-name")
+            check(update.contains("deploy --name other-name") && !update.contains("tailremote-signal"), "server-prompt-updates-the-one-in-use")
+            check([new, update].allSatisfy { $0.contains("wrangler@4 login") && $0.contains("--temporary") && $0.contains("/healthz") }, "server-prompt-steps")
+        }
     }
 
     private static func log(_ msg: String) {

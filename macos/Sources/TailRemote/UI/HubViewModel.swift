@@ -104,6 +104,9 @@ final class HubViewModel {
         var setEnabled: @MainActor (Bool) -> Void
         var setServer: @MainActor () -> Void
         var askToRemove: @MainActor (P2PState.Phone) -> Void
+        /// For the user's AI agent: how to deploy a signaling server.
+        var serverPrompt: @MainActor () -> String? = { nil }
+        var copyUpdatePrompt: @MainActor () -> Void = {}
     }
     var p2pHooks: P2PHooks? {
         didSet { refreshP2P() }
@@ -239,6 +242,7 @@ final class HubViewModel {
     private var peerCopyResetWork: DispatchWorkItem?
     private var aiCopyResetWork: DispatchWorkItem?
     private var pairingCopyResetWork: DispatchWorkItem?
+    private var promptCopyResetWork: DispatchWorkItem?
 
     enum ShareTab: String {
         case tailscale, direct, p2p
@@ -282,6 +286,7 @@ final class HubViewModel {
         peerCopyResetWork?.cancel()
         aiCopyResetWork?.cancel()
         pairingCopyResetWork?.cancel()
+        promptCopyResetWork?.cancel()
         for work in wakeFeedbackWork.values {
             work.cancel()
         }
@@ -395,6 +400,7 @@ final class HubViewModel {
             next.pairingLink = hooks.pairingLink()
         }
         next.copied = p2p.copied && next.pairingLink == p2p.pairingLink
+        next.promptCopied = p2p.promptCopied
         p2p = next
     }
 
@@ -422,6 +428,17 @@ final class HubViewModel {
         let work = DispatchWorkItem { [weak self] in self?.p2p.copied = false }
         pairingCopyResetWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
+    }
+
+    func copyServerPrompt() {
+        guard let prompt = p2pHooks?.serverPrompt() else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(prompt, forType: .string)
+        p2p.promptCopied = true
+        promptCopyResetWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.p2p.promptCopied = false }
+        promptCopyResetWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
     }
 
     func removePhone(id: String) {

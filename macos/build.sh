@@ -84,8 +84,8 @@ if [[ "$touch_experiment" == "1" ]]; then
     /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.jaychen92825.tailremote.touch' "$plist"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleName TailRemote Touch' "$plist"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName TailRemote Touch' "$plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TOUCH_EXPERIMENT_VERSION:-2.5.9}" "$plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TOUCH_EXPERIMENT_VERSION:-2.5.9}" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TOUCH_EXPERIMENT_VERSION:-2.5.10}" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TOUCH_EXPERIMENT_VERSION:-2.5.10}" "$plist"
     # Texts macOS adds itself (errors, dialog buttons) follow the Mac's
     # language only for the languages named here.
     /usr/libexec/PlistBuddy -c 'Add :CFBundleAllowMixedLocalizations bool true' -c 'Add :CFBundleLocalizations array' "$plist"
@@ -98,6 +98,10 @@ else
 fi
 cp "$products/TailRemote" "$app/Contents/MacOS/"
 rsync -a --delete ../web/ "$app/Contents/Resources/Web/"
+# The signaling server, for the user to deploy to their own Cloudflare account
+# (see SignalServerSetup.swift).
+rm -rf "$app/Contents/Resources/SignalServer"
+python3 -B ../scripts/pack-signal-server.py "$app/Contents/Resources/SignalServer"
 
 if [[ "$configuration" == "release" ]]; then
     # Served dynamically (180x180 PNG cached from TailRemote.icns) by Server.swift.
