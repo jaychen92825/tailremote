@@ -10,8 +10,8 @@ import { clipboardSyncEnabled, setClipboardSyncEnabled } from './clipboard-data.
 import { t } from './i18n.js';
 import { el } from './panel-stream.js';
 import { readFitPrefs, TEXT_SIZES, writeFitPrefs } from './touch-fit.js';
-import { HOLD_KEYS, readHoldKeyPrefs, writeHoldKeyPrefs } from './hold-key.js';
 import { mouseLensEnabled, setMouseLensEnabled } from './mouse-lens.js';
+import { renderShortcutSettings } from './shortcut-settings.js';
 
 const norm = (s) => String(s || '').toLocaleLowerCase();
 // The host adds a "pinyin" field ("beiwanglu bwl") for Chinese names, so a
@@ -152,11 +152,12 @@ export async function pictureToJpegBase64(file, maxSide = 2560) {
 }
 
 // Renders into `content`. Returns a dispose function.
-export function renderAppManager(content, { getDisplay, getPrefs, onDone, showToast }) {
+export function renderAppManager(content, { getDisplay, getPrefs, onDone, showToast, start = '' }) {
   const controller = new AbortController();
   showHint = (label) => showToast?.(label, 1500);
   const active = () => !controller.signal.aborted && box.isConnected;
-  let tab = 'running';
+  let tab = start === 'shortcuts' ? 'settings' : 'running';
+  const shortcutEditor = { open: false, id: '', mods: [], key: '' };
   let query = '';
   let running = null;
   let installed = null;
@@ -202,6 +203,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   search.type = 'search';
   search.placeholder = t('apps.search');
   search.setAttribute('aria-label', t('apps.search'));
+  search.hidden = tab === 'settings';
   search.oninput = () => {
     query = search.value;
     render();
@@ -437,6 +439,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   function renderSettings() {
     const footer = el('div', null, 'appSettings');
     list.append(footer);
+    renderShortcutSettings(footer, { editor: shortcutEditor, redraw: render, showToast });
     // Size of what's on the virtual display, and whether it stays put.
     const fitPrefs = readFitPrefs();
     const changeFit = (next) => {
@@ -473,33 +476,6 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     lensLabel.title = t('lens.hint');
     lensLabel.append(lensCheck, el('span', t('lens.setting')));
     footer.append(lensLabel);
-    // Screen hold key (push-to-talk): on/off and which Mac key it holds.
-    const hold = readHoldKeyPrefs();
-    const holdLabel = el('label', null, 'appFollow');
-    const holdCheck = el('input');
-    holdCheck.type = 'checkbox';
-    holdCheck.checked = hold.enabled;
-    holdCheck.onchange = () => {
-      writeHoldKeyPrefs({ ...readHoldKeyPrefs(), enabled: holdCheck.checked });
-      render();
-    };
-    holdLabel.title = t('holdKey.hint');
-    holdLabel.append(holdCheck, el('span', t('holdKey.setting')));
-    footer.append(holdLabel);
-    if (hold.enabled) {
-      const keyRow = el('div', null, 'appTextSize');
-      keyRow.append(el('span', t('holdKey.mapTo')));
-      const select = el('select', null, 'holdKeySelect');
-      for (const [code, label] of HOLD_KEYS) {
-        const option = el('option', label.startsWith('holdKey.') ? t(label) : label);
-        option.value = code;
-        option.selected = code === hold.code;
-        select.append(option);
-      }
-      select.onchange = () => writeHoldKeyPrefs({ ...readHoldKeyPrefs(), code: select.value });
-      keyRow.append(select);
-      footer.append(keyRow);
-    }
     if (running) {
       const label = el('label', null, 'appFollow');
       const check = el('input');
@@ -583,7 +559,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       if (backgroundHold.enabled) {
         const row = el('div', null, 'appTextSize');
         row.append(el('span', t('apps.backgroundHoldFor')));
-        const select = el('select', null, 'holdKeySelect');
+        const select = el('select', null, 'menuSelect');
         for (const minutes of backgroundHold.choices || [1, 3, 5, 10, 30]) {
           const option = el('option', t('apps.backgroundHoldMinutes', { n: minutes }));
           option.value = String(minutes);
@@ -636,6 +612,8 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       if (!active()) return;
       const now = JSON.stringify(result);
       if (quiet && !error && (now === shownWindows || touching || busy || list.querySelector('.armed'))) return;
+      // Nor while keys are being picked: drawing it again closes the key menu.
+      if (quiet && shortcutEditor.open) return;
       shownWindows = now;
       running = result.apps || [];
       // An app that was waiting and has since quit: drop the mark.

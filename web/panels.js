@@ -136,14 +136,15 @@ export function installPanels({
 
   const appsButton = $('appsButton');
   // Opened from the toolbar or from the Apps button next to the keyboard
-  // button at the bottom.
-  function openApps(trigger = appsButton) {
+  // button at the bottom; `start` 'shortcuts' goes to those in Settings.
+  function openApps(trigger = appsButton, start = '') {
     if (!openPanel(t('apps.title'), trigger, 'apps')) return;
     // The panel calls disposeModes() whenever it closes or switches content.
     disposeModes = renderAppManager(content, {
       getDisplay,
       getPrefs,
       showToast,
+      start,
       onDone: () => closePanel(),
     });
   }

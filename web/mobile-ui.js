@@ -1,6 +1,8 @@
 import { t } from './i18n.js';
 import { noteDismissTap } from './dismiss-tap.js';
-import { installHoldKey, readHoldKeyPrefs } from './hold-key.js';
+import { installHoldKey } from './hold-key.js';
+import { readShortcuts, shortcutIcon, shortcutLabel, shortcutName, shortcutRepeats, shortcutSlides } from './shortcuts.js';
+import { shortcutIconSvg } from './shortcut-settings.js';
 import { installDockLayout } from './dock-layout.js';
 import { installGestureCard } from './gesture-card.js';
 
@@ -13,10 +15,11 @@ function el(tag, text, css) {
   return n;
 }
 
-// What the hold key button shows: the key's short name.
-function holdKeyShort(code) {
-  return { Fn: 'fn', ControlRight: '⌃', AltRight: '⌥', MetaRight: '⌘', ShiftRight: '⇧' }[code] || code;
-}
+// How far a finger slides on the held app switcher button for the next app.
+const SLIDE_STEP = 34;
+// A finger on a row that scrolls has this long to show whether it scrolls or
+// presses (see hold-key.js).
+const PRESS_WAIT_MS = 90;
 
 export function installMobileUI({
   touchViewer,
@@ -37,7 +40,6 @@ export function installMobileUI({
   const mouseDock = $('mouseDock');
   const dockKeyboard = $('dockKeyboard');
   const dockApps = $('dockApps');
-  const dockHold = $('dockHold');
   const mouseButton = $('mouseButton');
   const keyBar = $('keyBar');
   const softKeyboard = $('softKeyboard');
@@ -91,7 +93,7 @@ export function installMobileUI({
 
   let draggingCount = 0;
 
-  // Touch screen mode: the keyboard, Apps and hold-key buttons sit in a low
+  // Touch screen mode: the keyboard, Apps and shortcut buttons sit in a low
   // bar at the bottom (the picture ends above it), which folds away, and any
   // of them can be dragged out to stay on the screen (see dock-layout.js).
   // The screen fit sizes the Mac's display for the stage that is left.
@@ -99,11 +101,12 @@ export function installMobileUI({
     viewer: $('viewer'),
     bar: $('dockBar'),
     slots: $('dockBarSlots'),
+    keys: $('dockKeys'),
     arrangeButton: $('dockArrange'),
     doneButton: $('dockArrangeDone'),
     collapseButton: $('dockCollapse'),
     openButton: $('dockOpen'),
-    buttons: [dockKeyboard, dockApps, dockHold],
+    buttons: [dockKeyboard, dockApps],
     toolbar: $('toolbar'),
     showToast,
     t,
@@ -111,13 +114,63 @@ export function installMobileUI({
     onStripChange: () => globalThis.dispatchEvent?.(new Event('tailremote:fitprefs')),
   });
 
+  // The shortcut buttons: one per saved shortcut, pressed and let go with the
+  // finger, exactly as long as it stays.
+  const shortcutButtons = new Map(); // id: { button, keys }
+  let shortcutsShown = '';
+  function makeShortcutButton(id) {
+    const button = document.createElement('button');
+    button.id = id;
+    button.type = 'button';
+    button.className = 'touch-only dock-key';
+    button.setAttribute('aria-pressed', 'false');
+    const entry = { button, keys: [] };
+    let slid = 0;
+    installHoldKey(button, {
+      press: () => {
+        slid = 0;
+        return input.chordPress(entry.keys, { repeat: shortcutRepeats(entry.keys) });
+      },
+      wait: () => (dock.scrolls(button) ? PRESS_WAIT_MS : 0),
+      // The app switcher is open while the button is held: slide to the app.
+      onSlide: (dx) => {
+        if (!shortcutSlides(entry.keys)) return;
+        const step = Math.trunc(dx / SLIDE_STEP);
+        for (; slid < step; slid++) input.keyTap('ArrowRight');
+        for (; slid > step; slid--) input.keyTap('ArrowLeft');
+      },
+      onPress: () => input.flushPendingTap?.(),
+    });
+    return entry;
+  }
+  function syncShortcuts() {
+    const platform = getHost()?.platform;
+    // Not before it is known what is on the other end: the first list depends on it.
+    if (!platform) return;
+    const list = readShortcuts({ platform });
+    const now = JSON.stringify(list);
+    if (now === shortcutsShown) return;
+    shortcutsShown = now;
+    for (const id of [...shortcutButtons.keys()]) if (!list.some((s) => s.id === id)) shortcutButtons.delete(id);
+    dock.setShortcuts(list.map(({ id, keys }) => {
+      const entry = shortcutButtons.get(id) || makeShortcutButton(id);
+      shortcutButtons.set(id, entry);
+      entry.keys = keys;
+      const { button } = entry;
+      const icon = shortcutIcon(keys);
+      if (icon) button.innerHTML = shortcutIconSvg(icon);
+      else button.textContent = shortcutLabel(keys);
+      return button;
+    }));
+  }
+  globalThis.addEventListener?.('tailremote:shortcuts', () => refreshTouchMode(false));
+
   function refreshTouchMode(syncPointer = true) {
     if (!touchViewer) {
       dock.setActive(false);
       mouseDock.hidden = true;
       if (dockKeyboard) dockKeyboard.hidden = true;
       if (dockApps) dockApps.hidden = true;
-      if (dockHold) dockHold.hidden = true;
       return;
     }
     const prefs = getPrefs();
@@ -152,12 +205,12 @@ export function installMobileUI({
       dockKeyboard.title = tempMouse.on ? kbLabel : t('mouse.tempHint');
       dockKeyboard.hidden = false;
     }
-    if (dockHold) {
-      const hold = readHoldKeyPrefs();
-      setClass(dockHold, 'dock-solo', !mouseOn);
-      setDockHidden(dockHold, kbOpen);
-      dockHold.querySelector('.holdKeyLabel').textContent = holdKeyShort(hold.code);
-      dockHold.hidden = !hold.enabled;
+    syncShortcuts();
+    for (const { button, keys } of shortcutButtons.values()) {
+      setDockHidden(button, kbOpen);
+      const name = shortcutName(keys, t);
+      button.setAttribute('aria-label', name);
+      button.title = name;
     }
     if (dockApps) {
       const show = getHost()?.platform === 'macos';
@@ -667,7 +720,7 @@ export function installMobileUI({
       preventBlur(b);
       if (repeats) {
         // Held, it repeats, as on a keyboard (moving through text, deleting).
-        installHoldKey(b, { keyHold: () => {}, getCode: () => code, press: () => input.keyPress(code) });
+        installHoldKey(b, { press: () => input.keyPress(code) });
       } else {
         b.onclick = () => input.keyTap(code);
       }
@@ -836,7 +889,7 @@ export function installMobileUI({
     // own button at the bottom.
     const groups = [
       { label: 'toolbar.group.view', ids: ['qualityButton', 'sound', 'pipButton'] },
-      { label: 'toolbar.group.input', ids: ['keyBarToggle', 'micButton', 'uploadButton', 'gestureButton'] },
+      { label: 'toolbar.group.input', ids: ['shortcutsButton', 'keyBarToggle', 'micButton', 'uploadButton', 'gestureButton'] },
       { label: 'toolbar.group.mac', ids: ['widenButton', 'unlockButton', 'dockArrange'] },
       { label: '', ids: ['disconnectButton'], className: 'moreDanger' },
     ];
@@ -870,6 +923,9 @@ export function installMobileUI({
     const refreshGroups = () => {
       const widen = $('widenButton');
       if (widen) widen.hidden = !(widenApp && getHost()?.platform === 'macos' && getDisplay()?.isVirtual);
+      // Set in the app manager, which only a Mac has.
+      const shortcuts = $('shortcutsButton');
+      if (shortcuts) shortcuts.hidden = getHost()?.platform !== 'macos';
       for (const { section, items } of sections) section.hidden = items.every((item) => item.hidden);
     };
     const setOpen = (open) => {
@@ -878,6 +934,7 @@ export function installMobileUI({
       moreButton.setAttribute('aria-expanded', String(open));
     };
     if ($('widenButton')) $('widenButton').onclick = () => widenApp?.();
+    if ($('shortcutsButton')) $('shortcutsButton').onclick = () => openApps(moreButton, 'shortcuts');
     moreButton.onclick = (e) => {
       e.stopPropagation();
       const opening = moreMenu.hidden;
@@ -913,15 +970,6 @@ export function installMobileUI({
     });
     gestureButton.hidden = false;
     gestureButton.onclick = () => gestureCard.open();
-  }
-
-  if (dockHold) {
-    installHoldKey(dockHold, {
-      keyHold: (code, down) => input.keyHold(code, down),
-      getCode: () => readHoldKeyPrefs().code,
-      onPress: () => input.flushPendingTap?.(),
-    });
-    window.addEventListener('tailremote:holdkey', () => refreshTouchMode(false));
   }
 
   if (dockApps) {

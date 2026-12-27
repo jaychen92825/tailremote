@@ -822,7 +822,7 @@ function startViewer() {
     touchViewer,
     tempMouse,
     showToast: (msg, ms) => transfer?.showToast(msg, ms),
-    openApps: (trigger) => panels.openApps(trigger),
+    openApps: (trigger, start) => panels.openApps(trigger, start),
     // More room for the app in front, one step at a time (the Mac goes back
     // to the normal width when another app comes to the front).
     widenApp: async () => {

@@ -102,11 +102,22 @@ enum WindowAX {
     /// id) until one is the wanted window. This is the public technique AltTab
     /// uses to reach windows in other Spaces.
     static func remoteWindow(pid: pid_t, window wanted: UInt32) -> AXUIElement? {
+        remoteWindows(pid: pid, wanted: [wanted])?[wanted]
+    }
+
+    /// The same for several windows of an app in one go; the ones it doesn't
+    /// have are left out. nil when the app stopped answering or, with
+    /// `seconds`, took longer than that.
+    static func remoteWindows(pid: pid_t, wanted: Set<UInt32>, seconds: TimeInterval = .infinity) -> [UInt32: AXUIElement]? {
         guard !isOwnProcess(pid) else { return nil }
         var token = Data(count: 20)
         token.replaceSubrange(0..<4, with: withUnsafeBytes(of: pid) { Data($0) })
         token.replaceSubrange(8..<12, with: withUnsafeBytes(of: Int32(0x636F_636F)) { Data($0) })
+        var found: [UInt32: AXUIElement] = [:]
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
         for elementID in UInt64(0)..<remoteScanLimit {
+            if found.count == wanted.count { break }
+            if ProcessInfo.processInfo.systemUptime > deadline { return nil }
             token.replaceSubrange(12..<20, with: withUnsafeBytes(of: elementID) { Data($0) })
             guard let element = _AXUIElementCreateWithRemoteToken(token as CFData)?.takeRetainedValue() else { continue }
             AXUIElementSetMessagingTimeout(element, 0.25)
@@ -114,11 +125,12 @@ enum WindowAX {
             let result = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
             // The app stopped answering: give up rather than wait on every id.
             if result == .cannotComplete { return nil }
-            guard result == .success, role as? String == kAXWindowRole, windowID(element) == wanted else { continue }
+            guard result == .success, role as? String == kAXWindowRole,
+                  let id = windowID(element), wanted.contains(id), found[id] == nil else { continue }
             AXUIElementSetMessagingTimeout(element, timeout)
-            return element
+            found[id] = element
         }
-        return nil
+        return found
     }
 
     static func frame(_ element: AXUIElement) -> CGRect? {
@@ -505,14 +517,17 @@ final class PlatformWindows {
             }
         }
         // Windows in other Spaces (and full-screen Spaces) are missing from the
-        // accessibility list; the window server still knows them.
+        // accessibility list; the window server still knows them. It also knows
+        // windows an app keeps hidden: those are left out (see WindowSpaces),
+        // and so is any window the app itself doesn't have.
         let offSpace = Self.offSpaceWindows()
+        await checkReachable(offSpace.filter { windowsByPID[$0.key] != nil }, listed: windowsByPID)
         var merged = windowsByPID
         for (pid, rows) in offSpace {
             guard var list = merged[pid] else { continue }
             let known = Set(list.compactMap { $0["id"] as? Int })
             for row in rows {
-                guard let id = row.id, !known.contains(Int(id)) else { continue }
+                guard let id = row.id, !known.contains(Int(id)), reachable.lists(id, pid: pid) else { continue }
                 let center = CGPoint(x: row.frame.midX, y: row.frame.midY)
                 var item: [String: Any] = [
                     "id": Int(id),
@@ -551,12 +566,40 @@ final class PlatformWindows {
             }
     }
 
+    /// Asks the apps about windows on other Spaces that haven't been seen
+    /// before; `reachable` then knows which ones to list.
+    private func checkReachable(_ offSpace: [pid_t: [(id: UInt32?, title: String, frame: CGRect)]],
+                                listed: [pid_t: [[String: Any]]]) async {
+        let now = ProcessInfo.processInfo.systemUptime
+        var ask: [pid_t: Set<UInt32>] = [:]
+        var keys: Set<String> = []
+        for (pid, rows) in offSpace {
+            let ids = Set(rows.compactMap(\.id))
+            keys.formUnion(ids.map { Self.key(pid: pid, window: $0) })
+            let unknown = reachable.unknown(ids.subtracting((listed[pid] ?? []).compactMap { ($0["id"] as? Int).map(UInt32.init) }),
+                                            pid: pid, now: now)
+            if !unknown.isEmpty { ask[pid] = unknown }
+        }
+        reachable.keep(keys)
+        guard !ask.isEmpty else { return }
+        let wanted = ask
+        let answers = await listedWindows(of: Array(wanted.keys)) { pid in
+            WindowAX.remoteWindows(pid: pid, wanted: wanted[pid] ?? [], seconds: 1.5)?.keys.map { ["id": Int($0)] }
+        }
+        for (pid, asked) in wanted {
+            reachable.note(asked: asked, has: answers[pid].map { Set($0.compactMap { ($0["id"] as? Int).map(UInt32.init) }) },
+                           pid: pid, now: now)
+        }
+    }
+
     /// Titled normal windows that are not on screen, by owner pid: windows in
     /// other Spaces or full-screen Spaces (and of hidden apps, which the
-    /// caller drops because the accessibility list already has them).
+    /// caller drops because the accessibility list already has them). Windows
+    /// an app closed but kept, which are on no Space, are not among them.
     static func offSpaceWindows() -> [pid_t: [(id: UInt32?, title: String, frame: CGRect)]] {
         guard let info = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] else { return [:] }
+        let shown = WindowSpaces.shown()
         var result: [pid_t: [(id: UInt32?, title: String, frame: CGRect)]] = [:]
         for window in info where (window[kCGWindowLayer as String] as? Int) == 0 {
             if (window[kCGWindowIsOnscreen as String] as? Bool) == true { continue }
@@ -567,6 +610,7 @@ final class PlatformWindows {
                   frame.width >= 120, frame.height >= 80 else { continue }
             if let alpha = window[kCGWindowAlpha as String] as? Double, alpha <= 0 { continue }
             let id = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value
+            if let id, !WindowSpaces.isElsewhere(spaces: WindowSpaces.spaces(of: id), shown: shown) { continue }
             result[pid, default: []].append((id: id, title: title, frame: frame))
         }
         return result
@@ -684,7 +728,7 @@ final class PlatformWindows {
                     minimized: WindowAX.flag(element, kAXMinimizedAttribute),
                     fullScreen: WindowAX.flag(element, WindowAX.fullScreenAttribute))
         }
-        guard let before else { throw PlatformError("That window is no longer available.", status: 404) }
+        guard let before else { throw windowGone(pid: pid, window: window) }
         if !alreadyRecorded {
             let shift = currentShift()
             let mainSize = CGDisplayBounds(CGMainDisplayID()).size
@@ -739,6 +783,8 @@ final class PlatformWindows {
     private var overflow = OverflowWatch()
     /// Widths asked for on the phone, by app.
     private var widenChoices = WidenChoices()
+    /// Which windows on other Spaces the apps really have.
+    private var reachable = ReachableWindows()
     /// When the app the display was widened for left the front.
     private var leftFrontAt: TimeInterval?
 
@@ -1203,6 +1249,13 @@ final class PlatformWindows {
         if await resizeDisplay(wide.display, Int(wide.base.width), Int(wide.base.height)) { widened = nil }
     }
 
+    /// A tapped window the app doesn't have (any more): also keep it off the
+    /// list, which the viewer reads again right after this error.
+    private func windowGone(pid: Int32, window: UInt32) -> PlatformError {
+        reachable.lost(window, pid: pid, now: ProcessInfo.processInfo.systemUptime)
+        return PlatformError("That window is no longer available.", status: 404)
+    }
+
     /// Brings a window to the front where it is.
     func focus(pid: Int32, window: UInt32) async throws {
         try requireTrusted()
@@ -1211,7 +1264,7 @@ final class PlatformWindows {
             WindowAX.setFlag(element, kAXMinimizedAttribute, false, seconds: 3)
             return true
         }
-        guard ok else { throw PlatformError("That window is no longer available.", status: 404) }
+        guard ok else { throw windowGone(pid: pid, window: window) }
         let key = Self.key(pid: pid, window: window)
         if let placement = placements[key], placement.filled == true,
            let displayID = resolveDisplay(placement.display), isVirtualDisplay(displayID) {

@@ -1276,7 +1276,7 @@ body.touch-mode #transferToast:not(.clipboard-surface) #transferToastText {
 }
 #dockKeyboard,
 #dockApps,
-#dockHold {
+.dock-key {
   position: absolute;
   z-index: 2;
   left: 50%;
@@ -1365,7 +1365,7 @@ body.touch-mode #transferToast:not(.clipboard-surface) #transferToastText {
 }
 #dockKeyboard[hidden],
 #dockApps[hidden],
-#dockHold[hidden] {
+.dock-key[hidden] {
   display: none;
 }
 /* Touch screen mode (dock-layout.js): a low bar at the bottom holds the dock
@@ -1438,18 +1438,58 @@ body.dock-strip #stage {
 #dockBarSlots:empty {
   display: none;
 }
-/* Layout: the three everyday buttons (keyboard, Apps, hold key) always sit
-   in the middle; input mode and display go on the left, More, the update
-   button and the bar's own tools on the right. The toolbar element stays
-   whole (display: contents) so its buttons can be placed on both sides. */
+/* Layout: the everyday buttons (keyboard, Apps, shortcuts) sit in the middle
+   of the room between the two ends: input mode and display on the left,
+   More, the update button and the bar's own tools on the right. With more
+   shortcuts than fit, their row takes what is left and scrolls. The toolbar
+   element stays whole (display: contents) so its buttons can be placed on
+   both sides. */
 #dockBar {
   justify-content: flex-start;
 }
 #dockBarSlots {
-  position: absolute;
-  top: 4px;
-  left: 50%;
-  transform: translateX(-50%);
+  order: 5;
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+}
+#dockKeys {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+#dockKeys.scrolls {
+  touch-action: pan-x;
+}
+#dockKeys::-webkit-scrollbar,
+#dockKeys:empty {
+  display: none;
+}
+/* Faded where more buttons wait. */
+#dockKeys.more-left {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 18px);
+  mask-image: linear-gradient(to right, transparent, #000 18px);
+}
+#dockKeys.more-right {
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 18px);
+  mask-image: linear-gradient(to left, transparent, #000 18px);
+}
+#dockKeys.more-left.more-right {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+}
+#dockBar #dockKeys .dock-key {
+  width: auto !important;
+  min-width: var(--dock-item);
+  padding: 0 7px !important;
+  font-size: 13px;
+}
+#dockBar #dockKeys.scrolls .dock-key {
+  touch-action: pan-x;
 }
 #dockBar #toolbar #mouseButton { order: 1; }
 #dockBar #toolbar #displayButton { order: 2; }
@@ -1556,7 +1596,7 @@ body.dock-active #revealBar {
 }
 #dockBar .dockTools .dockTool[aria-pressed='true'],
 #dockBar #dockKeyboard.temp-mouse,
-#dockBar #dockHold.held {
+#dockBar .dock-key.held {
   background: rgba(59, 130, 246, 0.4) !important;
   color: #fff !important;
 }
@@ -1670,43 +1710,30 @@ body.dock-arrange .dock-managed {
   background: rgba(59, 130, 246, 0.42);
   border-color: rgba(96, 165, 250, 0.75);
 }
-/* Hold key: right of the keyboard button when the keyboard button is alone
-   (touch modes); above it when the mouse buttons take the room on the right. */
-#dockHold {
-  --hold-x: 101px;
-  --hold-y: -56px;
-  transform: translate3d(var(--hold-x), var(--hold-y), 0) scale(1);
+/* Shortcut buttons (shortcuts.js): in the bar, or round when kept on the
+   screen; wider when the keys take more room. */
+.dock-key {
+  width: auto;
+  min-width: 46px;
+  padding: 0 12px;
   font: 600 14px/1 -apple-system, system-ui, sans-serif;
+  white-space: nowrap;
   -webkit-touch-callout: none;
 }
-#dockHold.dock-solo {
-  --hold-x: 33px;
-  --hold-y: 0px;
+.dock-key .icon {
+  width: 18px;
+  height: 18px;
 }
-#dockHold.dock-hidden {
-  opacity: 0;
-  transform: translate3d(var(--hold-x), calc(var(--hold-y) + 18px), 0) scale(0.86);
+.dock-key.dock-hidden,
+#viewer:has(#mouseDock.dragging) .dock-key.dock-floating {
+  opacity: 0 !important;
   pointer-events: none;
 }
-#viewer:has(#mouseDock.dragging) #dockHold {
-  opacity: 0;
-  pointer-events: none;
-}
-#dockHold.held {
-  transform: translate3d(var(--hold-x), var(--hold-y), 0) scale(1.08);
-  background: rgba(239, 68, 68, 0.55);
+.dock-key.dock-floating.held {
+  color: #fff;
+  background: rgba(220, 38, 38, 0.86) !important;
   border-color: rgba(252, 165, 165, 0.8);
   box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.22), 0 8px 24px rgba(0, 0, 0, 0.26);
-}
-@media (min-width: 390px) {
-  #dockHold:not(.dock-solo) {
-    --hold-x: 112px;
-  }
-}
-@media (min-width: 430px) {
-  #dockHold:not(.dock-solo) {
-    --hold-x: 116px;
-  }
 }
 /* Apps button: left of the mouse buttons, or of the keyboard button. */
 #dockApps {
@@ -2838,7 +2865,35 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
 .appSettings .appFollow span { line-height: 1.3; }
 .appTextSize { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; font-size: 13px; color: var(--ink); }
 .appTextSize .segmented button { min-width: 44px; min-height: 40px; }
-.holdKeySelect { min-height: 40px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line, rgba(127,127,127,.35)); background: transparent; color: var(--ink); font-size: 13px; }
+/* Shortcuts in Settings (shortcut-settings.js). */
+.shortcutSettings { flex: 1 0 100%; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid var(--line); color: var(--ink); font-size: 13px; }
+.shortcutHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; }
+.shortcutHead h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.shortcutHint { margin: 0; color: var(--faint); font-size: 12.5px; line-height: 1.45; }
+.shortcutList { display: flex; flex-direction: column; }
+.shortcutRow { display: flex; align-items: center; min-width: 0; border-radius: 8px; }
+.shortcutRow.editing { background: var(--accent-soft); }
+.shortcutMain { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 6px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; }
+.shortcutFace { flex: none; display: grid; place-items: center; min-width: 32px; height: 28px; padding: 0 6px; box-sizing: border-box; border-radius: 7px; background: rgba(127, 127, 127, 0.18); font-weight: 600; white-space: nowrap; }
+.shortcutFace .icon { width: 17px; height: 17px; margin: 0; }
+.shortcutName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shortcutKeys { flex: none; color: var(--faint); letter-spacing: 1px; }
+.shortcutTool { flex: none; width: 40px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--faint); display: grid; place-items: center; }
+.shortcutTool .icon { width: 17px; height: 17px; margin: 0; }
+.shortcutTool:disabled { opacity: 0.3; }
+.shortcutMain:active, .shortcutTool:active:not(:disabled) { background: rgba(127, 127, 127, 0.18); }
+.shortcutEditor { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.shortcutLabel { color: var(--faint); font-size: 12.5px; }
+.shortcutChips { display: flex; flex-wrap: wrap; gap: 6px; }
+.shortcutChip { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 10px 0 6px; border: 1px solid var(--line); border-radius: 9px; background: transparent; color: inherit; font: inherit; }
+.shortcutPick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.shortcutMods button { min-width: 42px; min-height: 40px; font-size: 15px; text-align: center; }
+.shortcutMods button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-ink); }
+.shortcutPick .menuSelect { flex: 1 1 130px; min-width: 0; }
+.shortcutActions { display: flex; align-items: center; gap: 8px; }
+.shortcutPreview { flex: 1 1 auto; min-width: 0; font-size: 15px; font-weight: 600; }
+.shortcutActions .appAction:disabled { opacity: 0.45; }
+.menuSelect { -webkit-appearance: none; appearance: none; min-height: 40px; padding: 0 28px 0 10px; border-radius: 8px; border: 1px solid var(--line, rgba(127,127,127,.35)); background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23a1a1aa' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E") right 8px center / 14px no-repeat transparent; color: var(--ink); font-size: 13px; }
 .appTextSize .segmented button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-ink); }
 /* Background apps: one line, a compact grid when opened. */
 .appBackgroundToggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 6px 10px; border-radius: 11px; border: 1px dashed var(--line); background: transparent; color: var(--faint); font-size: 13px; text-align: left; }
@@ -3032,9 +3087,7 @@ dialog .winRow.winTap:active { background: rgba(255, 255, 255, 0.08); }
   padding-bottom: var(--dock-strip-pad);
 }
 #dockBarSlots {
-  top: 0;
   height: var(--dock-bar-height);
-  align-items: center;
 }
 #dockBar #moreWrap,
 #dockBar .dockTools {
@@ -3050,9 +3103,6 @@ dialog .winRow.winTap:active { background: rgba(255, 255, 255, 0.08); }
 #dockBar .dockTools .dockTool .icon {
   margin: 0 !important;
   vertical-align: middle;
-}
-#dockBar #dockHold .holdKeyLabel {
-  line-height: 1;
 }
 /* Browser full-screen button: not on phones and tablets (it slipped into the
    bottom bar, whose button rule outranked the old hiding rule). */
@@ -3160,7 +3210,7 @@ body.touch-mode #transferQueue,
 body.touch-mode #mouseDock::before,
 body.touch-mode #dockKeyboard,
 body.touch-mode #dockApps,
-body.touch-mode #dockHold,
+body.touch-mode .dock-key,
 body.touch-mode #dockOpen,
 body.touch-mode #unlockOverlay,
 body.touch-mode #revealBar,
@@ -3180,7 +3230,7 @@ body.touch-mode #mouseDock:not(.cursor-under)::before {
 }
 body.touch-mode #dockKeyboard,
 body.touch-mode #dockApps,
-body.touch-mode #dockHold,
+body.touch-mode .dock-key,
 body.touch-mode #dockOpen { background: rgba(18, 18, 22, 0.66); }
 body.touch-mode dialog,
 body.touch-mode #keyBar,

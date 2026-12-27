@@ -1,104 +1,81 @@
-// A screen button next to the keyboard button that holds a Mac key down for
-// as long as the finger stays on it: for push-to-talk voice input on the Mac
-// (hold fn while the phone's microphone goes to the Mac). Turned on, and its
-// key chosen, in the app manager's Settings; kept in localStorage.
-
-import { localStore } from './api.js';
-
-export const HOLD_KEY_PREF = 'tailremote.holdKey';
-
-// [code sent to the Mac, label key in i18n]
-export const HOLD_KEYS = [
-  ['Fn', 'holdKey.fn'],
-  ['ControlRight', 'holdKey.controlRight'],
-  ['AltRight', 'holdKey.altRight'],
-  ['MetaRight', 'holdKey.metaRight'],
-  ['ShiftRight', 'holdKey.shiftRight'],
-  ['F5', 'F5'],
-  ['F13', 'F13'],
-  ['F14', 'F14'],
-  ['F15', 'F15'],
-  ['F16', 'F16'],
-  ['F17', 'F17'],
-  ['F18', 'F18'],
-  ['F19', 'F19'],
-];
-
-const CODES = new Set(HOLD_KEYS.map(([code]) => code));
-
-export function readHoldKeyPrefs(storage = localStore()) {
-  let saved = null;
-  try {
-    saved = JSON.parse(storage?.getItem(HOLD_KEY_PREF) || 'null');
-  } catch {}
-  return {
-    enabled: Boolean(saved?.enabled),
-    code: CODES.has(saved?.code) ? saved.code : 'Fn',
-  };
-}
-
-export function writeHoldKeyPrefs(prefs, storage = localStore()) {
-  const next = { enabled: Boolean(prefs.enabled), code: CODES.has(prefs.code) ? prefs.code : 'Fn' };
-  try {
-    storage?.setItem(HOLD_KEY_PREF, JSON.stringify(next));
-  } catch {}
-  globalThis.dispatchEvent?.(new Event('tailremote:holdkey'));
-  return next;
-}
-
-/** The label key for a code (an i18n key, or the code itself for F keys). */
-export function holdKeyLabel(code) {
-  return HOLD_KEYS.find(([c]) => c === code)?.[1] || code;
-}
+// A screen button that works like a key: the Mac's key goes down when a
+// finger lands on it and up when the finger leaves, so a tap is a tap and a
+// long press is a long press (push-to-talk, for one).
 
 /**
- * Wires the button: the key goes down when a finger lands on it and up when
- * the finger lifts, slides off the screen, or the page is hidden. With
- * `press` (a function that presses the key and returns its release) that is
- * used in place of keyHold.
+ * Wires the button. `press` presses the key and returns its release.
+ *
+ * `wait` gives the milliseconds to wait before pressing (0: at once), for a
+ * button in a row that scrolls: a finger that moves away in that time is
+ * scrolling and presses nothing, a finger that lifts has tapped.
+ * `onSlide` gets how far the finger has moved sideways while it holds.
  */
-export function installHoldKey(button, { keyHold, getCode, onPress = () => {}, press = null }) {
-  let heldCode = null;
-  let releasePress = null;
-  let pointerId = null;
-  const release = () => {
-    if (heldCode == null) return;
-    if (press) releasePress?.();
-    else keyHold(heldCode, false);
-    releasePress = null;
-    heldCode = null;
-    pointerId = null;
+export function installHoldKey(button, { press, onPress = () => {}, wait = () => 0, onSlide = null }) {
+  let release = null; // set while the key is down
+  let finger = null; // the pointer on the button
+  let timer = 0;
+  let touchedAt = -Infinity; // when a finger or the mouse last used it
+  const down = () => {
+    timer = 0;
+    release = press() || (() => {});
+    button.classList.add('held');
+    button.setAttribute('aria-pressed', 'true');
+    onPress();
+  };
+  const up = () => {
+    clearTimeout(timer);
+    timer = 0;
+    if (finger) touchedAt = performance.now();
+    finger = null;
+    if (!release) return;
+    const done = release;
+    release = null;
+    done();
     button.classList.remove('held');
     button.setAttribute('aria-pressed', 'false');
   };
   button.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (heldCode != null) return;
-    heldCode = getCode();
-    pointerId = e.pointerId;
+    if (finger) return;
+    finger = { id: e.pointerId, x: e.clientX, y: e.clientY };
     try { button.setPointerCapture?.(e.pointerId); } catch {}
-    if (press) releasePress = press(heldCode);
-    else keyHold(heldCode, true);
-    button.classList.add('held');
-    button.setAttribute('aria-pressed', 'true');
-    onPress();
+    const ms = e.pointerType === 'mouse' ? 0 : wait();
+    if (ms > 0) timer = setTimeout(down, ms);
+    else down();
+  });
+  button.addEventListener('pointermove', (e) => {
+    if (!finger || e.pointerId !== finger.id) return;
+    const dx = e.clientX - finger.x;
+    if (timer && Math.hypot(dx, e.clientY - finger.y) > 8) up();
+    else if (release) onSlide?.(dx);
   });
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     button.addEventListener(type, (e) => {
-      if (pointerId == null || e.pointerId === pointerId) release();
+      if (!finger || e.pointerId !== finger.id) return;
+      // Lifted before the wait was over: a tap.
+      if (timer && type === 'pointerup') {
+        clearTimeout(timer);
+        down();
+      }
+      up();
     });
   }
+  // While the key is down the row must not scroll away from under the finger.
+  button.addEventListener('touchmove', (e) => {
+    if (release && e.cancelable) e.preventDefault();
+  }, { passive: false });
   // No click, menu or text selection from the long press.
   button.addEventListener('click', (e) => {
     e.stopPropagation();
-    // A screen reader or keyboard clicks without a pointer.
-    if (press && e.detail === 0 && heldCode == null) press(getCode())();
+    // A screen reader or keyboard clicks without a pointer. (The click some
+    // browsers send after a touch looks the same: that one has had its turn.)
+    if (e.detail === 0 && !release && performance.now() - touchedAt > 700) press()?.();
   });
   button.addEventListener('contextmenu', (e) => e.preventDefault());
   globalThis.document?.addEventListener('visibilitychange', () => {
-    if (globalThis.document.visibilityState === 'hidden') release();
+    if (globalThis.document.visibilityState === 'hidden') up();
   });
-  globalThis.addEventListener?.('pagehide', release);
-  return { release, get held() { return heldCode != null; } };
+  globalThis.addEventListener?.('pagehide', up);
+  return { release: up, get held() { return release != null; } };
 }

@@ -323,6 +323,40 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, lens, soft
       if (latched.size && !modifierBits[code]) clearLatched();
     };
   }
+  // Presses these keys together (modifiers first), for a shortcut button;
+  // returns the release, which lets them go in the opposite order. A key that
+  // something else already holds down is left to it.
+  function chordPress(codes, { repeat = false } = {}) {
+    const pressed = [];
+    const last = codes[codes.length - 1];
+    // Copy, cut and paste also move the clipboard between the two devices.
+    const clipMod = ['windows', 'linux'].includes(getHost?.()?.platform) ? 'ControlLeft' : 'MetaLeft';
+    if (codes.length === 2 && codes[0] === clipMod && ['KeyC', 'KeyX', 'KeyV'].includes(last)) {
+      keyCombo(clipMod, last);
+      return () => {};
+    }
+    flushPendingTapRef?.();
+    queuedMove = null;
+    enqueue(() => {
+      for (const code of codes) {
+        if (!wireHeld.has(code) && emitKey('down', code, 0)) pressed.push(code);
+      }
+    });
+    let timer = repeat ? setTimeout(function again() {
+      key('down', last, 0, true);
+      timer = setTimeout(again, KEY_REPEAT_MS);
+    }, KEY_REPEAT_DELAY_MS) : 0;
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      enqueue(() => {
+        for (const code of pressed.splice(0).reverse()) emitKey('up', code, 0);
+      });
+      if (latched.size && !modifierBits[last]) clearLatched();
+    };
+  }
   function toggleModifier(code) {
     if (!modifierBits[code]) return;
     if (latched.has(code)) {
@@ -699,6 +733,29 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, lens, soft
     wireButtons = 0;
     cancelGesture(emitWire);
   }
+  function keyCombo(modCode, keyCode) {
+    const bit = modifierBits[modCode] || 0;
+    const consumed = consumeLatched();
+    const combo = () => {
+      const pressed = !wireHeld.has(modCode);
+      if (pressed) emitKey('down', modCode, 0);
+      emitKey('down', keyCode, 0);
+      emitKey('up', keyCode, 0);
+      if (pressed) emitKey('up', modCode, 0);
+      if (consumed.length) releaseLatchedCodes(consumed, emitKey);
+    };
+    if (onBeforePaste && keyCode === 'KeyV' && (bit === 2 || bit === 8)) {
+      paste(combo, undefined, () => {
+        if (consumed.length) releaseLatchedCodes(consumed, emitKey);
+      });
+    }
+    else if (onRemoteClipboardAction && (keyCode === 'KeyC' || keyCode === 'KeyX') && (bit === 2 || bit === 8)) {
+      enqueue(() => {
+        onRemoteClipboardAction();
+        combo();
+      });
+    } else enqueue(combo);
+  }
   function sendSas() {
     releaseAll();
     return transmit({ type: 'sas' });
@@ -733,33 +790,8 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, lens, soft
     },
     keyTap,
     keyPress,
-    // Holds a key down until called again with down false (the screen hold key).
-    keyHold(code, down) {
-      key(down ? 'down' : 'up', code, 0);
-    },
-    keyCombo(modCode, keyCode) {
-      const bit = modifierBits[modCode] || 0;
-      const consumed = consumeLatched();
-      const combo = () => {
-        const pressed = !wireHeld.has(modCode);
-        if (pressed) emitKey('down', modCode, 0);
-        emitKey('down', keyCode, 0);
-        emitKey('up', keyCode, 0);
-        if (pressed) emitKey('up', modCode, 0);
-        if (consumed.length) releaseLatchedCodes(consumed, emitKey);
-      };
-      if (onBeforePaste && keyCode === 'KeyV' && (bit === 2 || bit === 8)) {
-        paste(combo, undefined, () => {
-          if (consumed.length) releaseLatchedCodes(consumed, emitKey);
-        });
-      }
-      else if (onRemoteClipboardAction && (keyCode === 'KeyC' || keyCode === 'KeyX') && (bit === 2 || bit === 8)) {
-        enqueue(() => {
-          onRemoteClipboardAction();
-          combo();
-        });
-      } else enqueue(combo);
-    },
+    chordPress,
+    keyCombo,
     toggleModifier,
     clearLatched,
     hasModifier: (code) => latched.has(code),

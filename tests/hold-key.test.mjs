@@ -1,27 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readHoldKeyPrefs, writeHoldKeyPrefs, installHoldKey, holdKeyLabel } from '../web/hold-key.js';
+import { installHoldKey } from '../web/hold-key.js';
 
-function memoryStorage() {
-  const map = new Map();
-  return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)) };
-}
-
-test('hold key is off by default and holds fn', () => {
-  assert.deepEqual(readHoldKeyPrefs(memoryStorage()), { enabled: false, code: 'Fn' });
-});
-
-test('hold key prefs keep a known key and drop an unknown one', () => {
-  const storage = memoryStorage();
-  writeHoldKeyPrefs({ enabled: true, code: 'ControlRight' }, storage);
-  assert.deepEqual(readHoldKeyPrefs(storage), { enabled: true, code: 'ControlRight' });
-  writeHoldKeyPrefs({ enabled: true, code: 'KeyQ' }, storage);
-  assert.equal(readHoldKeyPrefs(storage).code, 'Fn');
-  assert.equal(holdKeyLabel('F13'), 'F13');
-  assert.equal(holdKeyLabel('Fn'), 'holdKey.fn');
-});
-
-test('the button holds the key from finger down to finger up', () => {
+function fakeButton(options) {
   const handlers = {};
   const classes = new Set();
   const button = {
@@ -30,42 +11,74 @@ test('the button holds the key from finger down to finger up', () => {
     setAttribute() {},
     classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) },
   };
-  const sent = [];
-  installHoldKey(button, { keyHold: (code, down) => sent.push([code, down]), getCode: () => 'Fn' });
-  const fire = (type, e = {}) => handlers[type].forEach((fn) => fn({ pointerId: 1, preventDefault() {}, stopPropagation() {}, ...e }));
+  const log = [];
+  installHoldKey(button, { press: () => { log.push('down'); return () => log.push('up'); }, ...options(log) });
+  const fire = (type, e = {}) => handlers[type].forEach((fn) => fn({
+    pointerId: 1, pointerType: 'touch', clientX: 0, clientY: 0, detail: 1, cancelable: true,
+    preventDefault() {}, stopPropagation() {}, ...e,
+  }));
+  return { log, fire, classes };
+}
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('the key is down exactly while the finger is on the button', () => {
+  const { log, fire, classes } = fakeButton(() => ({}));
   fire('pointerdown');
-  assert.deepEqual(sent, [['Fn', true]]);
+  assert.deepEqual(log, ['down']);
   assert.ok(classes.has('held'));
-  fire('pointerdown');
-  assert.equal(sent.length, 1);
+  fire('pointerdown', { pointerId: 2 });
   fire('pointerup', { pointerId: 2 });
-  assert.equal(sent.length, 1);
+  assert.deepEqual(log, ['down']);
   fire('pointerup');
-  assert.deepEqual(sent, [['Fn', true], ['Fn', false]]);
   fire('lostpointercapture');
-  assert.equal(sent.length, 2);
+  // The click after a touch, which can look like a screen reader's.
+  fire('click', { detail: 0 });
+  assert.deepEqual(log, ['down', 'up']);
   assert.ok(!classes.has('held'));
 });
 
-test('with press, the button uses that key press and lets go of it on lift', () => {
-  const handlers = {};
-  const button = {
-    addEventListener: (type, fn) => { (handlers[type] ||= []).push(fn); },
-    setAttribute() {},
-    classList: { add() {}, remove() {} },
-  };
-  const log = [];
-  installHoldKey(button, {
-    keyHold: () => log.push('hold'),
-    getCode: () => 'ArrowUp',
-    press: (code) => { log.push('down ' + code); return () => log.push('up'); },
-  });
-  const fire = (type, e = {}) => handlers[type].forEach((fn) => fn({ pointerId: 1, detail: 1, preventDefault() {}, stopPropagation() {}, ...e }));
-  fire('pointerdown');
-  fire('pointerup');
-  fire('click');
-  assert.deepEqual(log, ['down ArrowUp', 'up']);
-  // A screen reader's click, with no pointer.
+test("a screen reader's click, with no pointer, presses once", () => {
+  const { log, fire } = fakeButton(() => ({}));
   fire('click', { detail: 0 });
-  assert.deepEqual(log, ['down ArrowUp', 'up', 'down ArrowUp', 'up']);
+  assert.deepEqual(log, ['down', 'up']);
+});
+
+test('in a row that scrolls, a tap still presses and a swipe does not', async () => {
+  const { log, fire } = fakeButton(() => ({ wait: () => 30 }));
+  // A quick tap: pressed and let go when the finger lifts.
+  fire('pointerdown');
+  assert.deepEqual(log, []);
+  fire('pointerup');
+  assert.deepEqual(log, ['down', 'up']);
+  // A swipe: moved before the wait was over, so nothing is pressed.
+  fire('pointerdown');
+  fire('pointermove', { clientX: 12 });
+  fire('pointercancel');
+  await wait(45);
+  assert.deepEqual(log, ['down', 'up']);
+  // The browser took the finger to scroll without a move being seen.
+  fire('pointerdown');
+  fire('pointercancel');
+  await wait(45);
+  assert.deepEqual(log, ['down', 'up']);
+  // A long press: down after the wait, up with the finger.
+  fire('pointerdown');
+  await wait(45);
+  assert.deepEqual(log, ['down', 'up', 'down']);
+  fire('pointerup');
+  assert.deepEqual(log, ['down', 'up', 'down', 'up']);
+});
+
+test('while the key is down the row may not scroll, and a slide is reported', () => {
+  const { log, fire } = fakeButton((l) => ({ onSlide: (dx) => l.push(dx) }));
+  let stopped = 0;
+  const move = { cancelable: true, preventDefault: () => { stopped++; } };
+  fire('touchmove', move);
+  assert.equal(stopped, 0);
+  fire('pointerdown', { clientX: 100 });
+  fire('touchmove', move);
+  assert.equal(stopped, 1);
+  fire('pointermove', { clientX: 140 });
+  fire('pointerup');
+  assert.deepEqual(log, ['down', 40, 'up']);
 });

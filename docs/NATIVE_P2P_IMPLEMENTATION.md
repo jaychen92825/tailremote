@@ -1147,6 +1147,21 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.7: shortcuts of your own; no more windows that aren't there
+
+- Report: Claude was in the app manager twice, and the entry just called
+  Claude only said "That window is no longer available." It was a closed
+  window the app keeps, on no desktop; Tailscale and others have such windows
+  too. The list took every titled window that is not on screen for one on
+  another desktop. See Search matches app names in DEVELOPMENT.md.
+- Report: shortcuts should be keys of one's own choice, press as long as
+  the finger does, and be more than one, in a row that scrolls; first of all
+  the Mac's own window overview. The one hold key became a list, with Mission
+  Control in it from the start. See Shortcuts in DEVELOPMENT.md.
+- Found on the way: in browsers whose click after a touch carries no click
+  count, a tap on an arrow key above the keyboard was sent twice (it looked
+  like a screen reader's click).
+
 ### 2.5.6: room for what is too wide; a faster pointer
 
 - Report (Jay): windows wider than the phone's portrait width are cut off and

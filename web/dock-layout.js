@@ -1,11 +1,15 @@
-// Touch screen mode: the keyboard, Apps and hold-key buttons live in a low
+// Touch screen mode: the keyboard, Apps and shortcut buttons live in a low
 // bar at the bottom of the screen. The Mac's picture ends above the bar, so
 // nothing is covered. The bar can be folded away (a small handle stays to
 // open it again, and the picture takes the room back), and any button can be
 // dragged out of the bar to stay on the screen where it is put, or dragged
 // back into the bar. Arranging is a mode of its own (the move button in the
 // bar), so dragging the keyboard button still drives the mouse and holding
-// the hold key still holds the key.
+// a shortcut still holds its keys.
+//
+// Shortcuts sit in a row of their own next to the keyboard and Apps buttons.
+// When there are more than fit between the bar's left and right buttons, that
+// row scrolls sideways.
 
 import { localStore } from './api.js';
 
@@ -44,11 +48,13 @@ export function dropPlacement({ x, y, viewer, barTop, size = BUTTON_SIZE }) {
 }
 
 export function installDockLayout({
-  viewer, bar, slots, arrangeButton, doneButton, collapseButton, openButton, buttons, toolbar,
+  viewer, bar, slots, keys = null, arrangeButton, doneButton, collapseButton, openButton, buttons, toolbar,
   onStripChange = () => {}, showToast = () => {}, t = (k) => k, storage,
 }) {
-  const managed = buttons.filter(Boolean);
-  if (!viewer || !bar || !slots || !managed.length) return { setActive() {}, setKeyboardOpen() {} };
+  const fixed = buttons.filter(Boolean);
+  let shortcuts = [];
+  let managed = fixed;
+  if (!viewer || !bar || !slots || !managed.length) return { setActive() {}, setKeyboardOpen() {}, setShortcuts() {}, scrolls: () => false };
   const homes = new Map(managed.map((b) => [b, { parent: b.parentNode, next: b.nextSibling }]));
   // The top toolbar joins the bar too (input mode, display, More), so the
   // screen has one place for controls; it folds away with the bar.
@@ -67,6 +73,26 @@ export function installDockLayout({
     const rect = viewer.getBoundingClientRect();
     button.style.setProperty('--fx', `${Math.round(pos.x * rect.width - BUTTON_SIZE / 2)}px`);
     button.style.setProperty('--fy', `${Math.round(pos.y * rect.height - BUTTON_SIZE / 2)}px`);
+  }
+
+  // Puts a row's buttons in their usual order (also after one is dragged out
+  // and back). A row already in order is left alone: moving a button lets go
+  // of a finger on it.
+  function order(row, wanted) {
+    const now = [...row.children].filter((node) => wanted.includes(node));
+    if (now.length === wanted.length && now.every((node, i) => node === wanted[i])) return;
+    const end = row === slots && keys?.parentNode === slots ? keys : null;
+    for (const button of wanted) row.insertBefore(button, end);
+  }
+
+  // Whether the shortcuts need scrolling, and on which side more of them wait.
+  function syncScroll() {
+    if (!keys) return;
+    const room = keys.scrollWidth - keys.clientWidth;
+    const scrolls = active && room > 1;
+    setClass(keys, 'scrolls', scrolls);
+    setClass(keys, 'more-left', scrolls && keys.scrollLeft > 2);
+    setClass(keys, 'more-right', scrolls && keys.scrollLeft < room - 2);
   }
 
   function render() {
@@ -90,16 +116,17 @@ export function installDockLayout({
         setClass(button, 'dock-floating', true);
         placeFloating(button, pos);
       } else {
-        if (button.parentNode !== slots) slots.append(button);
         setClass(button, 'dock-floating', false);
         setClass(button, 'dock-in-bar', true);
         button.style.removeProperty('--fx');
         button.style.removeProperty('--fy');
       }
     }
-    // Keep the bar's buttons in their usual order (keyboard, Apps, hold key),
-    // also after one is dragged out and back.
-    for (const button of managed) if (button.parentNode === slots) slots.append(button);
+    if (active) {
+      const inBar = (button) => !layout.floating[button.id];
+      order(slots, fixed.filter(inBar));
+      if (keys) order(keys, shortcuts.filter(inBar));
+    }
     if (toolbar) {
       if (active && toolbar.parentNode !== bar) {
         bar.insertBefore(toolbar, tools);
@@ -115,6 +142,7 @@ export function installDockLayout({
       strip = nextStrip;
       onStripChange(strip);
     }
+    syncScroll();
   }
 
   function setArranging(on) {
@@ -148,6 +176,10 @@ export function installDockLayout({
     render();
   });
 
+  keys?.addEventListener('scroll', syncScroll, { passive: true });
+  if (keys && globalThis.ResizeObserver) new ResizeObserver(syncScroll).observe(keys);
+  const scrolls = (button) => Boolean(keys && button.parentNode === keys && keys.classList.contains('scrolls'));
+
   // While arranging, the buttons are moved, not used: these run in the
   // capture phase on the viewer, before the buttons' own handlers.
   const managedFrom = (target) => managed.find((b) => b === target || b.contains?.(target));
@@ -157,14 +189,17 @@ export function installDockLayout({
     if (!button) return;
     e.preventDefault();
     e.stopPropagation();
-    drag = { button, id: e.pointerId, moved: false, x: e.clientX, y: e.clientY };
+    drag = { button, id: e.pointerId, moved: false, x: e.clientX, y: e.clientY, scrolls: scrolls(button) };
     try { button.setPointerCapture?.(e.pointerId); } catch {}
   }, true);
   viewer.addEventListener('pointermove', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     e.preventDefault();
     e.stopPropagation();
-    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    // Sideways in a row that scrolls: scrolling it, not taking a button out.
+    if (!drag.moved && drag.scrolls && Math.abs(dx) > Math.abs(dy)) return;
     drag.moved = true;
     const rect = viewer.getBoundingClientRect();
     const { button } = drag;
@@ -196,8 +231,8 @@ export function installDockLayout({
   viewer.addEventListener('pointerup', finish, true);
 
   // Press and hold a button in the bar (or one kept on the screen) to see
-  // its name above it; letting go then doesn't press it. The hold key is
-  // left out: holding it is what it is for.
+  // its name above it; letting go then doesn't press it. Shortcuts are left
+  // out: holding one holds its keys.
   const tip = globalThis.document?.createElement?.('div');
   if (tip) {
     tip.id = 'dockTip';
@@ -212,7 +247,7 @@ export function installDockLayout({
     button.querySelector?.('.btnLabel')?.textContent?.trim() || button.title || '';
   const tipTarget = (target) => {
     const button = target?.closest?.('button');
-    if (!button || button.id === 'dockHold' || button.closest?.('#moreMenu')) return null;
+    if (!button || shortcuts.includes(button) || button.closest?.('#moreMenu')) return null;
     if (bar.contains(button) || (managed.includes(button) && button.classList.contains('dock-floating'))) return button;
     return null;
   };
@@ -273,6 +308,34 @@ export function installDockLayout({
   globalThis.addEventListener?.('resize', () => { if (active) render(); });
 
   return {
+    // Whether a button sits in the shortcut row while that has to scroll.
+    scrolls,
+    // The shortcut buttons, in order. One that is gone leaves the screen, and
+    // its place on it is forgotten.
+    setShortcuts(list) {
+      const gone = shortcuts.filter((b) => !list.includes(b));
+      const floating = { ...layout.floating };
+      let changed = false;
+      for (const button of gone) {
+        button.remove();
+        if (floating[button.id]) { delete floating[button.id]; changed = true; }
+      }
+      if (changed) {
+        layout = { ...layout, floating };
+        save();
+      }
+      const more = shortcuts.length > 0 && list.some((b) => !shortcuts.includes(b));
+      shortcuts = [...list];
+      managed = [...fixed, ...shortcuts];
+      for (const button of shortcuts) {
+        if (homes.has(button)) continue;
+        homes.set(button, { parent: viewer, next: null });
+        if (!button.parentNode) viewer.append(button);
+      }
+      render();
+      // A button just added is at the end of the row: show it.
+      if (more && keys) keys.scrollLeft = keys.scrollWidth;
+    },
     setActive(on) {
       if (active === on) return;
       active = on;
