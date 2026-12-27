@@ -196,7 +196,7 @@ function pasteLink() {
       return;
     }
     closeSheet();
-    runPairing(link);
+    openLink(link);
   };
   openSheet(tr('Paste a pairing link', '粘贴配对链接'), form);
   field.focus();
@@ -295,7 +295,18 @@ function registerWorker() {
     .catch((e) => diag.log('sw-register', 'info', { error: e.message || String(e) }));
 }
 
-async function start(mac, { auto: automatic = false } = {}) {
+/**
+ * The Mac shows one code for every phone: a paired one connects with it, a
+ * new one, or one the Mac has removed meanwhile, pairs.
+ */
+async function openLink(link) {
+  const macs = await store.listMacs().catch(() => []);
+  const mac = macs.find((m) => m.macId === link.m && m.pub === link.k && !m.needsRepair);
+  if (mac) await start(mac, { link });
+  else await runPairing(link);
+}
+
+async function start(mac, { auto: automatic = false, link = null } = {}) {
   if (live || starting) return;
   if (!automatic) stopAuto();
   const attempt = new AbortController();
@@ -364,6 +375,10 @@ async function start(mac, { auto: automatic = false } = {}) {
       return;
     }
     stopAuto();
+    if (error.code === 'not-paired' && link) {
+      await runPairing(link);
+      return;
+    }
     const repair = Boolean(deviceKeyNotice()) || error.code === 'not-paired';
     showFailure(mac, deviceKeyNotice() || error.message || String(error),
       { again: repair ? { label: tr('Pair again', '重新配对'), run: showGuide } : null, error });
@@ -644,7 +659,7 @@ async function main() {
   if (link) {
     // The pairing secret stays in memory only; drop it from the address bar.
     history.replaceState(null, '', '/_tr/');
-    await runPairing(link);
+    await openLink(link);
     return;
   }
   await render();

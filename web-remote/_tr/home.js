@@ -24,7 +24,7 @@ export function macDrawing(id) {
 export function pairingSteps() {
   return [
     tr('On the Mac, open the TailRemote window.', '在 Mac 上打开 TailRemote 窗口。'),
-    tr('Find P2P Access and turn it on. No code there? Click Pair a Phone.', '找到「P2P 连接」，打开开关。没看到二维码就点「配对新手机」。'),
+    tr('Find P2P Access and turn it on: a code shows up.', '找到「P2P 连接」，打开开关，会出现二维码。'),
     tr('Scan the code with this phone\'s camera, then click Allow on the Mac.', '用这台手机的相机扫码，然后在 Mac 上点「允许」。'),
   ];
 }

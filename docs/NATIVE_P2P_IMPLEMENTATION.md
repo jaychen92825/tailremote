@@ -1148,6 +1148,26 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.12: one code for new and paired phones
+
+- Report: once a phone was paired, the P2P card had only the list of phones
+  and Pair a Phone. A paired phone that wanted to connect again found no code
+  and no link.
+- The card now always shows the code and Copy Link, with the page's plain
+  address under them. Pair a Phone and Cancel are gone; the menu's entry is
+  called Connect a Phone.
+- Phone page: a link whose Mac (id and key) this phone is paired with connects
+  at once; the code in it isn't used, so an old link works too. If the Mac
+  has removed the phone meanwhile, it goes on to pairing with the same link.
+  A phone that isn't paired pairs as before.
+- Security: the code is on show more often than before (whenever the window
+  is), under the same rules: single use, 5 minutes, and nothing is paired
+  without Allow on the Mac.
+- The code stays through a short drop of the signaling connection, so the
+  window doesn't change its height each time.
+- Tests: `tests/e2e/remote-fallback.test.mjs` (paired, removed, new, old
+  link); `checkPhones` in `--ui-snapshot`.
+
 ### 2.5.11: one link that finds its own way; one page in the main window
 
 - Question: can one link try the ways in order? The address of the remote page

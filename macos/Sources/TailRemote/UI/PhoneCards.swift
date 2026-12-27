@@ -24,7 +24,8 @@ struct P2PState: Equatable {
     var available = false
     var link: Link = .off
     var phones: [Phone] = []
-    /// The link in the QR code; nil while no code is on show.
+    /// The link in the QR code, for a new phone and a paired one alike; nil
+    /// while no code is on show.
     var pairingLink: String?
     var copied = false
     /// The signaling server in use, as shown to the user.
@@ -108,8 +109,6 @@ final class P2PShareCard: NSObject {
     var onSetServer: (() -> Void)?
     var onCopyPrompt: (() -> Void)?
     var onCopyUpdatePrompt: (() -> Void)?
-    var onPair: (() -> Void)?
-    var onHideCode: (() -> Void)?
     var onCopyLink: (() -> Void)?
     var onRemovePhone: ((String) -> Void)?
 
@@ -131,15 +130,12 @@ final class P2PShareCard: NSObject {
     private let serverStepsStack: NSStackView
     let codeRow: NSStackView
     private let stepOne = HubTheme.makeLabel("", size: 13, singleLine: false)
-    private let stepTwo = HubTheme.makeLabel("", size: 13, singleLine: false)
+    let stepTwo = HubTheme.makeLabel("", size: 13, singleLine: false)
     private let codeNote = HubTheme.makeLabel("", size: 11, color: .secondaryLabelColor, singleLine: false)
     private let copyButton = ModernButton(variant: .secondary, compact: true)
-    private let hideButton = ModernButton(variant: .secondary, compact: true)
     private var qrBadge = QRCodeBadge(size: 156)
     private let phonesDivider = HubTheme.makeDivider(alpha: 0.45)
     private let phonesStack = HubTheme.makeStack(orientation: .vertical, alignment: .width, spacing: 10)
-    let pairButton = ModernButton(variant: .secondary, leadingSymbol: "qrcode")
-    private let pairRow: NSStackView
     let serverRow: NSStackView
     private var renderedPhones: [P2PState.Phone]?
     private var isOn = false
@@ -148,19 +144,21 @@ final class P2PShareCard: NSObject {
     override init() {
         let numbered = Self.numbered([stepOne, stepTwo])
         let steps = HubTheme.makeStack(numbered, orientation: .vertical, alignment: .leading, spacing: 8)
-        let buttons = HubTheme.makeStack([copyButton, hideButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
+        let buttons = HubTheme.makeStack([copyButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
         let left = HubTheme.makeStack([steps, buttons, codeNote], orientation: .vertical, alignment: .leading, spacing: 14)
         left.setCustomSpacing(10, after: buttons)
-        for stack in numbered + [steps, buttons, left] { stack.setHuggingPriority(.required, for: .vertical) }
-        for (label, width) in [(stepOne, 220), (stepTwo, 220), (codeNote, 236)] as [(NSTextField, CGFloat)] {
+        for stack in [steps, buttons, left] { stack.setHuggingPriority(.required, for: .vertical) }
+        // Below the labels' own resistance, or a second line is cut off.
+        for stack in numbered { stack.setHuggingPriority(.init(700), for: .vertical) }
+        for (label, width) in [(stepOne, 220), (stepTwo, 220), (codeNote, 260)] as [(NSTextField, CGFloat)] {
             label.preferredMaxLayoutWidth = width
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.setContentCompressionResistancePriority(.required, for: .vertical)
         }
         codeRow = HubTheme.makeStack(
             [left, HubTheme.makeSpacer(minWidth: 14, priority: .init(1)), qrBadge.view],
             orientation: .horizontal, alignment: .centerY, spacing: 0
         )
-        pairRow = HubTheme.makeStack([pairButton, HubTheme.makeSpacer(priority: .init(1))], orientation: .horizontal, alignment: .centerY)
         let numberedServerSteps = Self.numbered(serverSteps)
         serverStepsStack = HubTheme.makeStack(numberedServerSteps, orientation: .vertical, alignment: .leading, spacing: 8)
         let serverButtons = HubTheme.makeStack([promptButton, serverButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
@@ -194,8 +192,6 @@ final class P2PShareCard: NSObject {
 
         serverButton.onClick = { [weak self] in self?.onSetServer?() }
         promptButton.onClick = { [weak self] in self?.onCopyPrompt?() }
-        pairButton.onClick = { [weak self] in self?.onPair?() }
-        hideButton.onClick = { [weak self] in self?.onHideCode?() }
         copyButton.onClick = { [weak self] in self?.onCopyLink?() }
 
         let titleRow = HubTheme.makeStack([titleLabel, serverPill], orientation: .horizontal, alignment: .centerY, spacing: 6)
@@ -205,7 +201,7 @@ final class P2PShareCard: NSObject {
             orientation: .horizontal, alignment: .centerY, spacing: 12
         )
 
-        for item in [HubTheme.makeDivider(alpha: 0.45), serverRow, codeRow, phonesDivider, phonesStack, pairRow] {
+        for item in [HubTheme.makeDivider(alpha: 0.45), serverRow, codeRow, phonesDivider, phonesStack] {
             body.addArrangedSubview(item)
         }
         let root = HubTheme.makeStack([header, body], orientation: .vertical, alignment: .width, spacing: 14)
@@ -217,6 +213,7 @@ final class P2PShareCard: NSObject {
     private static func numbered(_ labels: [NSTextField]) -> [NSStackView] {
         labels.enumerated().map { index, label in
             let number = HubTheme.makeLabel("\(index + 1)", size: 13, weight: .semibold, color: .secondaryLabelColor)
+            number.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
             number.setContentHuggingPriority(.required, for: .horizontal)
             number.setContentCompressionResistancePriority(.required, for: .horizontal)
             return HubTheme.makeStack([number, label], orientation: .horizontal, alignment: .firstBaseline, spacing: 8)
@@ -293,17 +290,22 @@ final class P2PShareCard: NSObject {
 
         codeRow.isHidden = p2p.pairingLink == nil
         qrBadge.update(url: p2p.pairingLink)
-        if p2p.pairingLink != nil {
+        if let link = p2p.pairingLink {
             stepOne.stringValue = AppLanguage.tr("Scan this code with the phone’s camera and open the page", "用手机相机扫这个码，打开网页")
-            stepTwo.stringValue = AppLanguage.tr("Click Allow on this Mac", "在这台 Mac 上点「允许」")
-            codeNote.stringValue = AppLanguage.tr("Each code works once and is replaced after 5 minutes. Don’t share it.",
-                                                  "每个码只能用一次，5 分钟后自动更换。不要发给别人。")
+            if p2p.phones.isEmpty {
+                stepTwo.stringValue = AppLanguage.tr("Click Allow on this Mac", "在这台 Mac 上点「允许」")
+                codeNote.stringValue = AppLanguage.tr("Each code works once and is replaced after 5 minutes. Don’t share it.",
+                                                      "每个码只能用一次，5 分钟后自动更换。不要发给别人。")
+            } else {
+                stepTwo.stringValue = AppLanguage.tr("A paired phone connects. For a new one, click Allow here",
+                                                     "配对过的手机会直接连上，新手机要在这台 Mac 上点「允许」")
+                let page = Self.page(of: link)
+                codeNote.stringValue = AppLanguage.tr("A paired phone can also just open\n\(page)\nDon’t share the code or its link.",
+                                                      "配对过的手机也可以直接打开网址：\n\(page)\n二维码和复制的链接不要发给别人。")
+            }
             copyButton.variant = p2p.copied ? .success : .secondary
             copyButton.setStableWidth(forTitles: [lang.t("share.copyLink"), lang.t("share.copied")], leadingSymbols: ["link", "checkmark"])
             copyButton.configure(title: lang.t(p2p.copied ? "share.copied" : "share.copyLink"), leadingSymbol: p2p.copied ? "checkmark" : "link")
-            hideButton.configure(title: AppLanguage.tr("Cancel", "取消"))
-            // The first phone's code is what this page is for: nothing to go back to.
-            hideButton.isHidden = p2p.phones.isEmpty
         }
 
         let phones = p2p.enabled ? p2p.phones : []
@@ -322,11 +324,14 @@ final class P2PShareCard: NSObject {
             })
         }
         phonesDivider.isHidden = phones.isEmpty || codeRow.isHidden
-        pairButton.configure(title: AppLanguage.tr("Pair a Phone", "配对新手机"), leadingSymbol: "qrcode")
-        pairButton.isEnabled = p2p.link == .online
-        pairRow.isHidden = phones.isEmpty || !codeRow.isHidden
         // Connecting with no phone yet: nothing to put under the line.
         body.isHidden = serverRow.isHidden && codeRow.isHidden && phones.isEmpty
+    }
+
+    /// The address a paired phone needs, short enough to type.
+    static func page(of link: String) -> String {
+        guard let url = URL(string: link), let host = url.host else { return "" }
+        return host + (url.port.map { ":\($0)" } ?? "")
     }
 
     private var server: String?

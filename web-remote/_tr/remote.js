@@ -16,8 +16,8 @@ const zh = /^zh/i.test(navigator.language || '');
 const tr = (en, cn) => (zh ? cn : en);
 
 const PAIR_ERRORS = {
-  'pairing-expired': ['This pairing code has expired or was already used. Make a new one on the Mac.', '配对码已过期或已用过，请在 Mac 上重新生成。'],
-  'pairing-closed': ['The Mac closed this pairing code after wrong attempts. Make a new one on the Mac.', 'Mac 因为多次错误已关闭这个配对码，请重新生成。'],
+  'pairing-expired': ['This pairing code has expired or was already used. Scan the one the Mac shows now.', '配对码已过期或已用过，请扫 Mac 上现在显示的码。'],
+  'pairing-closed': ['The Mac closed this pairing code after wrong attempts. Scan the one it shows now.', 'Mac 因为多次错误已关闭这个配对码，请扫它现在显示的码。'],
   'bad-signature': ['The Mac could not verify this phone\'s signature.', 'Mac 无法验证这台手机的签名。'],
   stale: ['The request was too old when it reached the Mac. Check that the phone\'s clock is set automatically, then try again.', '请求到达 Mac 时已过期。请确认手机时间是自动设置的，然后重试。'],
   'bad-request': ['The Mac could not read the pairing request.', 'Mac 读不懂这个配对请求。'],
@@ -118,7 +118,7 @@ export function readPairingLink(text = location.hash) {
 export async function pair(link, deviceName, { log = () => {}, onPhase = () => {} } = {}) {
   if (link.e && Date.now() / 1000 > link.e) {
     log('pair-build', 'failed', { error: 'pairing code expired before use' });
-    throw new Error(tr('This pairing code has expired. Make a new one on the Mac.', '配对码已过期，请在 Mac 上重新生成。'));
+    throw new Error(tr('This pairing code has expired. Scan the one the Mac shows now.', '配对码已过期，请扫 Mac 上现在显示的码。'));
   }
   await preflight(log);
   const key = await phoneKey(log);

@@ -533,7 +533,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         items.append(makeSwitchItem(Self.tr("Unlock From Your Phone", "手机解锁"),
                                     on: host.unlock.passwordSaved, action: #selector(togglePhoneUnlock)))
         if let remote, case .online = remote.signalingState {
-            let pair = NSMenuItem(title: Self.tr("Pair a Phone…", "配对新手机…"), action: #selector(pairRemotePhone), keyEquivalent: "")
+            let pair = NSMenuItem(title: Self.tr("Connect a Phone…", "用手机连接…"), action: #selector(connectRemotePhone), keyEquivalent: "")
             pair.target = self
             items.append(pair)
         }
@@ -793,10 +793,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// The code is on the P2P card of the main window.
-    @objc private func pairRemotePhone() {
+    @objc private func connectRemotePhone() {
         showMainWindow(refreshPeers: true)
         hubModel?.reveal(.p2p)
-        hubModel?.startPairing()
     }
 
     private func askToPairRemotePhone(_ name: String, requestID: String, _ completion: @escaping (Bool) -> Void) {

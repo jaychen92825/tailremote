@@ -1,7 +1,8 @@
 // The phone page of remote access in a real browser: it uses a direct path
 // when there is one, falls back to the Mac's Tailscale address when there
 // isn't, and offers the Mac's Tailscale page when the signaling server is
-// gone. The Mac here is a second connection in the same page, which follows
+// gone. One code from the Mac connects a paired phone and pairs a new one.
+// The Mac here is a second connection in the same page, which follows
 // RemoteControlSession.swift and RemoteConnect.swift.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,7 +19,7 @@ async function installMac() {
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
   const id = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', raw))).slice(0, 22);
-  const mac = window.mac = { direct: true, tailscale: false, offers: [] };
+  const mac = window.mac = { direct: true, tailscale: false, paired: true, offers: [], pairings: 0 };
   const enc = new TextEncoder();
   const text = [];
   new MutationObserver(() => text.push(document.getElementById('status').textContent))
@@ -66,18 +67,29 @@ async function installMac() {
       if (m.t === 'challenge') ws.send(JSON.stringify({ t: 'auth', pub: b64url(raw), sig: await sign(pair.privateKey, 'tr-sig-v1|mac-auth|' + m.nonce) }));
       if (m.t === 'ready') ready();
       if (m.t === 'peer-joined') phones.set(m.peer, m);
-      if (m.t !== 'msg' || m.body.k !== 'offer') return;
+      if (m.t !== 'msg') return;
+      const send = (body) => ws.send(JSON.stringify({ t: 'msg', to: m.from, body }));
+      if (m.body.k === 'pair-req') {
+        mac.pairings += 1;
+        mac.paired = true;
+        send({ k: 'pair-ok', nonce: m.body.nonce, sig: await sign(pair.privateKey, msg.pairOk(id, phones.get(m.from).phoneId, m.body.nonce)) });
+      }
+      if (m.body.k !== 'offer') return;
+      if (!mac.paired) return send({ k: 'error', nonce: m.body.nonce, code: 'not-paired' });
       const { nonce, ts, sdp, sig } = m.body;
       const phone = phones.get(m.from);
       const trusted = await verify(phone.pub, sig, msg.offer(id, phone.phoneId, nonce, ts, await sha256B64(sdp)));
       mac.offers.push({ trusted, sdp });
       const reply = await answer(sdp);
-      ws.send(JSON.stringify({ t: 'msg', to: m.from, body: { k: 'answer', nonce, sdp: reply,
-        sig: await sign(pair.privateKey, msg.answer(id, phone.phoneId, nonce, await sha256B64(reply))) } }));
+      send({ k: 'answer', nonce, sdp: reply, sig: await sign(pair.privateKey, msg.answer(id, phone.phoneId, nonce, await sha256B64(reply))) });
     };
   });
   await store.putMac({ macId: id, pub: b64url(raw), name: 'Studio', paired: Date.now() });
   mac.stored = async () => (await store.listMacs())[0];
+  mac.forget = () => store.removeMac(id);
+  /** What the QR code says; `left`: seconds until its code runs out. */
+  mac.link = (left = 300) => location.origin + '/#pair=' + b64url(enc.encode(JSON.stringify({
+    v: 1, m: id, k: b64url(raw), c: b64url(crypto.getRandomValues(new Uint8Array(16))), n: 'Studio', e: Math.floor(Date.now() / 1000) + left })));
 }
 
 const connected = `document.getElementById('viewer').classList.contains('shown')`;
@@ -85,7 +97,7 @@ const press = (id) => `document.getElementById('${id}').click()`;
 const label = (id) => `document.getElementById('${id}').hidden ? '' : document.getElementById('${id}').textContent`;
 
 test('direct first, then Tailscale, then the Tailscale page', { timeout: 90_000 }, async (t) => {
-  const server = await startServer({ port: 0, log: () => {} });
+  let server = await startServer({ port: 0, log: () => {} });
   let up = true;
   let page;
   try {
@@ -135,6 +147,42 @@ test('direct first, then Tailscale, then the Tailscale page', { timeout: 90_000 
       await leave();
     });
 
+    // As scanned: pasted, because the Mac lives in this page and a page load ends it.
+    const openLink = async (left) => {
+      await page.evaluate(press('more'));
+      for (const name of ['Pair another Mac', 'Paste a link']) {
+        const button = `[...document.querySelectorAll('#sheetBody button')].find((b) => b.textContent === '${name}')`;
+        await page.wait(`Boolean(${button})`);
+        await page.evaluate(`${button}.click()`);
+      }
+      await page.evaluate(`document.querySelector('#sheetBody input').value = mac.link(${left}); document.querySelector('#sheetBody form').requestSubmit()`);
+    };
+
+    await t.test('the Mac\'s code connects a paired phone at once, also when it is an old one', async () => {
+      await page.evaluate('mac.direct = true; mac.tailscale = false');
+      for (const left of [300, -60]) {
+        await openLink(left);
+        await page.wait(connected);
+        assert.equal(await page.evaluate('mac.pairings'), 0);
+        await leave();
+      }
+    });
+
+    await t.test('a phone the Mac has removed pairs again with the same code', async () => {
+      await page.evaluate('mac.paired = false');
+      await openLink(300);
+      await page.wait(`document.getElementById('title').textContent === 'Studio is paired'`);
+      assert.equal(await page.evaluate('mac.pairings'), 1);
+      await page.evaluate(press('primary'));
+      await page.wait(connected);
+      await leave();
+      await page.evaluate('mac.paired = false');
+      await openLink(-60);
+      await page.wait(`/has expired/.test(document.getElementById('status').textContent)`);
+      await page.evaluate(`mac.paired = true; ${press('back')}`);
+      await page.wait(`${label('primary')} === 'Connect'`);
+    });
+
     await t.test('with the signaling server gone the page offers Tailscale instead', async () => {
       await server.close();
       up = false;
@@ -142,6 +190,21 @@ test('direct first, then Tailscale, then the Tailscale page', { timeout: 90_000 
       await page.wait(`${label('primary')} === 'Open over Tailscale'`, 20_000);
       assert.equal(await page.evaluate(label('secondary')), 'Try again');
       await shot('phone-server-gone');
+    });
+
+    await t.test('opening the page from the code: a paired phone connects, a new one pairs', async () => {
+      server = await startServer({ port: server.port, log: () => {} });
+      up = true;
+      const link = await page.evaluate('mac.link()');
+      const open = async () => {
+        await page.send('Page.navigate', { url: 'about:blank' });
+        await page.send('Page.navigate', { url: link });
+        await page.wait(`location.pathname === '/_tr/' && location.hash === '' && /Studio$/.test(document.getElementById('title')?.textContent)`);
+        return page.evaluate(`document.getElementById('title').textContent`);
+      };
+      assert.match(await open(), /^(Connecting|Couldn't connect) to Studio$/);
+      await page.evaluate(`import('/_tr/store.js').then(({ store }) => store.listMacs().then((macs) => store.removeMac(macs[0].macId)))`);
+      assert.match(await open(), /^(Pairing|Couldn't pair) with Studio$/);
     });
   } finally {
     await page?.close();

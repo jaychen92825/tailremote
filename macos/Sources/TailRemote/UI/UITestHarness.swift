@@ -30,7 +30,7 @@ enum UITestHarness {
             model.networkError = nil
             model.peers = Array(makePeers().prefix(1))
         }
-        let link = "https://signal.example.workers.dev/#pair=" + String(repeating: "eyJjIjoiQUJDREVG", count: 17)
+        let link = "https://tailremote-signal.some-longer-name.workers.dev/#pair=" + String(repeating: "eyJjIjoiQUJDREVG", count: 17)
         let old = Date(timeIntervalSinceNow: -7200)
         let phones: [P2PState.Phone] = [
             .init(id: "a", name: "iPhone 17 Pro", paired: old, lastSeen: old, path: "P2P"),
@@ -60,10 +60,9 @@ enum UITestHarness {
             .init(name: "p2p-checking", p2p: .init(available: true, link: .noServer, checkingServer: true, canDeployServer: true)),
             .init(name: "p2p-no-server-no-files", p2p: .init(available: true, link: .noServer)),
             .init(name: "p2p-first-code", p2p: .init(available: true, link: .online, pairingLink: link), unlock: .init(on: true)),
-            .init(name: "p2p-only", p2p: .init(available: true, link: .online, phones: phones), tailscale: noTailscale),
-            .init(name: "p2p-phones", p2p: .init(available: true, link: .online, phones: phones), unlock: .init(on: true, devices: devices)),
-            .init(name: "p2p-others", p2p: .init(available: true, link: .online, phones: phones), others: true, lan: true),
-            .init(name: "p2p-second-code", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link), unlock: .init(on: true, devices: devices)),
+            .init(name: "p2p-only", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link), tailscale: noTailscale),
+            .init(name: "p2p-phones", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link), unlock: .init(on: true, devices: devices)),
+            .init(name: "p2p-others", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link), others: true, lan: true),
             .init(name: "p2p-offline", p2p: .init(available: true, link: .waiting(error: "timeout"), phones: phones), unlock: .init(on: true, devices: [devices[0]])),
         ]
         for (code, dark) in [("zh-Hans", false), ("en", true)] {
@@ -132,8 +131,8 @@ enum UITestHarness {
         }
     }
 
-    /// The P2P card: the first phone's code shows by itself, another one's
-    /// only when asked for, and none in a window nobody sees.
+    /// The P2P card: one code for new and paired phones, always on show, but
+    /// none in a window nobody sees.
     private static func checkPhones(_ model: HubViewModel, _ vc: HubViewController) {
         // Asking about unlocking reads the real state again: put this back after.
         let ready = {
@@ -149,11 +148,10 @@ enum UITestHarness {
         var serverSet = false
         var asksForAddress = 0
         var prompts = 0
-        var codes = 0
         var removed: String?
         model.p2pHooks = .init(
             state: { state },
-            pairingLink: { codes += 1; return "https://signal.example/#pair=test" },
+            pairingLink: { "https://signal.example/#pair=test" },
             setEnabled: { state.link = !$0 ? .off : serverSet ? .online : .noServer },
             setServer: { asksForAddress += 1 },
             askToRemove: { removed = $0.id },
@@ -199,12 +197,20 @@ enum UITestHarness {
 
         state.phones = [.init(id: "one", name: "One", paired: Date(timeIntervalSinceNow: -60), lastSeen: nil, path: nil)]
         model.refreshP2P()
-        check(vc.p2pCard.codeRow.isHidden && vc.p2pCard.pairButton.accessibilityPerformPress(), "phones-pair-another")
-        check(!vc.p2pCard.codeRow.isHidden, "phones-second-code")
-        let made = codes
-        state.phones.append(.init(id: "two", name: "Two", paired: Date(timeIntervalSinceNow: 1), lastSeen: nil, path: nil))
+        check(!vc.p2pCard.codeRow.isHidden && vc.p2pCard.stepTwo.stringValue.contains(AppLanguage.tr("paired phone", "配对过的手机")), "phones-code-to-connect-again")
+        for link in [P2PState.Link.waiting(error: "x"), .connecting] {
+            state.link = link
+            model.refreshP2P()
+            check(!vc.p2pCard.codeRow.isHidden, "phones-code-stays-through-a-drop")
+        }
+        model.windowVisible = false
+        model.windowVisible = true
+        check(vc.p2pCard.codeRow.isHidden, "phones-no-new-code-without-the-server")
+        state.link = .online
+        state.phones.append(.init(id: "two", name: "Two", paired: Date(), lastSeen: nil, path: nil))
         model.refreshP2P()
-        check(vc.p2pCard.codeRow.isHidden && codes == made, "phones-code-gone-once-paired")
+        check(!vc.p2pCard.codeRow.isHidden, "phones-code-after-a-drop")
+        check(P2PShareCard.page(of: "https://signal.example:8443/#pair=x") == "signal.example:8443", "phones-page-address")
         model.removePhone(id: "two")
         check(removed == "two", "phones-remove-asks")
 

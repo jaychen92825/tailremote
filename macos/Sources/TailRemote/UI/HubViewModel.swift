@@ -244,13 +244,9 @@ final class HubViewModel {
     var windowVisible = false {
         didSet {
             guard windowVisible != oldValue else { return }
-            if !windowVisible { pairingSince = nil }
             refreshP2P()
         }
     }
-    /// When "Pair a Phone" was clicked, until a phone was paired or it was
-    /// cancelled. The first phone needs no click: the page shows its code.
-    private var pairingSince: Date?
     var othersChoice = UserDefaults.standard.object(forKey: "OtherWaysShown") as? Bool {
         didSet { if othersChoice != oldValue { notifyChange() } }
     }
@@ -426,10 +422,14 @@ final class HubViewModel {
     func refreshP2P() {
         guard let hooks = p2pHooks else { return }
         var next = hooks.state()
-        if let since = pairingSince, next.phones.contains(where: { $0.paired > since }) { pairingSince = nil }
-        if next.link == .online, windowVisible, next.phones.isEmpty || pairingSince != nil {
-            next.pairingLink = hooks.pairingLink()
+        // On show for paired phones too: scanning is how they connect again.
+        // Stays through a short drop, so the window doesn't change its height.
+        let usable = switch next.link {
+        case .online: true
+        case .connecting, .waiting: p2p.pairingLink != nil
+        case .off, .noServer: false
         }
+        if usable, windowVisible { next.pairingLink = hooks.pairingLink() }
         next.copied = p2p.copied && next.pairingLink == p2p.pairingLink
         next.promptCopied = p2p.promptCopied
         p2p = next
@@ -440,16 +440,6 @@ final class HubViewModel {
         refreshP2P()
         // Its card may have just moved to the other ways: keep it in sight.
         reveal(.p2p)
-    }
-
-    func startPairing() {
-        pairingSince = Date()
-        refreshP2P()
-    }
-
-    func stopPairing() {
-        pairingSince = nil
-        refreshP2P()
     }
 
     func copyPairingLink() {
