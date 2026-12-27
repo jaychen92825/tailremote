@@ -733,13 +733,20 @@ final class PlatformWindows {
     var resizeDisplay: @MainActor (CGDirectDisplayID, Int, Int) async -> Bool = { _, _, _ in false }
     /// Whether a display is TailRemote's virtual display; set by the host controller.
     var isVirtualDisplay: @MainActor (CGDirectDisplayID) -> Bool = { _ in false }
-    /// The virtual display was widened for this window; base is the size before.
-    private var widened: (display: CGDirectDisplayID, base: CGSize, window: String)?
+    /// The virtual display was widened for a window of this app; base is the size before.
+    private var widened: (display: CGDirectDisplayID, base: CGSize, window: String, pid: Int32)?
+    /// Dialogs and floating panels larger than the display.
+    private var overflow = OverflowWatch()
+    /// Widths asked for on the phone, by app.
+    private var widenChoices = WidenChoices()
+    /// When the app the display was widened for left the front.
+    private var leftFrontAt: TimeInterval?
 
     /// Forget a widened mode, because someone set the display's size directly
     /// (for example the phone refitting after a rotation).
     func clearWidened() {
         widened = nil
+        overflow.clear()
         // The display changed size (for example after a rotation): fit the
         // front filled window again on the next look.
         fittedWindow = nil
@@ -760,41 +767,62 @@ final class PlatformWindows {
         return (Int(width), Int(height))
     }
 
-    /// Puts a window on a display and, on the virtual display with fill,
-    /// picks the display width it needs, like Snug does each time it shows a
-    /// window: back to the base width when the display was widened for
-    /// another window, then wider again only if this window will not fit.
+    /// The mode a window with this minimum size needs: the base one when it
+    /// fits there, otherwise just wide enough. chrome: what the menu bar and
+    /// the Dock take off the display.
+    static func mode(for minimum: CGSize?, base: CGSize, chrome: CGSize) -> CGSize {
+        let room = CGSize(width: base.width - chrome.width, height: base.height - chrome.height)
+        guard let minimum, room.width > 0, room.height > 0,
+              minimum.width > room.width + 2 || minimum.height > room.height + 2,
+              let wider = widerMode(current: base, base: base,
+                                    need: max(minimum.width / room.width, minimum.height / room.height)) else { return base }
+        return CGSize(width: wider.width, height: wider.height)
+    }
+
+    /// The same shape, `factor` times as wide (at most twice).
+    static func mode(factor: Double, base: CGSize) -> CGSize {
+        guard factor > 1, let wider = widerMode(current: base, base: base, need: factor / 1.02) else { return base }
+        return CGSize(width: wider.width, height: wider.height)
+    }
+
+    /// Puts a window on a display and, on the virtual display, picks the
+    /// display width it needs, like Snug does each time it shows a window:
+    /// the base width, or wider when this app is known not to fit there, or
+    /// when that shows after placing the window.
     /// prepare: also take the window out of full screen and un-minimize it.
+    /// widen: pick the width although the window isn't filled (mouse mode).
     private func fitOnDisplay(pid: Int32, window: UInt32, displayID: CGDirectDisplayID, fill: Bool,
-                              prepare: Bool) async -> CGRect? {
+                              prepare: Bool, widen: Bool = false) async -> CGRect? {
         let key = Self.key(pid: pid, window: window)
         // The display may be in the middle of a size change (the phone refits
         // after a rotation or when its toolbars move).
         var area = Self.screenSettled(displayID) ? Self.usableArea(displayID) : await settledArea(displayID)
-        let onVirtual = fill && isVirtualDisplay(displayID)
-        let minimum = onVirtual ? learnedMinimum[Self.appKey(pid)] : nil
-        if onVirtual, let wide = widened, wide.display == displayID, wide.window != key {
-            // Back to the base width, unless this app needs a wider mode anyway
-            // (then keep it and skip a second mode switch).
+        let onVirtual = (fill || widen) && isVirtualDisplay(displayID)
+        if onVirtual {
+            // One switch, straight to the width this app needs: the base one,
+            // the size it was seen to hold (some apps, such as Electron ones,
+            // take a smaller size and then grow back a moment later), what a
+            // dialog of it needed, or what was asked for on the phone.
             let current = CGDisplayBounds(displayID).size
-            let scale = current.width > 0 ? wide.base.width / current.width : 1
-            if let minimum, minimum.width > area.width * scale + 2 || minimum.height > area.height * scale + 2 {
-                widened = (display: displayID, base: wide.base, window: key)
-            } else if await resizeDisplay(displayID, Int(wide.base.width), Int(wide.base.height)) {
-                widened = nil
-                area = await settledArea(displayID)
+            let base = widened?.display == displayID ? widened?.base ?? current : current
+            let chrome = CGSize(width: max(0, current.width - area.width), height: max(0, current.height - area.height))
+            let app = Self.appKey(pid)
+            var wanted = Self.mode(for: learnedMinimum[app], base: base, chrome: chrome)
+            if let hold = overflow.hold, hold.ofFrontApp, hold.pid == pid {
+                let dialog = Self.mode(for: hold.size, base: base, chrome: .zero)
+                if dialog.width > wanted.width { wanted = dialog }
             }
-        }
-        // An app seen to hold a larger size than the display (some apps, such
-        // as Electron ones, take a smaller size and then grow back a moment
-        // later): widen first, so the window is placed once at a size it keeps.
-        if onVirtual, let minimum, minimum.width > area.width + 2 || minimum.height > area.height + 2,
-           let wider = Self.widerMode(current: CGDisplayBounds(displayID).size, base: widened?.base,
-                                      need: max(minimum.width / area.width, minimum.height / area.height)) {
-            let base = widened?.base ?? CGDisplayBounds(displayID).size
-            if await resizeDisplay(displayID, wider.width, wider.height) {
-                widened = (display: displayID, base: base, window: key)
-                area = await settledArea(displayID)
+            if let factor = widenChoices.factor(app) {
+                let asked = Self.mode(factor: factor, base: base)
+                if asked.width > wanted.width { wanted = asked }
+            }
+            if abs(wanted.width - current.width) > 1 || abs(wanted.height - current.height) > 1 {
+                if await resizeDisplay(displayID, Int(wanted.width), Int(wanted.height)) {
+                    widened = wanted == base ? nil : (display: displayID, base: base, window: key, pid: pid)
+                    area = await settledArea(displayID)
+                }
+            } else if widened != nil {
+                widened = wanted == base ? nil : (display: displayID, base: base, window: key, pid: pid)
             }
         }
         let firstArea = area
@@ -826,14 +854,14 @@ final class PlatformWindows {
         // window still fits whole and the picture just gets smaller, instead
         // of the window running off the edge. Capped at twice the base width.
         if onVirtual, let now = placed, now.width > area.width + 2 || now.height > area.height + 2 {
-            learnMinimum(pid: pid, size: now.size)
+            learnMinimum(pid: pid, size: now.size, area: area)
         }
         if onVirtual, let now = placed, now.width > area.width + 2 || now.height > area.height + 2,
            let wider = Self.widerMode(current: CGDisplayBounds(displayID).size, base: widened?.base,
                                       need: max(now.width / area.width, now.height / area.height)) {
             let base = widened?.base ?? CGDisplayBounds(displayID).size
             if await resizeDisplay(displayID, wider.width, wider.height) {
-                widened = (display: displayID, base: base, window: key)
+                widened = (display: displayID, base: base, window: key, pid: pid)
                 area = await settledArea(displayID)
                 let secondArea = area
                 placed = await background {
@@ -864,10 +892,13 @@ final class PlatformWindows {
         NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "pid:\(pid)"
     }
 
-    private func learnMinimum(pid: Int32, size: CGSize) {
+    /// Only the side that didn't fit is a minimum; the other one is just how
+    /// large the window was made (and would be too much with the phone turned).
+    private func learnMinimum(pid: Int32, size: CGSize, area: CGRect) {
         let key = Self.appKey(pid)
         let old = learnedMinimum[key] ?? .zero
-        learnedMinimum[key] = CGSize(width: max(old.width, size.width), height: max(old.height, size.height))
+        learnedMinimum[key] = CGSize(width: size.width > area.width + 2 ? max(old.width, size.width) : old.width,
+                                     height: size.height > area.height + 2 ? max(old.height, size.height) : old.height)
     }
 
     /// What the last fit used and got, to notice when the display changed
@@ -896,7 +927,9 @@ final class PlatformWindows {
     /// (it was already there, or opened there), the way Snug fills whatever
     /// window is shown on a touch screen. Set by the viewer while it is in
     /// touch mode on the virtual display; nil turns it off.
-    private(set) var autoFit: (key: String, fontSteps: Int, lock: Bool)?
+    /// widenOnly: mouse mode, where windows keep their own size and place; only
+    /// one that is larger than the display is made to fit.
+    private(set) var autoFit: (key: String, fontSteps: Int, lock: Bool, widenOnly: Bool)?
 
     /// lock: the viewer asked for a fixed screen size: it keeps the base size
     /// it set and does not refit for toolbars, the keyboard or app switches.
@@ -904,8 +937,8 @@ final class PlatformWindows {
     /// example Claude) still gets a wider mode that just fits it, like Snug,
     /// and the display goes back to the base size when another app comes to
     /// the front; the viewer leaves those host-side switches alone.
-    func setAutoFit(displayKey: String?, fontSteps: Int = 0, lock: Bool = false) {
-        autoFit = displayKey.map { (key: $0, fontSteps: fontSteps, lock: lock) }
+    func setAutoFit(displayKey: String?, fontSteps: Int = 0, lock: Bool = false, widenOnly: Bool = false) {
+        autoFit = displayKey.map { (key: $0, fontSteps: fontSteps, lock: lock, widenOnly: widenOnly) }
         if autoFit != nil { ensureFitWatch() }
     }
 
@@ -927,11 +960,37 @@ final class PlatformWindows {
               let front = NSWorkspace.shared.frontmostApplication,
               !WindowAX.isOwnProcess(front.processIdentifier) else { return }
         let pid = front.processIdentifier
+        if await watchOverflow(front: pid) { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let wide = widened, wide.pid != pid {
+            // An app that comes to the front for a blink isn't leaving.
+            let since = leftFrontAt ?? now
+            leftFrontAt = since
+            guard now - since >= OverflowWatch.grace - 0.1 else { return }
+        } else {
+            leftFrontAt = nil
+        }
         let found: (id: UInt32, frame: CGRect?)? = await background { WindowAX.focusedWindow(pid: pid) }
-        guard let focused = found?.id else { return }
+        guard let focused = found?.id else {
+            // Nothing to fit (the desktop, say): only go back to normal. A
+            // password prompt or another system panel isn't leaving the app.
+            if let wide = widened, wide.pid != pid, front.activationPolicy == .regular { await unwiden(ifFor: nil) }
+            return
+        }
         let key = Self.key(pid: pid, window: focused)
         if placements[key] == nil, let auto = autoFit, let target = resolveDisplay(auto.key), isVirtualDisplay(target),
-           found?.frame != nil, !fitBusy {
+           let frame = found?.frame, !fitBusy {
+            if auto.widenOnly {
+                // Asked to have more room before: as then, it fills the display.
+                if widenChoices.factor(Self.appKey(pid)) != nil,
+                   CGDisplayBounds(target).contains(CGPoint(x: frame.midX, y: frame.midY)) {
+                    _ = try? await move(pid: pid, window: focused, to: target, displayKey: auto.key, fill: true,
+                                        fontSteps: auto.fontSteps)
+                } else {
+                    await fitIfCutOff(pid: pid, window: focused, frame: frame, displayID: target)
+                }
+                return
+            }
             // A window in front that was never placed: take it over and fill
             // it on the virtual display. That covers one already there and
             // one on the Mac's own screen that was brought to the front from
@@ -956,13 +1015,148 @@ final class PlatformWindows {
             // what the app holds, so the refit widens the display for it.
             if WindowAX.matches(last.area, area), let frame = found?.frame,
                frame.width > area.width + 4 || frame.height > area.height + 4 {
-                learnMinimum(pid: pid, size: frame.size)
+                learnMinimum(pid: pid, size: frame.size, area: area)
             }
         }
         fitBusy = true
         defer { fitBusy = false }
         _ = await fitOnDisplay(pid: pid, window: focused, displayID: displayID, fill: true, prepare: false)
         if fitted?.key == key { fitted?.retries = retries }
+    }
+
+    /// Mouse mode: a front window on the virtual display that is larger than
+    /// it is made to fit, the display widened if the app won't get smaller.
+    /// Any other window is left as it is.
+    private func fitIfCutOff(pid: Int32, window: UInt32, frame: CGRect, displayID: CGDirectDisplayID) async {
+        let key = Self.key(pid: pid, window: window)
+        guard Self.screenSettled(displayID) else { return }
+        if let wide = widened, wide.pid != pid {
+            await unwiden(ifFor: nil)
+            return // The next look sees what the window does with the normal size.
+        }
+        let area = Self.usableArea(displayID)
+        guard CGDisplayBounds(displayID).contains(CGPoint(x: frame.midX, y: frame.midY)),
+              frame.width > area.width + 4 || frame.height > area.height + 4 else { return }
+        var tries = 0
+        if let last = fitted, last.key == key, WindowAX.matches(last.area, area) {
+            guard last.retries < 2 else { return }
+            tries = last.retries + 1
+            learnMinimum(pid: pid, size: frame.size, area: area)
+        }
+        fitBusy = true
+        defer { fitBusy = false }
+        _ = await fitOnDisplay(pid: pid, window: window, displayID: displayID, fill: false, prepare: false, widen: true)
+        if fitted?.key == key { fitted?.retries = tries }
+    }
+
+    /// Processes whose panels cover whole screens by design.
+    private static let screenPanels: Set<String> = [
+        "com.apple.dock", "com.apple.notificationcenterui", "com.apple.controlcenter", "com.apple.WindowManager",
+        "com.apple.loginwindow", "com.apple.screencaptureui", "com.apple.wallpaper.agent",
+    ]
+
+    /// Everything the window server shows, front to back.
+    private static func shownWindows() -> [OverflowWatch.Row] {
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return info.compactMap { window in
+            guard let id = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let dict = window[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict as CFDictionary) else { return nil }
+            return .init(id: id, pid: pid, layer: (window[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0,
+                         alpha: (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1, bounds: bounds)
+        }
+    }
+
+    /// Widens the display for a dialog or a floating panel that is cut off,
+    /// and lets go of it later. True while the front window has to wait.
+    private func watchOverflow(front: Int32) async -> Bool {
+        guard let key = autoFit?.key ?? widened.flatMap({ _ in placements.values.first { $0.filled == true }?.display }),
+              let displayID = resolveDisplay(key), isVirtualDisplay(displayID) else { return false }
+        // Changing size right now: look again in a moment.
+        guard Self.screenSettled(displayID) else { return overflow.holdsFitting(front: front) }
+        let display = CGDisplayBounds(displayID)
+        let rows = Self.shownWindows()
+        let screens = NSScreen.screens.map(\.frame).filter { $0.size != display.size }
+        let ignored: (Int32) -> Bool = { pid in
+            if WindowAX.isOwnProcess(pid) { return true }
+            guard let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return true }
+            return Self.screenPanels.contains(bundle)
+        }
+        var standard: Set<UInt32>? = []
+        // Asked only when a window of the front app is too large at all.
+        if rows.contains(where: { $0.pid == front && ($0.bounds.width > display.width + 4 || $0.bounds.height > display.height + 4) }) {
+            standard = await background {
+                WindowAX.windows(pid: front).map { Set($0.filter(WindowAX.isStandard).compactMap(WindowAX.windowID)) }
+            }
+        }
+        let found = OverflowWatch.cutOff(rows: rows, display: display, screens: screens, front: front, standard: standard, ignored: ignored)
+        switch overflow.next(cutOff: found, rows: rows, front: front, now: ProcessInfo.processInfo.systemUptime) {
+        case .none:
+            break
+        case .widen(let size):
+            fitBusy = true
+            defer { fitBusy = false }
+            await widenForPanel(size: size, displayID: displayID)
+        case .release:
+            // Straight on to what the front window needs.
+            leftFrontAt = 0
+            fittedWindow = nil
+            if let wide = widened, wide.window == Self.panelKey { widened?.pid = -1 }
+        }
+        return overflow.holdsFitting(front: front)
+    }
+
+    private static let panelKey = "panel"
+
+    private func widenForPanel(size: CGSize, displayID: CGDirectDisplayID) async {
+        guard let hold = overflow.hold else { return }
+        let current = CGDisplayBounds(displayID).size
+        let base = widened?.display == displayID ? widened?.base ?? current : current
+        let wanted = Self.mode(for: size, base: base, chrome: .zero)
+        guard wanted.width > current.width + 1,
+              await resizeDisplay(displayID, Int(wanted.width), Int(wanted.height)) else { return }
+        widened = (display: displayID, base: base, window: Self.panelKey, pid: hold.pid)
+        let area = await settledArea(displayID)
+        // A dialog stays where it was while the display grew around it; put it
+        // in the middle. (Sheets and system panels place themselves.)
+        guard hold.ofFrontApp else { return }
+        let pid = hold.pid, id = hold.id
+        _ = await background { () -> Bool in
+            guard let element = WindowAX.windows(pid: pid)?.first(where: { WindowAX.windowID($0) == id }),
+                  let frame = WindowAX.frame(element), !area.contains(frame) else { return false }
+            WindowAX.setPosition(element, CGPoint(x: max(area.minX, area.midX - frame.width / 2),
+                                                  y: max(area.minY, area.midY - frame.height / 2)))
+            return true
+        }
+    }
+
+    /// "Widen for this app" on the phone: one step wider for the app in front,
+    /// back to normal after the last. The window fills the display, so an app
+    /// that hides part of itself when narrow gets the room.
+    func widenFront(displayID: CGDirectDisplayID, displayKey: String, fontSteps: Int) async throws -> [String: Any] {
+        try requireTrusted()
+        guard isVirtualDisplay(displayID) else { throw PlatformError("Only the virtual display can be widened.", status: 409) }
+        guard let front = NSWorkspace.shared.frontmostApplication, !WindowAX.isOwnProcess(front.processIdentifier) else {
+            throw PlatformError("Open an app window first.", status: 409)
+        }
+        let pid = front.processIdentifier
+        let found: (id: UInt32, frame: CGRect?)? = await background { WindowAX.focusedWindow(pid: pid) }
+        guard let window = found?.id else { throw PlatformError("Open an app window first.", status: 409) }
+        let app = Self.appKey(pid)
+        let current = CGDisplayBounds(displayID).width
+        let base = widened?.display == displayID ? widened?.base.width ?? current : current
+        let factor = WidenChoices.next(after: max(widenChoices.factor(app) ?? 1, base > 0 ? current / base : 1))
+        let before = widenChoices.factor(app)
+        widenChoices.set(factor, for: app)
+        do {
+            _ = try await move(pid: pid, window: window, to: displayID, displayKey: displayKey, fill: true, fontSteps: fontSteps)
+        } catch {
+            widenChoices.set(before, for: app)
+            throw error
+        }
+        return ["app": front.localizedName ?? app, "wider": factor != nil, "last": factor == WidenChoices.steps.last,
+                "width": Int(CGDisplayBounds(displayID).width)]
     }
 
     /// Whether the window that was fitted needs another fit: the display

@@ -11,8 +11,9 @@ import ApplicationServices
 //   POST /api/apps/open          {bundleID, display?, fill?}
 //   POST /api/windows/follow     {enabled, display?, fill?}  new windows follow to the display
 //   POST /api/main-display/auto  {enabled}  make the virtual display main while it is viewed
-//   POST /api/windows/autofit    {enabled, display?, fontSteps?, lock?}  fill the front window on the display (touch mode);
-//                                lock: never change the display's size for a window (no wider modes)
+//   POST /api/windows/autofit    {enabled, display?, fontSteps?, lock?, widenOnly?}  fill the front window on the display
+//                                (touch mode); widenOnly: only make what is cut off fit (mouse mode)
+//   POST /api/windows/widen      {display?, fontSteps?}  one step more width for the app in front, normal after the last
 //   POST /api/host-blank         {enabled}  cover the Mac's own screens while someone is connected
 //   POST /api/host-blank/picture {image: base64 JPEG or PNG, or null}  picture shown on the cover
 // display defaults to the virtual display.
@@ -123,11 +124,17 @@ extension HostController {
                     throw PlatformError("TailRemote needs Accessibility access to move windows.", status: 403)
                 }
                 windows.setAutoFit(displayKey: target.key, fontSteps: try JSONObject.optInt(body, "fontSteps") ?? 0,
-                                   lock: try JSONObject.optBool(body, "lock") ?? false)
+                                   lock: try JSONObject.optBool(body, "lock") ?? false,
+                                   widenOnly: try JSONObject.optBool(body, "widenOnly") ?? false)
             } else {
                 windows.setAutoFit(displayKey: nil)
             }
             return try .json(["autofit": windows.autoFit?.key as Any])
+        case ("POST", "/api/windows/widen"):
+            let body = try JSONObject.decode(req.body)
+            let target = try displayTarget(try JSONObject.optString(body, "display"))
+            return try .json(try await windows.widenFront(displayID: target.id, displayKey: target.key,
+                                                          fontSteps: try JSONObject.optInt(body, "fontSteps") ?? 0))
         case ("POST", "/api/main-display/auto"):
             let body = try JSONObject.decode(req.body)
             guard let enabled = try JSONObject.optBool(body, "enabled") else {

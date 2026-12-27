@@ -4,10 +4,32 @@ import { installSoftKeyboard } from './input-soft-keyboard.js';
 
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
+const GAIN_FROM = 0.35; // CSS px per ms: below this the pointer moves as far as the finger
+const GAIN_FULL = 1.3; // a quick swipe
+const GAIN_MAX = 4.5;
+
+/**
+ * How much farther than the finger the pointer goes at this speed: the same
+ * distance when slow, so small targets stay easy, then more and more, so two
+ * quick swipes cross the screen. Trackpads do the same (libinput: 1 to 1 at
+ * normal speed, then rising to at most 3.5). It used to stop at 1.6, which
+ * took six swipes from the bottom to the top of a phone.
+ */
 export function mouseGain(frameWidth, speedPxPerMs) {
   if (!Number.isFinite(frameWidth) || !Number.isFinite(speedPxPerMs)) return 1;
-  const t = clamp((speedPxPerMs - 0.35) / 1.15);
-  return 1 + 0.6 * t * t * (3 - 2 * t);
+  const t = clamp((speedPxPerMs - GAIN_FROM) / (GAIN_FULL - GAIN_FROM));
+  return 1 + (GAIN_MAX - 1) * t ** 1.2;
+}
+
+/**
+ * The finger's speed, smoothed. It falls faster than it rises: slowing down
+ * near the target has to bring the fine movement back at once, or the pointer
+ * shoots past.
+ */
+export function smoothSpeed(before, now) {
+  if (!(before > 0)) return now;
+  const keep = now < before ? 0.3 : 0.4;
+  return before * keep + now * (1 - keep);
 }
 
 export function installTouchInput({
@@ -198,7 +220,7 @@ export function installTouchInput({
       } else if (gapMs > 0) {
         const dtMs = Math.max(4, Math.min(80, gapMs));
         const instSpeed = dist / dtMs;
-        mouseVelEma = mouseVelEma > 0 ? mouseVelEma * 0.55 + instSpeed * 0.45 : instSpeed;
+        mouseVelEma = smoothSpeed(mouseVelEma, instSpeed);
       }
       g = mouseGain(frame.width, mouseVelEma);
     } else {

@@ -32,6 +32,7 @@ export function installMobileUI({
   tempMouse = { on: false },
   showToast = () => {},
   openApps = () => {},
+  widenApp = null,
 }) {
   const mouseDock = $('mouseDock');
   const dockKeyboard = $('dockKeyboard');
@@ -836,7 +837,7 @@ export function installMobileUI({
     const groups = [
       { label: 'toolbar.group.view', ids: ['qualityButton', 'sound', 'pipButton'] },
       { label: 'toolbar.group.input', ids: ['keyBarToggle', 'micButton', 'uploadButton', 'gestureButton'] },
-      { label: 'toolbar.group.mac', ids: ['unlockButton', 'dockArrange'] },
+      { label: 'toolbar.group.mac', ids: ['widenButton', 'unlockButton', 'dockArrange'] },
       { label: '', ids: ['disconnectButton'], className: 'moreDanger' },
     ];
     const sections = [];
@@ -867,6 +868,8 @@ export function installMobileUI({
     moreWrap.hidden = false;
     // A group whose buttons are all hidden (unlock not offered, say) goes too.
     const refreshGroups = () => {
+      const widen = $('widenButton');
+      if (widen) widen.hidden = !(widenApp && getHost()?.platform === 'macos' && getDisplay()?.isVirtual);
       for (const { section, items } of sections) section.hidden = items.every((item) => item.hidden);
     };
     const setOpen = (open) => {
@@ -874,6 +877,7 @@ export function installMobileUI({
       moreMenu.hidden = !open;
       moreButton.setAttribute('aria-expanded', String(open));
     };
+    if ($('widenButton')) $('widenButton').onclick = () => widenApp?.();
     moreButton.onclick = (e) => {
       e.stopPropagation();
       const opening = moreMenu.hidden;

@@ -823,6 +823,17 @@ function startViewer() {
     tempMouse,
     showToast: (msg, ms) => transfer?.showToast(msg, ms),
     openApps: (trigger) => panels.openApps(trigger),
+    // More room for the app in front, one step at a time (the Mac goes back
+    // to the normal width when another app comes to the front).
+    widenApp: async () => {
+      if (!display?.isVirtual) return;
+      try {
+        const done = await api('/api/windows/widen', 'POST', { display: display.id, fontSteps: phoneViewer ? 2 : 0 });
+        transfer?.showToast(t(!done.wider ? 'widen.reset' : done.last ? 'widen.last' : 'widen.done', { app: done.app }), 4500);
+      } catch (error) {
+        transfer?.showToast(error.message, 4500);
+      }
+    },
     zoom,
     input,
     getHost,
@@ -866,15 +877,18 @@ function startViewer() {
   // Touch mode on the virtual display: ask the Mac to fill whatever window is
   // in front there, also ones never moved with the app manager, so a window
   // left wider than the screen (after switching from mouse mode) is fitted.
+  // In mouse mode windows keep their size; only what is cut off is made to fit
+  // (widenOnly).
   let autoFitSent = null;
   function syncAutoFit() {
     const lock = readFitPrefs().lock;
-    const want = touchViewer && prefs?.touch === 'touchscreen' && host?.platform === 'macos' && display?.isVirtual
-      ? display.id + (lock ? ':lock' : '') : '';
+    const widenOnly = prefs?.touch !== 'touchscreen';
+    const want = touchViewer && prefs && host?.platform === 'macos' && display?.isVirtual
+      ? display.id + (lock ? ':lock' : '') + (widenOnly ? ':widen' : '') : '';
     if (want === autoFitSent) return;
     autoFitSent = want;
     api('/api/windows/autofit', 'POST', want
-      ? { enabled: true, display: display.id, fontSteps: phoneViewer ? 2 : 0, lock }
+      ? { enabled: true, display: display.id, fontSteps: phoneViewer ? 2 : 0, lock, widenOnly }
       : { enabled: false }).catch(() => { autoFitSent = null; });
   }
   // Fixed size: once the virtual display is fitted, keep it until the

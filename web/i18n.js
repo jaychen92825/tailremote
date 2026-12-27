@@ -229,7 +229,7 @@ const EN_DICT = {
   "apps.textSize.medium": "Medium",
   "apps.textSize.small": "Small",
   "apps.lockSize": "Keep the screen size while connected",
-  "apps.lockSizeHint": "The virtual display keeps its size when you switch apps or come back from another app; only rotating or changing the text size changes it. An app too wide for it (such as Claude) gets just enough extra width while it is in front.",
+  "apps.lockSizeHint": "The virtual display keeps its size when you switch apps or come back from another app; only rotating or changing the text size changes it. An app or a dialog too wide for it (such as Claude or the Apps launcher) gets just enough extra width while it is open.",
   "apps.background": "{count} more running in the background",
   "toolbar.keyBar": "Special keys",
   "unlock.setupButton": "Set up unlock",
@@ -246,6 +246,12 @@ const EN_DICT = {
   "unlock.cancelled": "Check cancelled.",
   "unlock.unsupported": "This browser can't set up a passkey for unlock.",
   "unlock.tapAgain": "Ready now. Tap once more.",
+  "widen.button": "Widen for this app",
+  "widen.title": "More room for the app in front, until you switch to another one",
+  "widen.done": "{app} has more room now. Tap again for even more.",
+  "widen.last": "{app} has the most room there is. Tap again for the normal width.",
+  "widen.reset": "{app} is back to the normal width.",
+  "widen.noApp": "Open an app window on the Mac first.",
   "unlock.refused": "The Mac didn't accept that check. Try again.",
   "unlock.already": "This device is already set up. When the Mac shows its Lock Screen, tap Unlock on the picture.",
   "unlock.savePasswordOnMac": "The Mac hasn't saved its password yet. On the Mac, open the TailRemote menu bar icon, choose Passkey Unlock and save the password, then set up this device.",
@@ -417,12 +423,15 @@ const TOUCH_MODE_DICT = {
     'mic.denied': '麦克风权限被拒绝了，请在浏览器的网站设置里允许。', 'toolbar.uploadTitle': '把文件传到 Mac 的「下载」文件夹', 'apps.settings': '设置', 'apps.close': '关闭',
     'apps.textSize': '文字大小', 'apps.textSize.large': '大', 'apps.textSize.medium': '中', 'apps.textSize.small': '小',
     'apps.lockSize': '连接期间固定屏幕大小',
-    'apps.lockSizeHint': '切换程序、从别的 App 切回来时，虚拟屏大小保持不变；只有旋转手机或改文字大小才会调整。放不下的 App（比如 Claude）在前台时会单独放宽到刚好装下。', 'apps.background': '后台还有 {count} 个程序',
+    'apps.lockSizeHint': '切换程序、从别的 App 切回来时，虚拟屏大小保持不变；只有旋转手机或改文字大小才会调整。放不下的 App 或弹窗（比如 Claude、系统的 App 启动器）打开时会单独放宽到刚好装下。', 'apps.background': '后台还有 {count} 个程序',
     'mouse.tempHint': '键盘。从这个按钮划出去，可以临时用鼠标。', 'mouse.tempExit': '回到触摸',
     'mouse.tempOn': '临时鼠标已开。点底部的鼠标按钮回到触摸。',
     'apps.search': '搜索应用和窗口', 'apps.thisScreen': '在此屏幕', 'apps.elsewhere': '在其他屏幕',
     'apps.minimized': '已最小化', 'apps.otherSpace': '在其他桌面',
     'apps.follow': '新窗口自动跟到此屏幕',
+    'widen.button': '临时加宽', 'widen.title': '给前台的 App 更宽的屏幕，换到别的 App 就恢复',
+    'widen.done': '{app} 已加宽。还不够就再点一次。', 'widen.last': '{app} 已加到最宽。再点一次恢复原来的宽度。',
+    'widen.reset': '{app} 已恢复原来的宽度。', 'widen.noApp': '请先在 Mac 上打开一个 App 窗口。',
     'toolbar.keyBar': '特殊键',
     'unlock.setupButton': '设置解锁', 'unlock.setupTitle': '在这台设备上设置通行密钥解锁（用设备上的生物识别或密码验证）', 'unlock.overlay': '解锁',
     'unlock.offOnMac': '通行密钥解锁还没开。点解锁按钮就能设置，或者在 Mac 菜单栏点 TailRemote 图标，选「通行密钥解锁」并保存 Mac 密码。',
@@ -498,12 +507,15 @@ const TOUCH_MODE_DICT = {
     'mic.denied': '麥克風權限被拒絕了，請在瀏覽器的網站設定裡允許。', 'toolbar.uploadTitle': '把檔案傳到 Mac 的「下載」檔案夾', 'apps.settings': '設定', 'apps.close': '關閉',
     'apps.textSize': '文字大小', 'apps.textSize.large': '大', 'apps.textSize.medium': '中', 'apps.textSize.small': '小',
     'apps.lockSize': '連線期間固定螢幕大小',
-    'apps.lockSizeHint': '切換程式、從別的 App 切回來時，虛擬螢幕大小保持不變；只有旋轉手機或改文字大小才會調整。放不下的 App（比如 Claude）在前景時會單獨放寬到剛好裝下。', 'apps.background': '背景還有 {count} 個程式',
+    'apps.lockSizeHint': '切換程式、從別的 App 切回來時，虛擬螢幕大小保持不變；只有旋轉手機或改文字大小才會調整。放不下的 App 或彈窗（比如 Claude、系統的 App 啟動器）打開時會單獨放寬到剛好裝下。', 'apps.background': '背景還有 {count} 個程式',
     'mouse.tempHint': '鍵盤。從這個按鈕滑出去，可以暫時用滑鼠。', 'mouse.tempExit': '回到觸控',
     'mouse.tempOn': '暫時滑鼠已開啟。點底部的滑鼠按鈕回到觸控。',
     'apps.search': '搜尋應用程式和視窗', 'apps.thisScreen': '在此螢幕', 'apps.elsewhere': '在其他螢幕',
     'apps.minimized': '已最小化', 'apps.otherSpace': '在其他桌面',
     'apps.follow': '新視窗自動跟到此螢幕',
+    'widen.button': '暫時加寬', 'widen.title': '給前景的 App 更寬的螢幕，切換到別的 App 就恢復',
+    'widen.done': '{app} 已加寬。還不夠就再點一次。', 'widen.last': '{app} 已加到最寬。再點一次恢復原來的寬度。',
+    'widen.reset': '{app} 已恢復原來的寬度。', 'widen.noApp': '請先在 Mac 上打開一個 App 視窗。',
     'toolbar.keyBar': '特殊鍵',
     'unlock.setupButton': '設定解鎖', 'unlock.setupTitle': '在這台裝置上設定密碼鑰匙解鎖（用裝置上的生物辨識或密碼驗證）', 'unlock.overlay': '解鎖',
     'unlock.offOnMac': '密碼鑰匙解鎖尚未開啟。點解鎖按鈕就能設定，或在 Mac 選單列點 TailRemote 圖示，選「密碼鑰匙解鎖」並儲存 Mac 密碼。',
@@ -831,6 +843,7 @@ export function localizeError(raw, code, status) {
   if (/^could not identify physical monitor\.?$/i.test(msg)) {
     return t('mode.noPhysicalMonitor');
   }
+  if (/^open an app window first\.?$/i.test(msg)) return t('widen.noApp');
   if (!msg) return t(status ? 'error.request' : 'error.upload');
   if (/\bsha-?256\b/i.test(msg) || /\b[0-9a-f]{64}\b/i.test(msg)) {
     return t('error.verify');

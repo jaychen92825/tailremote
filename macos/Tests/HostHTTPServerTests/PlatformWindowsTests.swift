@@ -20,6 +20,27 @@ final class PlatformWindowsTests: XCTestCase {
     }
 
     @MainActor
+    func testModeIsTheBaseUnlessTheWindowNeedsMore() {
+        let base = CGSize(width: 540, height: 1040), chrome = CGSize(width: 0, height: 30)
+        XCTAssertEqual(PlatformWindows.mode(for: nil, base: base, chrome: chrome), base)
+        XCTAssertEqual(PlatformWindows.mode(for: CGSize(width: 541, height: 0), base: base, chrome: chrome), base)
+        // Claude: 600 points at least.
+        let claude = PlatformWindows.mode(for: CGSize(width: 600, height: 0), base: base, chrome: chrome)
+        XCTAssertEqual(claude.width, 620)
+        XCTAssertEqual(Double(claude.height / claude.width), 1040.0 / 540.0, accuracy: 0.01)
+        // At most twice as wide.
+        XCTAssertEqual(PlatformWindows.mode(for: CGSize(width: 3000, height: 0), base: base, chrome: chrome).width, 1080)
+    }
+
+    @MainActor
+    func testAskedForWidthsAreStepsOfTheBase() {
+        let base = CGSize(width: 540, height: 1040)
+        XCTAssertEqual(PlatformWindows.mode(factor: 1.25, base: base).width, 680)
+        XCTAssertEqual(PlatformWindows.mode(factor: 2, base: base).width, 1080)
+        XCTAssertEqual(PlatformWindows.mode(factor: 1, base: base), base)
+    }
+
+    @MainActor
     func testRefitWhenTheDisplayChangedSize() {
         let area = CGRect(x: 2000, y: 25, width: 540, height: 1149)
         let last = (key: "1:2", area: area, frame: area, at: 100.0, retries: 0)

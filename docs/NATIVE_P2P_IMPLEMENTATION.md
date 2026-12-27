@@ -1147,6 +1147,20 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.6: room for what is too wide; a faster pointer
+
+- Report (Jay): windows wider than the phone's portrait width are cut off and
+  can only be used by switching to another screen; seen with the Apps
+  launcher. The display already widened for the front app's normal windows in
+  touch mode. The launcher is a floating panel of the Siri process (layer 23,
+  844 points wide), so it was never looked at; dialogs and mouse mode weren't
+  either. Now they are, and the More menu has Widen for this app for content
+  an app cuts off itself. See Dialogs, panels and mouse mode in
+  DEVELOPMENT.md. Not known yet: whether the launcher recentres or closes when
+  the display changes size under it; the code allows for both.
+- Report (Jay): six swipes to bring the pointer from the bottom to the top.
+  The gain stopped at 1.6. See Pointer speed in mouse mode in DEVELOPMENT.md.
+
 ### 2.5.5: the magnifier stays in one place
 
 - Report (Jay): out of the way of menus, the magnifier now flew about while

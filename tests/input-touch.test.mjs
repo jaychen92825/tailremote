@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installTouchInput } from '../web/input-touch.js';
+import { installTouchInput, mouseGain, smoothSpeed } from '../web/input-touch.js';
 import { inputSender } from '../web/input-sender.js';
 import { noteDismissTap } from '../web/dismiss-tap.js';
 
@@ -21,7 +21,7 @@ function target() {
 
 // Exercise the actual installed handlers with a deterministic clock, rather
 // than a second copy of the gesture recognizer.
-function fixture(t, { mode = 'touchscreen', remoteMagnify = true, zoomed = false, scrollScale = 1, keyboardOpen = false } = {}) {
+function fixture(t, { mode = 'touchscreen', remoteMagnify = true, zoomed = false, scrollScale = 1, keyboardOpen = false, height = 300 } = {}) {
   let now = 100;
   let nextId = 1;
   const timers = new Map(), rafs = new Map();
@@ -68,8 +68,8 @@ function fixture(t, { mode = 'touchscreen', remoteMagnify = true, zoomed = false
   const events = [], wire = [], pans = [], zooms = [], keys = [];
   const state = { latched: new Set(), buttons: 0, pos: { x: 0.5, y: 0.5 } };
   const zoom = {
-    frame: { left: 0, top: 0, width: 300, height: 300 },
-    viewport: { left: 0, top: 0, right: 300, bottom: 300, width: 300, height: 300 },
+    frame: { left: 0, top: 0, width: 300, height },
+    viewport: { left: 0, top: 0, right: 300, bottom: height, width: 300, height },
     isZoomed: zoomed, scale: zoomed ? 2 : 1, keyboardInset: 0, keyboardOpen,
     panBy: (...args) => pans.push(args), zoomAt: (...args) => zooms.push(args),
     settle() {}, stopSettle() {}, isOutOfBounds: () => false,
@@ -360,4 +360,64 @@ test('a menu closed by a tap elsewhere, not on the picture, leaves the next tap 
   f.advance(400);
   f.start([100, 100]); f.end();
   assert.deepEqual(buttons(f), [['down', 0], ['up', 0]]);
+});
+
+// How far the pointer goes for one swipe of a finger that speeds up and slows
+// down again, looked at 60 times a second like touch events.
+function swipe(px, ms) {
+  const at = (time) => { const u = Math.min(1, time / ms); return px * (10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5); };
+  let speed = 0, went = 0, last = 0;
+  for (let time = 1000 / 60, i = 0; time < ms + 1000 / 60; time += 1000 / 60, i += 1) {
+    const step = at(time) - last;
+    last += step;
+    speed = i === 0 ? 0 : smoothSpeed(speed, step / (1000 / 60));
+    went += step * mouseGain(400, speed);
+  }
+  return went;
+}
+
+test('the pointer moves as far as a slow finger, and much farther than a quick one', () => {
+  const height = 746; // the picture on a phone
+  assert.ok(Math.abs(swipe(12, 200) - 12) < 0.1, 'a careful move is 1 to 1');
+  assert.ok(swipe(60, 400) < 62, 'so is a slow swipe');
+  assert.ok(height / swipe(100, 160) < 3, 'an ordinary swipe: ' + (height / swipe(100, 160)).toFixed(1));
+  assert.ok(height / swipe(110, 110) < 2, 'a quick swipe: ' + (height / swipe(110, 110)).toFixed(1));
+  assert.ok(swipe(130, 90) < height, 'one flick does not jump over the whole screen');
+  let last = 0;
+  for (let speed = 0; speed <= 4; speed += 0.05) {
+    const gain = mouseGain(400, speed);
+    assert.ok(gain >= last && gain <= 4.5, `gain ${gain} at ${speed}`);
+    last = gain;
+  }
+  assert.equal(mouseGain(NaN, 1), 1);
+});
+
+test('slowing down brings the fine movement back at once', () => {
+  let speed = 1.5;
+  for (let i = 0; i < 3; i += 1) speed = smoothSpeed(speed, 0.1);
+  assert.ok(mouseGain(400, speed) < 1.05);
+  assert.ok(smoothSpeed(0.2, 1) < 0.8, 'one odd sample does not count in full');
+});
+
+test('two quick swipes, or three ordinary ones, take the pointer from the bottom to the top', (t) => {
+  const swipesToTop = (px, ms) => {
+    const f = fixture(t, { mode: 'mouse', height: 746 });
+    f.state.pos = { x: 0.5, y: 1 };
+    let swipes = 0;
+    while (f.state.pos.y > 0.01 && swipes < 20) {
+      f.advance(250);
+      f.start([150, 600]);
+      for (let time = 16; time < ms + 16; time += 16) {
+        const u = Math.min(1, time / ms);
+        f.advance(16);
+        f.move([150, 600 - px * (10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5)]);
+      }
+      f.end();
+      swipes += 1;
+    }
+    return swipes;
+  };
+  assert.ok(swipesToTop(110, 110) <= 2, 'quick: ' + swipesToTop(110, 110));
+  assert.ok(swipesToTop(130, 90) <= 2, 'flick: ' + swipesToTop(130, 90));
+  assert.ok(swipesToTop(100, 160) <= 3, 'ordinary: ' + swipesToTop(100, 160));
 });
