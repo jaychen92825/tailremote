@@ -38,7 +38,7 @@ function scheduleReconnect(mac, error = null) {
       return;
     }
     stopAuto();
-    showFailure(mac, tr('Check the network on this phone and that the Mac is awake.', '请检查手机的网络，并确认 Mac 没有睡眠。'),
+    showFailure(mac, tr('Check the network on this device and that the Mac is awake.', '请检查这台设备的网络，并确认 Mac 没有睡眠。'),
       { title: tr(`${mac.name} can't be reached`, `连不上 ${mac.name}`), error });
     return;
   }
@@ -103,7 +103,7 @@ function tailscaleInstead(mac, error) {
   if (!error?.signaling || !mac.tailscale) return null;
   return {
     label: tr('Open over Tailscale', '用 Tailscale 打开'),
-    hint: tr('With Tailscale on, this phone can open the Mac without the server.', '手机开着 Tailscale 的话，不经过服务器也能打开这台 Mac。'),
+    hint: tr('With Tailscale on, this device can open the Mac without the server.', '这台设备开着 Tailscale 的话，不经过服务器也能打开这台 Mac。'),
     run: () => {
       stopAuto();
       render();
@@ -139,7 +139,7 @@ async function render(note = '') {
     show({
       view: 'guide',
       title: tr('Pair your Mac', '配对你的 Mac'),
-      text: note || tr('Once paired, this phone reaches it from anywhere.', '配对一次，之后在哪里都能连上它。'),
+      text: note || tr('Once paired, this device reaches it from anywhere.', '配对一次，之后在哪里都能连上它。'),
       primary: { label: tr('Paste a pairing link', '粘贴配对链接'), run: pasteLink },
     });
     return;
@@ -184,8 +184,8 @@ function pasteLink() {
   wrong.hidden = true;
   const go = el('button', 'primary', tr('Pair', '配对'));
   go.type = 'submit';
-  form.append(el('p', '', tr('In the TailRemote window on the Mac, click Copy Link under P2P Access and send it to this phone. It works once, for 5 minutes.',
-    '在 Mac 的 TailRemote 窗口里，点「P2P 连接」里的「复制链接」，发到这台手机。链接只能用一次，5 分钟内有效。')), field, wrong, go);
+  form.append(el('p', '', tr('In the TailRemote window on the Mac, click Copy Link under P2P Access and send it to this device. It works once, for 5 minutes.',
+    '在 Mac 的 TailRemote 窗口里，点「P2P 连接」里的「复制链接」，发到这台设备。链接只能用一次，5 分钟内有效。')), field, wrong, go);
   form.onsubmit = (event) => {
     event.preventDefault();
     const link = readPairingLink(field.value);
@@ -210,7 +210,7 @@ function manageMac(mac) {
 
 function forgetMac(mac) {
   openSheet(tr(`Forget ${mac.name}?`, `忘记 ${mac.name}？`),
-    el('p', '', tr('This phone deletes the pairing. To connect again, scan a new code on the Mac.', '这台手机会删除配对信息。以后要再连接，需要在 Mac 上重新扫码。')),
+    el('p', '', tr('This device deletes the pairing. To connect again, scan a new code on the Mac.', '这台设备会删除配对信息。以后要再连接，需要在 Mac 上重新扫码。')),
     sheetButtons({ label: tr('Cancel', '取消'), run: closeSheet }, {
       label: tr('Forget', '忘记'),
       className: 'danger',
@@ -227,7 +227,7 @@ async function showMore() {
   const macs = await store.listMacs().catch(() => []);
   const items = [];
   if (macs.length) items.push(menuItem(tr('Pair another Mac', '配对另一台 Mac'), showGuide));
-  if (installPrompt) items.push(menuItem(tr('Install on this phone', '安装到手机桌面'), install));
+  if (installPrompt) items.push(menuItem(tr('Install on this device', '安装到桌面'), install));
   items.push(menuItem(tr('Connection details', '连接详情'), showDetails));
   if (macs.length === 1) items.push(menuItem(tr(`Forget ${macs[0].name}`, `忘记 ${macs[0].name}`), () => forgetMac(macs[0]), 'danger'));
   openSheet(tr('More', '更多'), ...items);
@@ -341,12 +341,14 @@ async function start(mac, { auto: automatic = false, link = null } = {}) {
     conn?.pc?.close();
   };
   try {
-    // Back to a network where only Tailscale worked: don't wait as long again.
-    const directMs = automatic && lastPath === 'Tailscale' ? 1500 : DIRECT_FIRST_MS;
+    // Back to a network where only Tailscale or the relay worked: don't wait
+    // as long again. A direct path that is there opens well within this.
+    const slowWay = (automatic && lastPath === 'Tailscale') || (lastPath || mac.lastPath) === 'Relay';
+    const directMs = slowWay ? 1500 : DIRECT_FIRST_MS;
     conn = await connect(mac, progress, log, { signal: attempt.signal, directMs });
     attempt.signal.throwIfAborted();
     stopBridge = await startBridge(conn.tunnel, log, { macId: mac.macId });
-    const info = await pathInfo(conn.pc);
+    const info = await pathInfo(conn.pc, conn.relayed);
     lastPath = info?.kind || '';
     attempt.signal.throwIfAborted();
     progress(tr('Opening the desktop…', '正在打开桌面…'), 4);
@@ -391,7 +393,7 @@ async function remember(session) {
     session.mac = { ...session.mac, ...more };
     return store.putMac(session.mac).catch(() => {});
   };
-  await save({ lastConnected: Date.now() });
+  await save({ lastConnected: Date.now(), lastPath });
   const page = await askTailscalePage(session.tunnel);
   if (live === session && page !== null && page !== (session.mac.tailscale || '')) await save({ tailscale: page });
 }
@@ -619,7 +621,7 @@ async function runPairing(link) {
       face: 'awake',
       lit: 1,
       title: tr(`${mac.name} is paired`, `已和 ${mac.name} 配对`),
-      text: tr('This phone can reach it from anywhere now.', '以后这台手机在哪里都能连上它。'),
+      text: tr('This device can reach it from anywhere now.', '以后这台设备在哪里都能连上它。'),
       primary: { label: tr('Connect', '连接'), run: () => start(mac) },
     });
   } catch (error) {

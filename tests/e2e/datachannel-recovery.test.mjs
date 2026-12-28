@@ -6,14 +6,17 @@ import { once } from 'node:events';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { delay, startChrome } from '../helpers/chrome.mjs';
+import { startTurn } from '../helpers/turn.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 function installPeer() {
   const originalFetch = window.fetch.bind(window);
   window.peers = [];
   window.inputPackets = [];
+  window.offers = [];
   window.fetch = async (url, init) => {
     if (url !== '/api/offer') return originalFetch(url, init);
+    window.offers.push(JSON.parse(init.body).sdp);
     const previous = window.peers.at(-1);
     if (previous) {
       clearInterval(previous.timer);
@@ -68,6 +71,12 @@ async function startServer() {
       } : { ok: true };
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify(body));
+      return;
+    }
+    if (pathname === '/remote-page') {
+      // Stands in for the remote page: it lends the viewer in its frame its servers.
+      res.setHeader('Content-Type', 'text/html');
+      res.end('<!doctype html><script>window.__trRemoteIceServers = JSON.parse(decodeURIComponent(location.hash.slice(1)))</script><iframe src="/" style="width:900px;height:500px"></iframe>');
       return;
     }
     const file = pathname === '/' || pathname.startsWith('/display/') ? 'index.html' : pathname.slice(1);
@@ -230,5 +239,32 @@ test('real DataChannel loss recovers input while RTP stays connected', { timeout
     await cdp?.close();
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('the picture uses the relay when the remote page had to', { timeout: 30000 }, async () => {
+  const server = await startServer();
+  const turn = await startTurn();
+  let cdp;
+  try {
+    cdp = await startChrome();
+    await cdp.send('Page.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${installPeer.toString()})()` });
+    const inFrame = (code) => `document.querySelector('iframe')?.contentWindow.eval(${JSON.stringify(code)})`;
+    const open = async (servers) => {
+      await cdp.send('Page.navigate', { url: 'about:blank' });
+      await cdp.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/remote-page#${encodeURIComponent(JSON.stringify(servers))}` });
+      await cdp.wait(inFrame(ready));
+      return cdp.evaluate(inFrame('window.offers.at(-1)'));
+    };
+    assert.match(await open(turn.servers), / typ relay /);
+    assert.equal(turn.stats.allocations > 0, true);
+    const before = turn.stats.allocations;
+    assert.doesNotMatch(await open([{ urls: 'stun:127.0.0.1:9' }]), / typ relay /);
+    assert.equal(turn.stats.allocations, before);
+  } finally {
+    await cdp?.close();
+    turn.close();
+    server.close();
   }
 });

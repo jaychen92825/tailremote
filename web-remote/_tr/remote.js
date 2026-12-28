@@ -18,10 +18,10 @@ const tr = (en, cn) => (zh ? cn : en);
 const PAIR_ERRORS = {
   'pairing-expired': ['This pairing code has expired or was already used. Scan the one the Mac shows now.', '配对码已过期或已用过，请扫 Mac 上现在显示的码。'],
   'pairing-closed': ['The Mac closed this pairing code after wrong attempts. Scan the one it shows now.', 'Mac 因为多次错误已关闭这个配对码，请扫它现在显示的码。'],
-  'bad-signature': ['The Mac could not verify this phone\'s signature.', 'Mac 无法验证这台手机的签名。'],
-  stale: ['The request was too old when it reached the Mac. Check that the phone\'s clock is set automatically, then try again.', '请求到达 Mac 时已过期。请确认手机时间是自动设置的，然后重试。'],
+  'bad-signature': ['The Mac could not verify this device\'s signature.', 'Mac 无法验证这台设备的签名。'],
+  stale: ['The request was too old when it reached the Mac. Check that this device\'s clock is set automatically, then try again.', '请求到达 Mac 时已过期。请确认这台设备的时间是自动设置的，然后重试。'],
   'bad-request': ['The Mac could not read the pairing request.', 'Mac 读不懂这个配对请求。'],
-  'unknown-peer': ['The Mac did not see this phone join. Try again.', 'Mac 没看到这台手机加入，请重试。'],
+  'unknown-peer': ['The Mac did not see this device join. Try again.', 'Mac 没看到这台设备加入，请重试。'],
 };
 
 function pairError(code) {
@@ -63,11 +63,11 @@ async function phoneKey(log = () => {}) {
   try {
     const result = await loadDeviceKey(store, log);
     if (result.status === 'regenerated' && result.pairedMacs > 0) {
-      keyNotice = tr('This phone\'s saved key could not be used, so it got a new one. Pair it with your Mac again.', '这台手机保存的密钥无法使用，已生成新的密钥。请重新和 Mac 配对。');
+      keyNotice = tr('This device\'s saved key could not be used, so it got a new one. Pair it with your Mac again.', '这台设备保存的密钥无法使用，已生成新的密钥。请重新和 Mac 配对。');
     }
     return result.key;
   } catch (e) {
-    throw new Error(tr('Could not create or read this phone\'s key: ', '无法生成或读取这台手机的密钥：') + e.message);
+    throw new Error(tr('Could not create or read this device\'s key: ', '无法生成或读取这台设备的密钥：') + e.message);
   }
 }
 
@@ -75,10 +75,10 @@ function signalFailureText(e) {
   if (e.message === 'mac-offline' || e.serverCode === 'offline') return tr('The Mac isn\'t online. Check that it is awake and that its TailRemote menu shows remote access as Online.', 'Mac 不在线。请确认它没有睡眠，并且 TailRemote 菜单里的远程访问显示「在线」。');
   const stage = {
     'ws-open': tr('Could not open a WebSocket to the signaling server', '无法和信令服务器建立 WebSocket'),
-    'poll-open': tr('Can\'t reach the signaling server. Check this phone\'s network', '连不上信令服务器，请检查手机的网络'),
+    'poll-open': tr('Can\'t reach the signaling server. Check this device\'s network', '连不上信令服务器，请检查这台设备的网络'),
     challenge: tr('The signaling server did not send its challenge', '信令服务器没有发来 Challenge'),
     sign: tr('This browser could not sign with the device key', '浏览器无法用设备密钥签名'),
-    ready: tr('The signaling server did not accept this phone', '信令服务器没有接受这台手机'),
+    ready: tr('The signaling server did not accept this device', '信令服务器没有接受这台设备'),
     answer: tr('The Mac did not answer', 'Mac 没有回应'),
   }[e.stage];
   // What exactly went wrong is in the connection details.
@@ -148,7 +148,7 @@ export async function pair(link, deviceName, { log = () => {}, onPhase = () => {
     if (reply.k === 'pair-ack') {
       log('pair-ack', 'ok');
       log('pair-wait', 'pending');
-      onPhase(tr('The Mac is asking whether to allow this phone. Click Allow there.', 'Mac 上弹出了询问窗口，请在那里点「允许」。'), 3);
+      onPhase(tr('The Mac is asking whether to allow this device. Click Allow there.', 'Mac 上弹出了询问窗口，请在那里点「允许」。'), 3);
       try {
         reply = await sig.body((b) => b.nonce === n && b.k !== 'pair-ack', 180_000, 'pair-wait');
       } catch (e) {
@@ -169,7 +169,7 @@ export async function pair(link, deviceName, { log = () => {}, onPhase = () => {
       await store.putMac(mac);
     } catch (e) {
       log('pair-save', 'failed', { error: e.name + ': ' + e.message });
-      throw new Error(tr('Paired, but this phone could not save it: ', '已配对，但手机无法保存：') + e.message);
+      throw new Error(tr('Paired, but this device could not save it: ', '已配对，但这台设备无法保存：') + e.message);
     }
     log('pair-save', 'ok');
     return mac;
@@ -186,13 +186,14 @@ function isTailscaleIp(ip) {
 
 /**
  * Waits for the phone's own addresses. Done when gathering completes, or a
- * short moment after the first public (STUN) address arrived: on mobile data
+ * short moment after the first public (STUN) address (with `type` "relay":
+ * the first one at the relay) arrived: on mobile data
  * gathering often only "completes" when a slow or unreachable STUN server
  * times out, and one public address is all the direct path needs (the Mac
  * also learns the phone's address from its checks). At most `ms`. Start it
  * before setLocalDescription so no candidate event is missed.
  */
-export function waitGathering(pc, ms, afterPublicMs = 250) {
+export function waitGathering(pc, ms, afterPublicMs = 250, type = 'srflx') {
   if (pc.iceGatheringState === 'complete') return Promise.resolve({ reason: 'complete' });
   return new Promise((ok) => {
     let settle = 0;
@@ -205,7 +206,7 @@ export function waitGathering(pc, ms, afterPublicMs = 250) {
     cap = setTimeout(() => finish('time limit'), ms);
     pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') finish('complete'); });
     pc.addEventListener('icecandidate', (e) => {
-      if (!settle && e.candidate && / typ srflx /.test(e.candidate.candidate || '')) {
+      if (!settle && e.candidate && (e.candidate.candidate || '').includes(` typ ${type} `)) {
         settle = setTimeout(() => finish('public address found'), afterPublicMs);
       }
     });
@@ -217,6 +218,9 @@ export function waitGathering(pc, ms, afterPublicMs = 250) {
 export const DIRECT_FIRST_MS = 5000;
 const DIRECT_LIMIT_MS = 15_000;
 const TAILSCALE_LIMIT_MS = 12_000;
+// Tailscale goes before the relay: that much longer until the relay is tried.
+const TAILSCALE_HEAD_START_MS = 1500;
+const RELAY_LIMIT_MS = 12_000;
 const HELD_BACK = 'a=x-tr-tailscale:';
 
 /**
@@ -255,7 +259,7 @@ export function openPath(pc, dc, later, { directMs = DIRECT_FIRST_MS, limitMs = 
       if (error) bad(error); else ok();
     };
     const noPath = () => done(new Error(later.length
-      ? tr('Neither a direct path nor Tailscale reached the Mac. Check that Tailscale is on on this phone, or try another network.', '直连和 Tailscale 都没连上 Mac。请确认手机上的 Tailscale 已打开，或者换个网络再试。')
+      ? tr('Neither a direct path nor Tailscale reached the Mac. Check that Tailscale is on on this device, or try another network.', '直连和 Tailscale 都没连上 Mac。请确认这台设备上的 Tailscale 已打开，或者换个网络再试。')
       : tr('This network has no direct path to the Mac. Try switching between Wi-Fi and mobile data.', '当前网络到 Mac 没有直连路径。可以在 Wi-Fi 和移动数据之间切换后再试。')));
     const addLater = () => {
       waiting = false;
@@ -276,6 +280,138 @@ export function openPath(pc, dc, later, { directMs = DIRECT_FIRST_MS, limitMs = 
   });
 }
 
+/** The TURN servers in the Mac's reply, as a browser takes them; [] without any. */
+export function relayServers(reply) {
+  if (reply?.k !== 'relay' || !Array.isArray(reply.servers)) return [];
+  return reply.servers.flatMap((s) => {
+    const urls = [].concat(s?.urls ?? []).filter((u) => typeof u === 'string' && /^turns?:/.test(u));
+    return urls.length && typeof s.username === 'string' && typeof s.credential === 'string'
+      ? [{ urls, username: s.username, credential: s.credential }] : [];
+  });
+}
+
+/**
+ * The first of two ways that opens: `direct` (already under way) and the
+ * relay, which `openRelay` starts after `waitMs`, or as soon as `direct` has
+ * failed. Fails when both have, with what `direct` said unless the relay was
+ * really tried.
+ */
+export function firstPath(direct, openRelay, waitMs, signal) {
+  return new Promise((ok, bad) => {
+    let started = false;
+    let directError = null;
+    let relayError = null;
+    const giveUp = () => bad(relayError.tried ? relayError : directError);
+    const start = () => {
+      if (started || signal?.aborted) return;
+      started = true;
+      clearTimeout(timer);
+      openRelay().then(ok, (error) => { relayError = error; if (directError) giveUp(); });
+    };
+    const timer = setTimeout(start, waitMs);
+    direct.then((way) => { clearTimeout(timer); started = true; ok(way); }, (error) => {
+      directError = error;
+      if (signal?.aborted) { clearTimeout(timer); bad(error); return; }
+      if (relayError) giveUp(); else start();
+    });
+  });
+}
+
+/**
+ * How each kind of address pair did: "v4 public 12/0" is 12 checks sent and
+ * none answered. No addresses, so it can go into the copied details.
+ */
+export async function pathChecks(pc) {
+  try {
+    const stats = await pc.getStats();
+    const sums = new Map();
+    stats.forEach((s) => {
+      if (s.type !== 'candidate-pair') return;
+      const r = stats.get(s.remoteCandidateId) || {};
+      const ip = r.address || r.ip || '';
+      const kind = isTailscaleIp(ip) ? 'tailscale' : ip.includes(':') ? 'v6'
+        : /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip) ? 'v4 local' : 'v4 public';
+      const sum = sums.get(kind) || [0, 0];
+      sums.set(kind, [sum[0] + (s.requestsSent || 0), sum[1] + (s.responsesReceived || 0)]);
+    });
+    return [...sums].map(([kind, [sent, answered]]) => `${kind} ${sent}/${answered}`).join(', ');
+  } catch { return ''; }
+}
+
+/** Sends the Mac an offer and returns its answer, once the signature is checked. */
+async function askForAnswer(sig, mac, key, sdp, log, relay = false) {
+  const n = nonce();
+  const ts = Date.now();
+  await sig.request({ k: 'offer', nonce: n, ts, sdp, ...(relay ? { relay: true } : {}),
+    sig: await sign(key.privateKey, msg.offer(mac.macId, key.id, n, ts, await sha256B64(sdp))) });
+  log('offer-send', 'ok');
+  const reply = await sig.body((b) => b.nonce === n, 20_000, 'answer');
+  log('answer', reply.k === 'answer' ? 'ok' : 'failed', { kind: reply.k, serverCode: reply.code });
+  if (reply.k !== 'answer') {
+    const reasons = { 'not-paired': tr('This device is not paired with the Mac any more. Pair it again.', '这台设备已不在 Mac 的配对列表里，请重新配对。'), busy: tr('The Mac has too many remote connections', 'Mac 的远程连接太多了') };
+    // Not paired any more: trying again won't help (no automatic retries).
+    throw Object.assign(new Error(reasons[reply.code] || tr('The Mac refused the connection', 'Mac 拒绝了连接')),
+      { permanent: reply.code === 'not-paired', code: reply.code });
+  }
+  // The answer carries the Mac's DTLS fingerprint; it must be signed by the
+  // Mac key pinned at pairing, or the signaling server could sit in between.
+  if (!await verify(mac.pub, reply.sig, msg.answer(mac.macId, key.id, n, await sha256B64(reply.sdp)))) {
+    // Someone may be in between: never retry this on its own.
+    throw Object.assign(new Error(tr('The answer was not signed by your Mac. Not connecting.', '回复不是你的 Mac 签的，已停止连接。')), { permanent: true });
+  }
+  return reply.sdp;
+}
+
+function newLink(config) {
+  const pc = new RTCPeerConnection(config);
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  const dc = pc.createDataChannel('tunnel', { ordered: true });
+  dc.binaryType = 'arraybuffer';
+  return { pc, dc };
+}
+
+/**
+ * The last way: a connection of its own over the relay, for networks that
+ * let nothing through directly. The Mac gets this phone access to it when its
+ * signaling server has one. The relay only passes on what the two have
+ * encrypted for each other; the answer is signed as on any other path.
+ */
+async function openRelayPath({ sig, mac, key, log, signal, onUse }) {
+  const say = (...args) => { if (!signal.aborted) log(...args); };
+  const n = nonce();
+  const ts = Date.now();
+  await sig.request({ k: 'relay-req', nonce: n, ts, sig: await sign(key.privateKey, msg.relay(mac.macId, key.id, n, ts)) });
+  const reply = await sig.body((b) => b.nonce === n, 12_000, 'relay-access');
+  const servers = relayServers(reply);
+  say('relay-access', servers.length ? 'ok' : 'info', { serverCode: reply.code });
+  if (!servers.length) throw new Error('no relay');
+  signal.throwIfAborted();
+  onUse();
+  const { pc, dc } = newLink({ iceServers: servers, iceTransportPolicy: 'relay' });
+  const stop = () => pc.close();
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    const gathering = waitGathering(pc, 8000, 250, 'relay');
+    await pc.setLocalDescription(await pc.createOffer());
+    const gathered = await gathering;
+    const count = (pc.localDescription.sdp.match(/ typ relay /g) || []).length;
+    say('ice-gather', count ? 'ok' : 'failed', { value: `${gathered.reason}; relay ${count}` });
+    if (!count) throw new Error('relay not reachable');
+    const answer = await askForAnswer(sig, mac, key, pc.localDescription.sdp, say, true);
+    signal.throwIfAborted();
+    await pc.setRemoteDescription({ type: 'answer', sdp: heldBack(answer).sdp });
+    await openPath(pc, dc, [], { limitMs: RELAY_LIMIT_MS, signal });
+    say('relay-open', 'ok');
+    signal.removeEventListener('abort', stop);
+    return { pc, dc, relay: servers };
+  } catch (error) {
+    say('relay-open', 'failed', { error: error.message });
+    pc.close();
+    if (error.permanent) throw Object.assign(error, { tried: true });
+    throw Object.assign(new Error(tr('This network lets neither a direct connection nor the relay through to the Mac. Try another network.', '这个网络既不让直连，也连不上中转。请换个网络再试。')), { tried: true });
+  }
+}
+
 /**
  * Opens the control session to a paired Mac. Resolves with the tunnel and
  * diagnostics once the DataChannel is open. The signaling socket is closed
@@ -283,7 +419,7 @@ export function openPath(pc, dc, later, { directMs = DIRECT_FIRST_MS, limitMs = 
  * onStatus(text, step) gets the stage, 1 to 3. `signal` (an AbortSignal)
  * gives up: everything opened so far is closed and the call fails.
  */
-export async function connect(mac, onStatus = () => {}, log = () => {}, { signal, directMs } = {}) {
+export async function connect(mac, onStatus = () => {}, log = () => {}, { signal, directMs = DIRECT_FIRST_MS } = {}) {
   const t0 = performance.now();
   await preflight(log);
   const key = await phoneKey(log);
@@ -291,62 +427,53 @@ export async function connect(mac, onStatus = () => {}, log = () => {}, { signal
   onStatus(tr('Looking for your Mac…', '正在找你的 Mac…'), 1);
   // The phone looks up its own addresses while the signaling server is being
   // reached: neither needs the other, and each takes a round trip or more.
-  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-  pc.addTransceiver('video', { direction: 'recvonly' });
-  const dc = pc.createDataChannel('tunnel', { ordered: true });
-  dc.binaryType = 'arraybuffer';
+  const first = newLink({ iceServers: ICE_SERVERS });
   const gatherStart = performance.now();
-  const gathering = waitGathering(pc, 3000);
-  const offered = pc.createOffer().then((o) => pc.setLocalDescription(o));
+  const gathering = waitGathering(first.pc, 3000);
+  const offered = first.pc.createOffer().then((o) => first.pc.setLocalDescription(o));
   offered.catch(() => {}); // reported below, once signaling is up
   let sig;
   try {
     sig = await joinMac(mac.macId, key, log);
   } catch (error) {
-    pc.close();
+    first.pc.close();
     throw error;
   }
-  const giveUp = () => { sig.close(); pc.close(); };
+  // Ends whatever is still being tried: Cancel, or another way was quicker.
+  const trying = new AbortController();
+  const giveUp = () => { trying.abort(signal.reason); sig.close(); first.pc.close(); };
   signal?.addEventListener('abort', giveUp, { once: true });
   try {
     signal?.throwIfAborted();
     await offered;
     const gathered = await gathering;
-    const types = (pc.localDescription.sdp.match(/ typ (\w+)/g) || []).map((t) => t.slice(5));
+    const types = (first.pc.localDescription.sdp.match(/ typ (\w+)/g) || []).map((t) => t.slice(5));
     log('ice-gather', 'ok', { ms: Math.round(performance.now() - gatherStart),
       value: gathered.reason + '; ' + ['host', 'srflx', 'relay'].map((k) => `${k} ${types.filter((t) => t === k).length}`).join(', ') });
     // This phone's Tailscale addresses stay out: the direct paths go first,
     // and Tailscale starts from the Mac's address (heldBack).
-    const offer = pc.localDescription.sdp.split('\r\n')
+    const offer = first.pc.localDescription.sdp.split('\r\n')
       .filter((l) => !(l.startsWith('a=candidate:') && isTailscaleIp(l.split(' ')[4])))
       .join('\r\n');
-    const n = nonce();
-    const ts = Date.now();
     signal?.throwIfAborted();
     onStatus(tr('Waiting for the Mac to answer…', '正在等 Mac 回应…'), 2);
-    await sig.request({ k: 'offer', nonce: n, ts, sdp: offer, sig: await sign(key.privateKey, msg.offer(mac.macId, key.id, n, ts, await sha256B64(offer))) });
-    log('offer-send', 'ok');
-    const reply = await sig.body((b) => b.nonce === n, 20_000, 'answer');
-    log('answer', reply.k === 'answer' ? 'ok' : 'failed', { kind: reply.k, serverCode: reply.code });
-    if (reply.k !== 'answer') {
-      const reasons = { 'not-paired': tr('This phone is not paired with the Mac any more. Pair it again.', '这台手机已不在 Mac 的配对列表里，请重新配对。'), busy: tr('The Mac has too many remote connections', 'Mac 的远程连接太多了') };
-      // Not paired any more: trying again won't help (no automatic retries).
-      throw Object.assign(new Error(reasons[reply.code] || tr('The Mac refused the connection', 'Mac 拒绝了连接')),
-        { permanent: reply.code === 'not-paired', code: reply.code });
-    }
-    // The answer carries the Mac's DTLS fingerprint; it must be signed by the
-    // Mac key pinned at pairing, or the signaling server could sit in between.
-    if (!await verify(mac.pub, reply.sig, msg.answer(mac.macId, key.id, n, await sha256B64(reply.sdp)))) {
-      // Someone may be in between: never retry this on its own.
-      throw Object.assign(new Error(tr('The answer was not signed by your Mac. Not connecting.', '回复不是你的 Mac 签的，已停止连接。')), { permanent: true });
-    }
-    const { sdp, later } = heldBack(reply.sdp);
-    await pc.setRemoteDescription({ type: 'answer', sdp });
+    const { sdp, later } = heldBack(await askForAnswer(sig, mac, key, offer, log));
+    await first.pc.setRemoteDescription({ type: 'answer', sdp });
     onStatus(tr('Opening a direct connection…', '正在建立直连…'), 3);
-    await openPath(pc, dc, later, { directMs, signal, onLater: () => {
+    const direct = openPath(first.pc, first.dc, later, { directMs, signal: trying.signal, onLater: () => {
       log('tailscale-path', 'info');
       onStatus(tr('No direct path here. Trying Tailscale…', '这个网络直连不通，正在改走 Tailscale…'), 3);
-    } });
+    } }).then(() => first);
+    const overRelay = async () => {
+      log('path-checks', 'info', { value: await pathChecks(first.pc) });
+      return openRelayPath({ sig, mac, key, log, signal: trying.signal,
+        onUse: () => onStatus(tr('No direct path here. Trying the relay…', '这个网络直连不通，正在改走中转…'), 3) });
+    };
+    const { pc, dc, relay = [] } = await firstPath(direct, overRelay, directMs + (later.length ? TAILSCALE_HEAD_START_MS : 0), trying.signal);
+    if (pc !== first.pc) first.pc.close();
+    trying.abort(new Error('another way was quicker'));
+    // The picture's own connection starts where this one ended up.
+    window.__trRemoteIceServers = [...ICE_SERVERS, ...relay];
     log('dc-open', 'ok');
     signal?.removeEventListener('abort', giveUp);
     sig.close();
@@ -368,12 +495,13 @@ export async function connect(mac, onStatus = () => {}, log = () => {}, { signal
       tunnel.onPong = () => { clearTimeout(timer); tunnel.onPong = null; ok(true); };
       try { dc.send(frame(T.PING, 0)); } catch { clearTimeout(timer); ok(false); }
     });
-    return { pc, dc, tunnel, probe, setupMs: Math.round(performance.now() - t0) };
+    return { pc, dc, tunnel, probe, relayed: relay.length > 0, setupMs: Math.round(performance.now() - t0) };
   } catch (error) {
     signal?.removeEventListener('abort', giveUp);
     if (!signal?.aborted) log('dc-open', 'failed', { error: error.message, wsState: sig.state() });
+    trying.abort(error);
     sig.close();
-    pc.close();
+    first.pc.close();
     throw error.stage && !signal?.aborted ? signalError(error) : error;
   }
 }
@@ -397,8 +525,12 @@ export async function askTailscalePage(tunnel) {
   } catch { return null; }
 }
 
-/** Which path the selected candidate pair uses: LAN, Direct P2P, Relay or Tailscale. */
-export async function pathInfo(pc) {
+/**
+ * Which path the selected candidate pair uses: LAN, Direct P2P, Relay or
+ * Tailscale. `relayed`: the connection was made over the relay only, which the
+ * browser's numbers don't show yet right after it opens.
+ */
+export async function pathInfo(pc, relayed = false) {
   const stats = await pc.getStats();
   let pair = null;
   stats.forEach((s) => { if (s.type === 'transport' && s.selectedCandidatePairId) pair = stats.get(s.selectedCandidatePairId); });
@@ -409,7 +541,7 @@ export async function pathInfo(pc) {
   const isTs = isTailscaleIp;
   const isPrivate = (ip) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip || '');
   let kind = 'Direct P2P';
-  if (l.candidateType === 'relay' || r.candidateType === 'relay') kind = 'Relay';
+  if (relayed || l.candidateType === 'relay' || r.candidateType === 'relay') kind = 'Relay';
   else if (isTs(l.address) || isTs(r.address)) kind = 'Tailscale';
   else if (isPrivate(l.address) && isPrivate(r.address)) kind = 'LAN';
   return { kind, local: `${l.candidateType} ${l.address || ''}:${l.port || ''}`, remote: `${r.candidateType} ${r.address || ''}:${r.port || ''}`,

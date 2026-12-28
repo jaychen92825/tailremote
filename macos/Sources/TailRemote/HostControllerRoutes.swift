@@ -218,11 +218,10 @@ extension HostController {
             let hostIPs: [String]
             let viewer: TSAccess.Node?
             if req.remotePeer != nil {
-                // Native P2P viewer: LAN candidates plus a STUN public one (added
-                // by the media session). Tailscale addresses only when the
+                // Native P2P viewer: LAN and IPv6 candidates plus a STUN public one
+                // (added by the media session). Tailscale addresses only when the
                 // phone's link already had to fall back to Tailscale.
-                let lan = RemoteConnect.lanAddresses()
-                hostIPs = (lan.isEmpty ? ["0.0.0.0"] : lan)
+                hostIPs = RemoteConnect.directAddresses()
                     + (req.remoteOverTailscale ? RemoteConnect.tailscaleAddresses() : [])
                 viewer = nil
             } else if req.direct {
@@ -254,7 +253,8 @@ extension HostController {
                 ownerClientIP: Self.normalizeClientIP(req.clientIP),
                 switchDirection: parsed.switchDirection, clientID: parsed.clientID, trace: parsed.trace
             )
-            return ["sessionID": result.sessionID, "sdp": result.sdp]
+            return ["sessionID": result.sessionID,
+                    "sdp": req.remotePeer != nil ? RemoteConnect.rankIPv6Last(result.sdp) : result.sdp]
         } catch {
             media.lastSessionError = error.localizedDescription
             throw error

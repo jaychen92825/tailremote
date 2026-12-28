@@ -18,6 +18,7 @@
 //
 // Deploy with your own Cloudflare account: see README.md in this folder.
 import { SignalingHub } from '../core.mjs';
+import { cloudflareTurn } from '../turn.mjs';
 
 const DEBUG_EVENTS = new Set(['hello', 'relay', 'conn-open', 'auth']);
 
@@ -86,7 +87,7 @@ export function withPageHeaders(res) {
 export class SignalHub {
   constructor(state, env) {
     this.state = state;
-    this.hub = new SignalingHub({ log: makeLog({ debug: env?.TR_SIGNAL_DEBUG === '1' }) });
+    this.hub = new SignalingHub({ log: makeLog({ debug: env?.TR_SIGNAL_DEBUG === '1' }), turn: cloudflareTurn(env) });
     this.sweeper = null;
   }
 

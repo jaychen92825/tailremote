@@ -33,6 +33,8 @@ struct RemoteTunnelRequest: Sendable {
 final class RemoteControlSession {
     let phoneId: String
     let peer: String
+    /// The phone reaches this Mac through the relay.
+    let relayed: Bool
     let createdAt = Date()
     private(set) var connected = false
     private(set) var selectedPeer = ""
@@ -67,9 +69,13 @@ final class RemoteControlSession {
         func detach() { lock.withLock { _owner = nil } }
     }
 
-    init(phoneId: String, peer: String, dispatch: @escaping @Sendable (RemoteTunnelRequest) async -> HostResponse) throws {
+    /// "LAN", "Direct P2P", "Tailscale" or "Relay".
+    var path: String { relayed ? "Relay" : RemoteConnect.pathKind(selectedPeer) }
+
+    init(phoneId: String, peer: String, relayed: Bool = false, dispatch: @escaping @Sendable (RemoteTunnelRequest) async -> HostResponse) throws {
         self.phoneId = phoneId
         self.peer = peer
+        self.relayed = relayed
         self.dispatch = dispatch
         var cfg = tailrtc_config_t()
         let box = Unmanaged.passRetained(Box(self))
@@ -99,16 +105,15 @@ final class RemoteControlSession {
         rtc = created
     }
 
-    /// Answers the phone's offer: LAN candidates, a public (STUN) one, and
-    /// this Mac's Tailscale addresses held back for when neither works.
+    /// Answers the phone's offer: LAN candidates, a public (STUN) one, the
+    /// IPv6 one, and this Mac's Tailscale addresses held back for when none
+    /// of them works.
     func answer(offer: String) async throws -> String {
         guard let rtc, !closed else { throw MediaError("Session closed.") }
         let publicAddress = await RemoteSTUN.gatherPublicCandidate(rtc)
         guard !closed, let rtc = self.rtc else { throw MediaError("Session closed.") }
         remoteLog.info("control session \(shortID(self.phoneId), privacy: .public): public address \(publicAddress ?? "none (LAN only)", privacy: .public)")
-        var hostIPs = RemoteConnect.lanAddresses()
-        if hostIPs.isEmpty { hostIPs = ["0.0.0.0"] }
-        hostIPs += RemoteConnect.tailscaleAddresses()
+        let hostIPs = RemoteConnect.directAddresses() + RemoteConnect.tailscaleAddresses()
         let (rc, sdp) = TailRTCSession.callOfferAPI(offerSDP: RemoteConnect.stripTailscaleCandidates(offer), hostIPs: hostIPs) { offerPtr, ips, count, buf, cap in
             tailrtc_handle_offer(rtc, offerPtr, ips, count, buf, cap)
         }
@@ -122,7 +127,7 @@ final class RemoteControlSession {
         }
         connectTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: timeout)
-        return RemoteConnect.holdBackTailscale(sdp)
+        return RemoteConnect.holdBackTailscale(RemoteConnect.rankIPv6Last(sdp))
     }
 
     func close() {
@@ -148,7 +153,7 @@ final class RemoteControlSession {
             tailrtc_get_selected_peer(rtc, &buf, capacity)
             selectedPeer = String(cString: buf)
         }
-        remoteLog.info("control session \(shortID(self.phoneId), privacy: .public): connected via \(RemoteConnect.pathKind(self.selectedPeer), privacy: .public) \(self.selectedPeer, privacy: .private)")
+        remoteLog.info("control session \(shortID(self.phoneId), privacy: .public): connected via \(self.path, privacy: .public) \(self.selectedPeer, privacy: .private)")
     }
 
     // MARK: - Tunnel
@@ -199,7 +204,7 @@ final class RemoteControlSession {
             headers: req.headers,
             body: req.body,
             phoneId: phoneId,
-            overTailscale: RemoteConnect.pathKind(selectedPeer) == "Tailscale"
+            overTailscale: path == "Tailscale"
         )
         let dispatch = self.dispatch
         Task { @MainActor [weak self] in

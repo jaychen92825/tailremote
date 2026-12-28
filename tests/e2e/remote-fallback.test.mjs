@@ -1,7 +1,7 @@
 // The phone page of remote access in a real browser: it uses a direct path
-// when there is one, falls back to the Mac's Tailscale address when there
-// isn't, and offers the Mac's Tailscale page when the signaling server is
-// gone. One code from the Mac connects a paired phone and pairs a new one.
+// when there is one, falls back to the Mac's Tailscale address and then to a
+// relay when there isn't, and offers the Mac's Tailscale page when the
+// signaling server is gone. One code from the Mac connects a paired phone and pairs a new one.
 // The Mac here is a second connection in the same page, which follows
 // RemoteControlSession.swift and RemoteConnect.swift.
 import test from 'node:test';
@@ -9,8 +9,9 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { startServer } from '../../signaling/server.mjs';
 import { startChrome } from '../helpers/chrome.mjs';
+import { startTurn } from '../helpers/turn.mjs';
 
-/** Runs in the page. `mac.direct` / `mac.tailscale`: which addresses work. */
+/** Runs in the page. `mac.direct` / `mac.tailscale`: which addresses work; `mac.relay`: TURN servers it can give access to. */
 async function installMac() {
   const { b64url, sha256B64, sign, verify } = await import('/_tr/crypto.js');
   const { msg } = await import('/_tr/protocol.js');
@@ -19,14 +20,14 @@ async function installMac() {
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
   const id = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', raw))).slice(0, 22);
-  const mac = window.mac = { direct: true, tailscale: false, paired: true, offers: [], pairings: 0 };
+  const mac = window.mac = { direct: true, tailscale: false, relay: null, paired: true, offers: [], pairings: 0, relayAsked: 0 };
   const enc = new TextEncoder();
   const text = [];
   new MutationObserver(() => text.push(document.getElementById('status').textContent))
     .observe(document.getElementById('status'), { childList: true, characterData: true, subtree: true });
   mac.said = text;
 
-  const answer = async (sdp) => {
+  const answer = async (sdp, relayed) => {
     const pc = new RTCPeerConnection();
     mac.pc = pc;
     pc.ondatachannel = ({ channel }) => {
@@ -50,6 +51,9 @@ async function installMac() {
     await pc.setLocalDescription(await pc.createAnswer());
     while (pc.iceGatheringState !== 'complete') await new Promise((r) => setTimeout(r, 20));
     const own = pc.localDescription.sdp;
+    // A real Mac names its addresses; a browser asked to use only the relay
+    // doesn't look up the .local names another browser gives.
+    if (relayed) return own.replace(/[-\w]+\.local/g, mac.address);
     if (mac.direct) return own;
     return own.split('\r\n').flatMap((line) => {
       if (!line.startsWith('a=candidate:')) return [line];
@@ -74,13 +78,19 @@ async function installMac() {
         mac.paired = true;
         send({ k: 'pair-ok', nonce: m.body.nonce, sig: await sign(pair.privateKey, msg.pairOk(id, phones.get(m.from).phoneId, m.body.nonce)) });
       }
+      if (m.body.k === 'relay-req') {
+        mac.relayAsked += 1;
+        const phone = phones.get(m.from);
+        const trusted = await verify(phone.pub, m.body.sig, msg.relay(id, phone.phoneId, m.body.nonce, m.body.ts));
+        return send(trusted && mac.relay ? { k: 'relay', nonce: m.body.nonce, servers: mac.relay } : { k: 'error', nonce: m.body.nonce, code: 'no-relay' });
+      }
       if (m.body.k !== 'offer') return;
       if (!mac.paired) return send({ k: 'error', nonce: m.body.nonce, code: 'not-paired' });
       const { nonce, ts, sdp, sig } = m.body;
       const phone = phones.get(m.from);
       const trusted = await verify(phone.pub, sig, msg.offer(id, phone.phoneId, nonce, ts, await sha256B64(sdp)));
-      mac.offers.push({ trusted, sdp });
-      const reply = await answer(sdp);
+      mac.offers.push({ trusted, sdp, relay: m.body.relay === true });
+      const reply = await answer(sdp, m.body.relay === true);
       send({ k: 'answer', nonce, sdp: reply, sig: await sign(pair.privateKey, msg.answer(id, phone.phoneId, nonce, await sha256B64(reply))) });
     };
   });
@@ -96,8 +106,9 @@ const connected = `document.getElementById('viewer').classList.contains('shown')
 const press = (id) => `document.getElementById('${id}').click()`;
 const label = (id) => `document.getElementById('${id}').hidden ? '' : document.getElementById('${id}').textContent`;
 
-test('direct first, then Tailscale, then the Tailscale page', { timeout: 90_000 }, async (t) => {
+test('direct first, then Tailscale, then the relay, then the Tailscale page', { timeout: 150_000 }, async (t) => {
   let server = await startServer({ port: 0, log: () => {} });
+  const turn = await startTurn();
   let up = true;
   let page;
   try {
@@ -145,6 +156,55 @@ test('direct first, then Tailscale, then the Tailscale page', { timeout: 90_000 
       const took = Date.now() - started;
       assert.ok(took >= 5000 && took < 9000, `took ${took} ms`);
       await leave();
+    });
+
+    const details = `import('/_tr/remote.js').then(() => document.getElementById('diag').querySelector('.diag-list').textContent)`;
+
+    await t.test('with neither, the relay carries it, and the picture gets it too', async () => {
+      assert.equal(turn.stats.allocations, 0);
+      await page.evaluate(`mac.direct = false; mac.tailscale = false; mac.relayAsked = 0; mac.address = '${turn.host}'; mac.relay = ${JSON.stringify(turn.servers)}`);
+      const started = Date.now();
+      await page.evaluate(press('primary'));
+      await page.wait(`mac.said.some((s) => /Trying the relay/.test(s))`);
+      await shot('phone-trying-relay');
+      await page.wait(connected);
+      const took = Date.now() - started;
+      assert.ok(took >= 5000 && took < 10_000, `took ${took} ms`);
+      const offer = await page.evaluate('mac.offers.at(-1)');
+      assert.equal(offer.trusted && offer.relay, true);
+      // Only the relay's address: this network's own ones didn't work.
+      assert.deepEqual([...new Set(offer.sdp.match(/ typ \w+/g))], [' typ relay']);
+      assert.ok(turn.stats.toPeer > 0 && turn.stats.fromPeer > 0);
+      assert.equal(await page.evaluate(`window.__trRemoteIceServers.filter((s) => s.credential).length`), 1);
+      assert.match(await page.evaluate(details), /What each way answered/);
+      await leave();
+    });
+
+    await t.test('the next time it doesn\'t wait as long, and a direct path still goes first', async () => {
+      await page.wait(`mac.stored().then((m) => m.lastPath === 'Relay')`);
+      let started = Date.now();
+      await page.evaluate(press('primary'));
+      await page.wait(connected);
+      assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+      await leave();
+      await page.evaluate('mac.direct = true; mac.relayAsked = 0');
+      started = Date.now();
+      await page.evaluate(press('primary'));
+      await page.wait(connected);
+      assert.equal(await page.evaluate('mac.relayAsked'), 0);
+      assert.equal(await page.evaluate(`window.__trRemoteIceServers.filter((s) => s.credential).length`), 0);
+      await page.wait(`mac.stored().then((m) => m.lastPath && m.lastPath !== 'Relay')`);
+      await leave();
+    });
+
+    await t.test('nothing works, the relay neither: it says so', async () => {
+      await page.evaluate(`mac.direct = false; mac.relay = [{ ...${JSON.stringify(turn.servers[0])}, credential: 'wrong' }]`);
+      await page.evaluate(press('primary'));
+      await page.wait(`/lets neither a direct connection nor the relay through/.test(document.getElementById('status').textContent)`, 30_000);
+      await shot('phone-nothing-works');
+      await page.evaluate(`mac.relay = null; mac.said.length = 0; ${press('secondary')}`).catch(() => {});
+      await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { origin: location.origin, source: document.getElementById('viewer').contentWindow, data: { type: 'tr-disconnect' } }))`);
+      await page.wait(`${label('primary')} === 'Connect'`);
     });
 
     // As scanned: pasted, because the Mac lives in this page and a page load ends it.
@@ -208,6 +268,7 @@ test('direct first, then Tailscale, then the Tailscale page', { timeout: 90_000 
     });
   } finally {
     await page?.close();
+    turn.close();
     if (up) await server.close();
   }
 });

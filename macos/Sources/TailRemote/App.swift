@@ -660,9 +660,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         state.canUpdateServer = state.canDeployServer && SignalServerSetup.workerName(of: server) != nil
         state.phones = remote.devices.devices.map { device in
             let session = remote.activeSessions.first { $0.phoneId == device.id && $0.connected }
-            let path = session.map { RemoteConnect.pathKind($0.selectedPeer) }
+            let path = session.map(\.path)
             return .init(id: device.id, name: device.name, paired: device.created, lastSeen: device.lastSeen,
-                         path: path == "LAN" ? Self.tr("local network", "局域网") : path == "Direct P2P" ? Self.tr("direct", "P2P 直连") : path)
+                         path: path == "LAN" ? Self.tr("local network", "局域网") : path == "Direct P2P" ? Self.tr("direct", "P2P 直连")
+                             : path == "Relay" ? Self.tr("relay", "中转") : path)
         }
         return state
     }

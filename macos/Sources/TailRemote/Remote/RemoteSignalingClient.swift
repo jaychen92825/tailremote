@@ -32,6 +32,9 @@ final class RemoteSignalingClient {
     /// Whether this server answers pings at all.
     private var answersPings = false
     private var retryWork: DispatchWorkItem?
+    /// This server can give paired phones access to a relay (it says so).
+    private var offersRelay = false
+    private var relayRequests: [String: ([[String: Any]]?) -> Void] = [:]
 
     init(identity: RemoteIdentity, url: URL) {
         self.identity = identity
@@ -56,6 +59,7 @@ final class RemoteSignalingClient {
         session?.invalidateAndCancel()
         session = nil
         state = .stopped
+        dropRelayRequests()
     }
 
     /// Relays a message to one phone. Returns false while offline.
@@ -66,6 +70,27 @@ final class RemoteSignalingClient {
             return false
         }
         return sendJSON(["t": "msg", "to": peer, "body": body])
+    }
+
+    /// Asks the server for access to its relay, for one phone and a limited
+    /// time. nil: it has none for this Mac, or it didn't answer.
+    func requestRelay(_ done: @escaping ([[String: Any]]?) -> Void) {
+        // A server from before this drops the connection on a message it
+        // doesn't know, so only ask one that offers a relay.
+        guard case .online = state, offersRelay else { return done(nil) }
+        let id = UUID().uuidString
+        relayRequests[id] = done
+        sendJSON(["t": "turn", "id": id])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            MainActor.assumeIsolated { self?.relayRequests.removeValue(forKey: id)?(nil) }
+        }
+    }
+
+    private func dropRelayRequests() {
+        offersRelay = false
+        let waiting = relayRequests
+        relayRequests.removeAll()
+        for done in waiting.values { done(nil) }
     }
 
     private func connect() {
@@ -112,6 +137,7 @@ final class RemoteSignalingClient {
         case "ready":
             guard let macId = m["macId"] as? String, macId == identity.id else { return fail("server answered with another id") }
             attempt = 0
+            offersRelay = (m["turn"] as? Bool) == true
             state = .online(macId: macId)
             startPings()
         case "peer-joined":
@@ -122,6 +148,9 @@ final class RemoteSignalingClient {
             if let peer = m["peer"] as? String { onPeerLeft?(peer) }
         case "msg":
             if let peer = m["from"] as? String, let body = m["body"] as? [String: Any] { onMessage?(peer, body) }
+        case "turn":
+            guard let id = m["id"] as? String else { return }
+            relayRequests.removeValue(forKey: id)?(m["servers"] as? [[String: Any]])
         case "error":
             remoteLog.error("signaling error \((m["code"] as? String) ?? "?", privacy: .public)")
         case "pong":
@@ -198,6 +227,7 @@ final class RemoteSignalingClient {
         task = nil
         session?.invalidateAndCancel()
         session = nil
+        dropRelayRequests()
         let delays: [TimeInterval] = [1, 2, 5, 10, 30, 60]
         let delay = delays[min(attempt, delays.count - 1)]
         attempt += 1

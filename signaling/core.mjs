@@ -73,10 +73,14 @@ export class SignalingHub {
    * log(event, fields): structured, never message bodies, keys, signatures or
    * nonces. Connection ids ("c1", "c2"...) are sent to clients in the
    * challenge so phone, server and Mac logs can be matched up.
+   *
+   * turn: access to a TURN relay (turn.mjs), for the Macs it allows; null
+   * without one. The hub only passes the access on, to the Mac that asks.
    */
-  constructor({ now = () => Date.now(), log = () => {} } = {}) {
+  constructor({ now = () => Date.now(), log = () => {}, turn = null } = {}) {
     this.now = now;
     this.log = log;
+    this.turn = turn;
     this.macs = new Map(); // macId -> conn
     this.phoneConnects = new Map(); // macId -> [timestamps]
     this.nextId = 1;
@@ -178,6 +182,7 @@ export class SignalingHub {
       case 'ready':
         if (m.t === 'msg') return this._relay(conn, m);
         if (m.t === 'diag-mac' && s.role === 'diag') return this._diagMac(conn, m);
+        if (m.t === 'turn' && s.role === 'mac') return this._turnAccess(conn, m);
         this.log('protocol-error', { conn: s.id, stage: 'ready', got: m.t.slice(0, 16) });
         return this._kick(conn, 4000, 'bad-msg');
       default:
@@ -210,7 +215,22 @@ export class SignalingHub {
     this._untrack(conn);
     this.macs.set(id, conn);
     this.log('mac-online', { conn: s.id, mac: shortId(id) });
-    return this._send(conn, { t: 'ready', macId: id });
+    // Said up front: a Mac asks for relay access only where there is some.
+    return this._send(conn, { t: 'ready', macId: id, ...(this.turn?.allows(id) ? { turn: true } : {}) });
+  }
+
+  /** Short-lived relay access for one of this Mac's phones; servers is null when there is none. */
+  async _turnAccess(conn, m) {
+    const s = conn.__tr;
+    const id = typeof m.id === 'string' && m.id.length <= 36 ? m.id : undefined;
+    let servers = null;
+    let error;
+    if (this.turn?.allows(s.deviceId)) {
+      try { servers = await this.turn.servers(); } catch (e) { error = e.message; }
+    }
+    this.log('turn-access', { conn: s.id, mac: shortId(s.deviceId), ok: Boolean(servers), error });
+    if (s.stage === 'closed') return undefined;
+    return this._send(conn, { t: 'turn', id, servers });
   }
 
   async _authPhone(conn, m) {

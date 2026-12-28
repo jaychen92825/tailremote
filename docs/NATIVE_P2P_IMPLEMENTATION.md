@@ -73,7 +73,7 @@ Mac-side log for this run: not collected yet (open item).
 | A way to reach `/api/*` without an HTTP path to the Mac | Missing -> API tunnel over DataChannel (D2) |
 | A way to load the viewer without an HTTP path to the Mac | Missing -> bootstrap page + service worker (D3) |
 | ICE restart / network change recovery | Missing (TailRTC accepts re-offers via `tailrtc_renegotiate_offer`; restart flow to be built) |
-| TURN / relay fallback | Missing (Phase 5, only after measuring P2P success rates) |
+| TURN / relay fallback | Optional, last in line (2.5.13) |
 
 ## 3. Design decisions
 
@@ -153,7 +153,9 @@ JSON text frames over WebSocket at `/v1/ws`. All ids are base64url.
 Mac:
 - `-> {t:"hello", role:"mac", v:1}`; `<- {t:"challenge", nonce}`;
   `-> {t:"auth", pub, sig}` (sig over `"tr-sig-v1|mac-auth|" + nonce`);
-  `<- {t:"ready", macId}`.
+  `<- {t:"ready", macId}`, with `turn:true` where the server has a relay for
+  this Mac. Only then may the Mac send `{t:"turn", id}` (an older server drops
+  the connection on it); `<- {t:"turn", id, servers}`, servers null for none.
 Phone:
 - `-> {t:"hello", role:"phone", v:1}`; `<- {t:"challenge", nonce}`;
   `-> {t:"connect", macId, pub, sig}` (sig over `"tr-sig-v1|phone-auth|" + nonce + "|" + macId`);
@@ -165,6 +167,9 @@ Both:
 
 End-to-end bodies (inside `msg`, the server doesn't parse them): `pair-req`,
 `pair-ok`, `pair-denied`, `offer`, `answer`, `error`, each signed as in D4.
+`relay-req` asks the Mac for access to the relay (sig over
+`"tr-relay-v1|" + macId|phoneId|nonce|ts`); the Mac answers `relay` with the
+servers, or `error` `no-relay`. An offer made over the relay has `relay:true`.
 
 Limits (server): 16 KB per frame, 30 frames / 10 s per socket, 20 phone
 connects / minute per macId, 1 Mac socket per macId (newest wins).
@@ -198,7 +203,7 @@ Relay (TURN) is a different order of magnitude and why P2P comes first:
 Cloudflare Realtime TURN 1,000 GB/month free then $0.05/GB. A remote desktop
 stream at ~5 Mbps is ~2.25 GB/hour; e.g. 10,000 users x 10% needing relay x 20
 h/month = 45,000 GB = ~$2,200/month. Decide only after measuring real P2P
-success rates (Phase 5).
+success rates (Phase 5). Since 2.5.13 each owner can add it for their own Macs.
 
 ## 6. Phases and progress
 
@@ -218,7 +223,7 @@ success rates (Phase 5).
   - `RemoteControlSession` (data-only TailRTC session + HTTP tunnel framing,
     30 s connect timeout, send-queue backpressure).
   - `RemoteConnect` (pair-req / offer handling, signatures, nonce + clock
-    checks, max 4 sessions, revocation closes live sessions; Tailscale is
+    checks, max 6 sessions, revocation closes live sessions; Tailscale is
     kept for last, see 2.5.11).
   - `HostHTTPServer.tunnelResponse` (auth context: `direct: true`,
     `remotePeer: <phone id>`, client id `p2p:<phone id>`); `/api/files/*`
@@ -251,7 +256,7 @@ success rates (Phase 5).
       (`signaling/cloudflare/`; deploy is the user's step).
 - [ ] Phase 4: connection status / diagnostics view in the viewer.
 - [ ] Phase 5: test matrix (NAT types, enterprise / hotel Wi-Fi, IPv6, other
-      carriers, CN <-> overseas) and relay decision.
+      carriers, CN <-> overseas). Relay: 2.5.13.
 
 ### Trying it before any public deployment
 
@@ -1147,6 +1152,54 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   pairing link can be pasted, for an app whose storage is apart from the
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
+
+### 2.5.13: IPv6, and a relay for networks that let nothing through
+
+- Report (Jay): on the office Wi-Fi the phone connects directly, a computer on
+  the same Wi-Fi name doesn't: signaling, answer and signature fine, then no
+  path in 17 s. Its details showed 6 public addresses for at most 4 sockets:
+  that network gives IPv4 a new public port for every destination, so the
+  port the Mac learned isn't the one its packets come from. The computer
+  isn't in the tailnet either.
+- IPv6: the answer now also has the address this Mac's own connections come
+  from (`internetIPv6Address`; an answer from another of its addresses would
+  be ignored). There is no address translation, so firewalls that let answers
+  in are enough. It ranks below the public IPv4 address (`rankIPv6Last`):
+  whoever connects over IPv4 today keeps doing that.
+- Relay, optional (`signaling/turn.mjs`): Cloudflare TURN on the owner's
+  account. Without its three settings nothing changes. Order: local network
+  and direct; Tailscale after 5 s; the relay 1.5 s later, or right after 5 s
+  without Tailscale, or as soon as the browser gives up. All of them go on
+  until one opens (`firstPath`). After a relayed connection the next one waits
+  1.5 s instead of 5.
+- The relay is a connection of its own with only the relay's address in the
+  offer; the Mac keeps it next to the first one (`relayKey`) and needs no TURN
+  code, because the relay looks like any other peer address. The picture's
+  connection gets the same servers from the page (`__trRemoteIceServers`).
+- Security: the relay carries packets the two have already encrypted, and the
+  answer is signed as before. The TURN key stays on the signaling server. A
+  phone gets access for 12 hours, only through its Mac, which checks that it is
+  paired; the server gives it only to Macs on its list, because anyone can
+  connect there as a Mac of their own and the traffic is billed to the owner.
+  Removing a phone doesn't end access it already has, which leads to the relay,
+  not to the Mac.
+- A phone that tries again ends what it left unfinished on the Mac, so
+  retries don't run into "too many connections".
+- Details: `path-checks` says how many checks each kind of address sent and
+  got answered, without the addresses. The remote page's texts say "this
+  device" instead of "this phone": it may be a computer.
+- Files don't go over the relay either (not over any path without Tailscale).
+- Result on that computer (2026-12-28): none of the direct ways was answered,
+  IPv6 included; the relay connected about 7 s after the start.
+- The key: `signaling/cloudflare/set-turn-key.mjs` tries it with Cloudflare
+  before storing it. A Serverless SFU app's id and secret look the same and were
+  stored first. The server took up to five minutes to restart with new secrets.
+- Tests: `signaling/test/turn.test.mjs`, `tests/remote-path-order.test.mjs`,
+  `tests/e2e/remote-fallback.test.mjs` and `datachannel-recovery.test.mjs` with
+  a small TURN server (`tests/helpers/turn.mjs`), `RemoteIPv6Tests.swift`.
+- Remote page and server changes need a Worker redeploy; IPv6 and the relay
+  need a Mac rebuild. Old and new versions of either work together without
+  the new paths.
 
 ### 2.5.12: one code for new and paired phones
 

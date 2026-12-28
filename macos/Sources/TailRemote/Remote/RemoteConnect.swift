@@ -16,7 +16,9 @@ final class RemoteConnect {
     let devices = RemoteDevices()
     private(set) var identity: RemoteIdentity?
     private var signaling: RemoteSignalingClient?
-    private var sessions: [String: RemoteControlSession] = [:]   // peer -> session
+    /// By peer. A phone that tries the relay next to the other paths has a
+    /// second session there (relayKey) until one of them connects.
+    private var sessions: [String: RemoteControlSession] = [:]
     private var peerKeys: [String: (phoneId: String, publicKey: String)] = [:]
     private var usedNonces: [String: Date] = [:]
     private let dispatch: @Sendable (RemoteTunnelRequest) async -> HostResponse
@@ -28,7 +30,7 @@ final class RemoteConnect {
     /// A phone may not go on (all of them: nil): end what it has open.
     var onRevoked: ((_ phoneId: String?) -> Void)?
 
-    static let maxSessions = 4
+    static let maxSessions = 6
     static let clockSkew: TimeInterval = 120
 
     init(dispatch: @escaping @Sendable (RemoteTunnelRequest) async -> HostResponse) {
@@ -54,6 +56,8 @@ final class RemoteConnect {
         let client = RemoteSignalingClient(identity: identity, url: url)
         client.onStateChange = { [weak self] state in
             remoteLog.info("signaling: \(String(describing: state), privacy: .public)")
+            // Kept in the log for days, unlike info: a server with a relay needs it.
+            if case .online(let macId) = state { remoteLog.notice("online as Mac \(macId, privacy: .public)") }
             self?.onChange?()
         }
         client.onPeerJoined = { [weak self] peer, phoneId, pub in
@@ -147,6 +151,7 @@ final class RemoteConnect {
         switch kind {
         case "pair-req": handlePairRequest(peer: peer, key: key, body: body)
         case "offer": handleOffer(peer: peer, key: key, body: body)
+        case "relay-req": handleRelayRequest(peer: peer, key: key, body: body)
         default:
             if let nonce { reply(peer, ["k": "error", "nonce": nonce, "code": "bad-request"]) }
         }
@@ -249,14 +254,20 @@ final class RemoteConnect {
             remoteLog.error("offer from \(shortID(phoneId), privacy: .public): \(nonceCheck.rawValue, privacy: .public)")
             return reply(peer, ["k": "error", "nonce": nonce, "code": nonceCheck == .stale ? "stale" : "bad-request"])
         }
-        remoteLog.info("offer from \(shortID(phoneId), privacy: .public): accepted, answering")
-        sessions[peer]?.close()
+        let relayed = (body["relay"] as? Bool) == true
+        remoteLog.info("offer from \(shortID(phoneId), privacy: .public)\(relayed ? " (relay)" : "", privacy: .public): accepted, answering")
+        let slot = relayed ? Self.relayKey(peer) : peer
+        sessions[slot]?.close()
+        // What this phone tried before and never got through on.
+        for old in sessions.values where old.phoneId == phoneId && !old.connected && old.peer != peer && old.peer != Self.relayKey(peer) {
+            old.close()
+        }
         guard sessions.count < Self.maxSessions else {
             return reply(peer, ["k": "error", "nonce": nonce, "code": "busy"])
         }
         let session: RemoteControlSession
         do {
-            session = try RemoteControlSession(phoneId: phoneId, peer: peer, dispatch: dispatch)
+            session = try RemoteControlSession(phoneId: phoneId, peer: slot, relayed: relayed, dispatch: dispatch)
         } catch {
             return reply(peer, ["k": "error", "nonce": nonce, "code": "internal"])
         }
@@ -265,7 +276,7 @@ final class RemoteConnect {
             self.sessions[closed.peer] = nil
             self.onChange?()
         }
-        sessions[peer] = session
+        sessions[slot] = session
         devices.touch(id: phoneId)
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -281,7 +292,94 @@ final class RemoteConnect {
         }
     }
 
+    private static func relayKey(_ peer: String) -> String { peer + "|relay" }
+
+    /// A paired phone that found no direct path asks for access to the relay.
+    private func handleRelayRequest(peer: String, key: (phoneId: String, publicKey: String), body: [String: Any]) {
+        guard let identity, let nonce = body["nonce"] as? String else { return }
+        let phone = shortID(key.phoneId)
+        guard let ts = (body["ts"] as? NSNumber)?.doubleValue, let sig = body["sig"] as? String else {
+            return reply(peer, ["k": "error", "nonce": nonce, "code": "bad-request"])
+        }
+        guard devices.isPaired(id: key.phoneId, publicKey: key.publicKey) else {
+            return reply(peer, ["k": "error", "nonce": nonce, "code": "not-paired"])
+        }
+        let message = "tr-relay-v1|\(identity.id)|\(key.phoneId)|\(nonce)|\(Int64(ts))"
+        guard RemoteCrypto.verify(publicKeyB64: key.publicKey, signatureB64: sig, message: message) else {
+            remoteLog.error("relay-req from \(phone, privacy: .public): bad signature")
+            return reply(peer, ["k": "error", "nonce": nonce, "code": "bad-signature"])
+        }
+        let nonceCheck = checkNonce(nonce, ts: ts)
+        guard nonceCheck == .ok else {
+            remoteLog.error("relay-req from \(phone, privacy: .public): \(nonceCheck.rawValue, privacy: .public)")
+            return reply(peer, ["k": "error", "nonce": nonce, "code": nonceCheck == .stale ? "stale" : "bad-request"])
+        }
+        guard let signaling else { return }
+        signaling.requestRelay { [weak self] servers in
+            remoteLog.info("relay-req from \(phone, privacy: .public): \(servers == nil ? "no relay here" : "access given", privacy: .public)")
+            guard let servers else { self?.reply(peer, ["k": "error", "nonce": nonce, "code": "no-relay"]); return }
+            self?.reply(peer, ["k": "relay", "nonce": nonce, "servers": servers])
+        }
+    }
+
     // MARK: - Helpers
+
+    /// Where a phone can reach this Mac without Tailscale or a relay. The
+    /// public IPv4 address isn't in here: STUN adds it to each session.
+    static func directAddresses() -> [String] {
+        let lan = lanAddresses()
+        return (lan.isEmpty ? ["0.0.0.0"] : lan) + [internetIPv6Address()].compactMap { $0 }
+    }
+
+    /// The IPv6 address this Mac's own connections to the internet come from;
+    /// nil without IPv6. Only this one: an answer that comes from another of
+    /// its addresses than the phone asked is ignored there. IPv6 has no
+    /// address translation, so two firewalls that let answers in are enough,
+    /// also where a network gives IPv4 a new port for every destination.
+    static func internetIPv6Address() -> String? {
+        let fd = socket(AF_INET6, SOCK_DGRAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        // Connecting a UDP socket sends nothing; it only picks the route.
+        var target = sockaddr_in6()
+        target.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+        target.sin6_family = sa_family_t(AF_INET6)
+        target.sin6_port = UInt16(443).bigEndian
+        guard inet_pton(AF_INET6, "2606:4700:4700::1111", &target.sin6_addr) == 1 else { return nil }
+        var length = socklen_t(MemoryLayout<sockaddr_in6>.size)
+        let connected = withUnsafePointer(to: &target) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, length) }
+        }
+        guard connected == 0 else { return nil }
+        var own = sockaddr_in6()
+        let named = withUnsafeMutablePointer(to: &own) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        guard named == 0, inet_ntop(AF_INET6, &own.sin6_addr, &text, socklen_t(text.count)) != nil else { return nil }
+        let address = String(cString: text)
+        return isInternetIPv6(address) ? address : nil
+    }
+
+    /// 2000::/3, the addresses that work across the internet. Not Tailscale's
+    /// (fd7a:…), not the local ones (fe80:…, fd…).
+    static func isInternetIPv6(_ ip: String) -> Bool {
+        guard ip.contains(":"), let first = ip.split(separator: ":", omittingEmptySubsequences: false).first,
+              let group = UInt16(first, radix: 16) else { return false }
+        return group & 0xE000 == 0x2000
+    }
+
+    /// Ranks this Mac's IPv6 address below its public IPv4 one, so phones
+    /// that connect over IPv4 keep doing that and IPv6 is there for the rest.
+    static func rankIPv6Last(_ sdp: String) -> String {
+        sdp.components(separatedBy: "\r\n").map { line in
+            guard line.hasPrefix("a=candidate:") else { return line }
+            var fields = line.components(separatedBy: " ")
+            guard fields.count > 4, isInternetIPv6(fields[4]) else { return line }
+            fields[3] = "1685921535"   // the public IPv4 one: 1686052607
+            return fields.joined(separator: " ")
+        }.joined(separator: "\r\n")
+    }
 
     /// IPv4 addresses to offer as host candidates: active LAN interfaces,
     /// never Tailscale or other VPN interfaces.

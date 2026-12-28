@@ -5,7 +5,7 @@ In the repository the Worker takes its hub and the remote page from folders
 next to it. The app brings a copy that stands alone, so it can be deployed
 from anywhere without the repository:
 
-    worker.mjs  core.mjs  wrangler.toml  LICENSE  page/
+    worker.mjs  core.mjs  turn.mjs  wrangler.toml  LICENSE  page/
 
 Usage: pack-signal-server.py <new folder>
 """
@@ -33,12 +33,16 @@ def pack(target: Path) -> None:
     if target.exists():
         raise SystemExit(f"{target} is already there")
     target.mkdir(parents=True)
-    rewrite(WORKER / "worker.mjs", target / "worker.mjs", [("from '../core.mjs'", "from './core.mjs'")])
+    rewrite(WORKER / "worker.mjs", target / "worker.mjs", [
+        ("from '../core.mjs'", "from './core.mjs'"),
+        ("from '../turn.mjs'", "from './turn.mjs'"),
+    ])
     rewrite(WORKER / "wrangler.toml", target / "wrangler.toml", [
         ('directory = "../../web-remote"', 'directory = "./page"'),
         (" See README.md here.", ""),
     ])
-    shutil.copyfile(ROOT / "signaling" / "core.mjs", target / "core.mjs")
+    for name in ("core.mjs", "turn.mjs"):
+        shutil.copyfile(ROOT / "signaling" / name, target / name)
     shutil.copyfile(ROOT / "LICENSE", target / "LICENSE")
     shutil.copytree(ROOT / "web-remote", target / "page", copy_function=shutil.copyfile,
                     ignore=shutil.ignore_patterns(".DS_Store"))

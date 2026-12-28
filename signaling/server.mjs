@@ -12,13 +12,14 @@
 // Logs: one JSON object per line on stdout. Connection ids match the "conn"
 // the phone page shows in its diagnostics. Message bodies, keys, signatures,
 // nonces and pairing data are never logged. TR_SIGNAL_DEBUG=1 adds the
-// per-message events (hello, auth, relay).
+// per-message events (hello, auth, relay). A TURN relay is optional: turn.mjs.
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SignalingHub } from './core.mjs';
+import { cloudflareTurn } from './turn.mjs';
 import { acceptWebSocket } from './ws.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -95,9 +96,9 @@ async function readBody(req, limit) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function startServer({ port = 8787, host = '127.0.0.1', staticDir = resolve(here, '../web-remote'), log, debug = false, pollWaitMs = 25_000, websocket = true } = {}) {
+export function startServer({ port = 8787, host = '127.0.0.1', staticDir = resolve(here, '../web-remote'), log, debug = false, pollWaitMs = 25_000, websocket = true, turn = null } = {}) {
   const emit = typeof log === 'function' ? log : makeLogger({ debug });
-  const hub = new SignalingHub({ log: emit });
+  const hub = new SignalingHub({ log: emit, turn });
   const polls = new Map(); // sid -> PollConnection
   const upgraded = new Set(); // WebSocket sockets: server.close() doesn't track them
   const root = resolve(staticDir);
@@ -214,5 +215,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     staticDir: process.env.STATIC_DIR ? resolve(process.env.STATIC_DIR) : undefined,
     debug,
     log: makeLogger({ debug }),
+    turn: cloudflareTurn(process.env),
   });
 }

@@ -5,5 +5,6 @@ export const msg = {
   pair: (macId, phonePub, nonce, ts) => `tr-pair-v1|${macId}|${phonePub}|${nonce}|${ts}`,
   pairOk: (macId, phoneId, nonce) => `tr-pair-ok-v1|${macId}|${phoneId}|${nonce}`,
   offer: (macId, phoneId, nonce, ts, sdpHash) => `tr-offer-v1|${macId}|${phoneId}|${nonce}|${ts}|${sdpHash}`,
+  relay: (macId, phoneId, nonce, ts) => `tr-relay-v1|${macId}|${phoneId}|${nonce}|${ts}`,
   answer: (macId, phoneId, nonce, sdpHash) => `tr-answer-v1|${macId}|${phoneId}|${nonce}|${sdpHash}`,
 };

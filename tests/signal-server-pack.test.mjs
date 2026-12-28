@@ -34,8 +34,9 @@ test('the page in it is the whole remote page, unchanged', () => {
 test('nothing in it points outside the folder', () => {
   const imports = (f) => [...readFileSync(join(packed, f), 'utf8')
     .matchAll(/^(?:import|export)\b[^\n]*\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\(?\s*['"]([^'"]+)['"]/gm)].map((m) => m[1] ?? m[2]);
-  assert.deepEqual(imports('worker.mjs'), ['./core.mjs']);
+  assert.deepEqual(imports('worker.mjs'), ['./core.mjs', './turn.mjs']);
   assert.deepEqual(imports('core.mjs'), []);
+  assert.deepEqual(imports('turn.mjs'), []);
   const config = readFileSync(join(packed, 'wrangler.toml'), 'utf8');
   assert.match(config, /^main = "worker\.mjs"$/m);
   assert.match(config, /^directory = "\.\/page"$/m);
@@ -44,7 +45,7 @@ test('nothing in it points outside the folder', () => {
   assert.match(config, /^name = "tailremote-signal"$/m);
   const swift = readFileSync(join(root, 'macos/Sources/TailRemote/Remote/SignalServerSetup.swift'), 'utf8');
   assert.match(swift, /defaultWorkerName = "tailremote-signal"/);
-  assert.deepEqual(readdirSync(packed).sort(), ['LICENSE', 'core.mjs', 'page', 'worker.mjs', 'wrangler.toml']);
+  assert.deepEqual(readdirSync(packed).sort(), ['LICENSE', 'core.mjs', 'page', 'turn.mjs', 'worker.mjs', 'wrangler.toml']);
 });
 
 test('the packed Worker answers the check the app makes, and serves the page', async () => {

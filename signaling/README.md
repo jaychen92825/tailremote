@@ -10,6 +10,8 @@ forge pairing, offers or answers: those are signed end to end by the devices.
 - `ws.mjs`: minimal WebSocket server (no dependencies).
 - `server.mjs`: Node HTTP server: `/v1/ws`, `/healthz`, and the remote
   bootstrap page from `../web-remote`.
+- `turn.mjs`: optional access to Cloudflare's TURN relay, for networks without
+  a direct path (`TURN_KEY_ID`, `TURN_KEY_API_TOKEN`, `TR_RELAY_MACS`).
 - `cloudflare/`: the same relay on Cloudflare Workers + a Durable Object,
   reachable from any network; deploy it with your own account (its README).
 

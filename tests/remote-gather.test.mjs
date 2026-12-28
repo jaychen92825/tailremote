@@ -36,3 +36,15 @@ test('done at once when gathering completes; capped otherwise', async () => {
   assert.equal((await waitGathering(b, 120)).reason, 'time limit');
   assert.ok(Date.now() - t0 >= 100);
 });
+
+test('for the relay it waits for the address there, not for the public one', async () => {
+  const pc = fakePc();
+  const waiting = waitGathering(pc, 3000, 30, 'relay');
+  let done = false;
+  waiting.then(() => { done = true; });
+  pc.candidate('candidate:2 1 udp 1686052607 203.0.113.9 40000 typ srflx raddr 0.0.0.0 rport 0');
+  await new Promise((ok) => setTimeout(ok, 80));
+  assert.equal(done, false);
+  pc.candidate('candidate:3 1 udp 41885439 198.51.100.7 50000 typ relay raddr 0.0.0.0 rport 0');
+  assert.equal((await waiting).reason, 'public address found');
+});

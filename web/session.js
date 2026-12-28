@@ -19,19 +19,26 @@ const DISCONNECT_TIMEOUT_MS = 8000;
 
 // Remote access without Tailscale (native P2P): the viewer runs inside the
 // remote bootstrap page, which lends its public STUN servers so this session
-// can find a direct path too. Everywhere else: no ICE servers, as before.
+// can find a direct path too, and the relay when the page itself had to use
+// it. Everywhere else: no ICE servers, as before.
 export function remoteIceServers() {
   try {
     const servers = window.parent !== window && window.parent.__trRemoteIceServers;
-    if (Array.isArray(servers)) return servers.filter((s) => s && typeof s.urls === 'string' && s.urls.startsWith('stun:'));
+    if (Array.isArray(servers)) {
+      return servers.filter((s) => {
+        const urls = [].concat(s?.urls ?? []);
+        return urls.length && urls.every((u) => typeof u === 'string' && /^(stun|turns?):/.test(u));
+      });
+    }
   } catch {}
   return [];
 }
 
 // Done when gathering completes, or a short moment after the first public
 // (STUN) address: on mobile data gathering often only "completes" once a
-// slow STUN server times out, and one public address is enough.
-function waitForIceGathering(pc, timeoutMs, afterPublicMs = 250) {
+// slow STUN server times out, and one public address is enough. Where only
+// the relay works, `type` "relay" waits for the address there instead.
+function waitForIceGathering(pc, timeoutMs, type = 'srflx', afterPublicMs = 250) {
   if (pc.iceGatheringState === 'complete') return Promise.resolve();
   return new Promise((resolve) => {
     let settle = 0;
@@ -44,12 +51,13 @@ function waitForIceGathering(pc, timeoutMs, afterPublicMs = 250) {
     };
     const onState = () => { if (pc.iceGatheringState === 'complete') finish(); };
     const startSettle = () => { if (!settle) settle = setTimeout(finish, afterPublicMs); };
-    const onCandidate = (e) => { if (e.candidate && / typ srflx /.test(e.candidate.candidate || '')) startSettle(); };
+    const wanted = (text) => (text || '').includes(` typ ${type} `);
+    const onCandidate = (e) => { if (wanted(e.candidate?.candidate)) startSettle(); };
     const timer = setTimeout(finish, timeoutMs);
     pc.addEventListener('icegatheringstatechange', onState);
     pc.addEventListener('icecandidate', onCandidate);
     // Candidates that arrived before this was called are in the description.
-    if (/ typ srflx /.test(pc.localDescription?.sdp || '')) startSettle();
+    if (wanted(pc.localDescription?.sdp)) startSettle();
   });
 }
 
@@ -670,7 +678,9 @@ export function initSession({
       const offerMeta = await setViewerOffer(pc, streamGeometry, offerFps, effectiveCodec, preferHdr, requestFps);
       // Remote (native P2P): send the phone's public candidates too, so the
       // Mac's checks open its own NAT toward the phone.
-      if (remoteIceServers().length) await waitForIceGathering(pc, 3000);
+      const lent = remoteIceServers();
+      const relayed = lent.some((s) => String([].concat(s.urls)[0]).startsWith('turn'));
+      if (lent.length) await waitForIceGathering(pc, relayed ? 8000 : 3000, relayed ? 'relay' : 'srflx');
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       const request = {
