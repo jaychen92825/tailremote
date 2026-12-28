@@ -1,10 +1,10 @@
 import { t } from './i18n.js';
-import { noteDismissTap } from './dismiss-tap.js';
 import { installHoldKey } from './hold-key.js';
 import { readShortcuts, shortcutIcon, shortcutLabel, shortcutName, shortcutRepeats, shortcutSlides, writeShortcuts } from './shortcuts.js';
 import { shortcutIconSvg } from './shortcut-settings.js';
 import { installDockLayout } from './dock-layout.js';
 import { installGestureCard } from './gesture-card.js';
+import { installMorePopup } from './more-menu.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -931,30 +931,9 @@ export function installMobileUI({
       if (shortcuts) shortcuts.hidden = getHost()?.platform !== 'macos';
       for (const { section, items } of sections) section.hidden = items.every((item) => item.hidden);
     };
-    const setOpen = (open) => {
-      if (open) refreshGroups();
-      moreMenu.hidden = !open;
-      moreButton.setAttribute('aria-expanded', String(open));
-    };
     if ($('widenButton')) $('widenButton').onclick = () => widenApp?.();
     if ($('shortcutsButton')) $('shortcutsButton').onclick = () => openApps(moreButton, 'shortcuts');
-    moreButton.onclick = (e) => {
-      e.stopPropagation();
-      const opening = moreMenu.hidden;
-      // One pop-up at a time: More closes an open panel (display, stream,
-      // apps, update), and a panel opening closes More.
-      if (opening) closePanel?.();
-      setOpen(opening);
-    };
-    globalThis.addEventListener?.('tailremote:panelopen', () => setOpen(false));
-    // Close after a choice (the button still does its own thing) and on any
-    // tap elsewhere.
-    moreMenu.addEventListener('click', () => setTimeout(() => setOpen(false), 0));
-    document.addEventListener('pointerdown', (e) => {
-      if (moreMenu.hidden || moreWrap.contains(e.target)) return;
-      noteDismissTap(e);
-      setOpen(false);
-    }, true);
+    installMorePopup({ wrap: moreWrap, button: moreButton, menu: moreMenu, closePanel, onOpen: refreshGroups });
   }
 
   const gestureButton = $('gestureButton');

@@ -203,5 +203,5 @@
   "apps.quitRefused": "{name} n'a pas accepté la demande de fermeture.",
   "apps.quitPending": "En attente sur le Mac",
   "apps.clipboardSync": "Synchroniser le presse-papiers avec le Mac",
-  "apps.clipboardSyncHint": "Ce que vous copiez sur le Mac arrive sur ce téléphone, et ce que vous collez sur le Mac vient du presse-papiers de ce téléphone."
+  "apps.clipboardSyncHint": "Ce que vous copiez sur le Mac arrive sur cet appareil, et ce que vous collez sur le Mac vient du presse-papiers de cet appareil."
 }

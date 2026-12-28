@@ -892,6 +892,9 @@ final class PlatformWindows {
             if prepare {
                 WindowAX.setFlag(element, WindowAX.fullScreenAttribute, false, seconds: 3)
                 WindowAX.setFlag(element, kAXMinimizedAttribute, false, seconds: 3)
+                // Seen from a computer, a window keeps its size: one that is
+                // on this display already stays where it is.
+                if !fill, let now = WindowAX.frame(element), firstArea.contains(now) { return now }
             }
             return WindowAX.place(element, in: firstArea, fill: fill)
         }

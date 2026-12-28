@@ -23,6 +23,17 @@ test('Mission Control is in the bar at first, after the hold key of older versio
   assert.deepEqual(readShortcuts({ storage: memory(), platform: 'windows' }), []);
 });
 
+test('a computer starts with the keys it would act on itself', () => {
+  const list = readShortcuts({ storage: memory({ 'tailremote.holdKey': '{"enabled":true,"code":"Fn"}' }), touch: false });
+  assert.deepEqual(list.map((s) => shortcutLabel(s.keys)), ['⌃↑', '⌘⇥', '⌃←', '⌃→', '⌘␣']);
+  assert.equal(new Set(list.map((s) => s.id)).size, list.length);
+  assert.equal(list.some((s) => s.id === newShortcutId(list)), false);
+  assert.deepEqual(readShortcuts({ storage: memory(), touch: false, platform: 'windows' }), []);
+  const saved = memory();
+  writeShortcuts([{ id: 'dockKey-1', keys: ['F5'] }], { storage: saved });
+  assert.deepEqual(readShortcuts({ storage: saved, touch: false }), [{ id: 'dockKey-1', keys: ['F5'] }]);
+});
+
 test('an emptied list stays empty', () => {
   const storage = memory({ 'tailremote.holdKey': '{"enabled":true,"code":"Fn"}' });
   writeShortcuts([], { storage });

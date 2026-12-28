@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { splitRunning, filterInstalled, filterRunning, windowPlace } from '../web/app-manager.js';
+import { splitRunning, filterInstalled, filterRunning, keepsPlace, windowPlace } from '../web/app-manager.js';
 
 const running = [
   { pid: 1, name: 'Safari', bundleID: 'com.apple.Safari', windows: [
@@ -66,4 +66,13 @@ test('apps without windows are kept apart as background apps', () => {
   assert.deepEqual(withWindows.map((a) => a.name), ['Safari']);
   assert.deepEqual(background.map((a) => a.name), ['Music', 'Agent']);
   assert.deepEqual(splitRunning(null), { withWindows: [], background: [] });
+});
+
+test('on a computer a window that is on this display already keeps its place', () => {
+  assert.equal(keepsPlace({ display: 'abc' }, 'abc', false), true);
+  assert.equal(keepsPlace({ display: 'abc', minimized: true }, 'abc', false), true);
+  assert.equal(keepsPlace({ display: 'def' }, 'abc', false), false);
+  assert.equal(keepsPlace({}, undefined, false), false);
+  // A phone fills its screen with the window.
+  assert.equal(keepsPlace({ display: 'abc' }, 'abc', true), false);
 });

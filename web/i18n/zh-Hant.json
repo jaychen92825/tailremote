@@ -232,5 +232,5 @@
   "apps.quitRefused": "{name} 沒有接受結束要求。",
   "apps.quitPending": "等 Mac 上確認",
   "apps.clipboardSync": "和 Mac 同步剪貼板",
-  "apps.clipboardSyncHint": "在 Mac 上拷貝的內容會傳到這台手機，在 Mac 上貼上時用的是這台手機剪貼板裡的內容。"
+  "apps.clipboardSyncHint": "在 Mac 上拷貝的內容會傳到這台裝置，在 Mac 上貼上時用的是這台裝置剪貼板裡的內容。"
 }

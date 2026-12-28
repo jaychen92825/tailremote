@@ -1,6 +1,7 @@
-// App manager for small screens: running apps with their windows, and all
-// installed apps, laid out for a phone or tablet. Tapping a window moves it
-// onto the display being viewed; tapping an app opens it there.
+// App manager: running apps with their windows, and all installed apps.
+// Choosing a window brings it onto the display being viewed; choosing an app
+// opens it there. On a phone or tablet the window also fills that display; on
+// a computer it keeps its size.
 //
 // The idea follows Snug's App library (https://github.com/zephyr4123/snug,
 // MIT License). It is built here in the web viewer instead of being drawn
@@ -26,6 +27,12 @@ export function windowPlace(win, displayId) {
   if (win.otherSpace) return 'otherSpace';
   if (win.display && win.display === displayId) return 'here';
   return 'elsewhere';
+}
+
+// On a computer a window that is on this display already only comes to the
+// front (out of the Dock or another desktop too): its place is the user's.
+export function keepsPlace(win, displayId, touch) {
+  return !touch && Boolean(displayId) && win.display === displayId;
 }
 
 // Keeps apps whose name or bundle id matches, and apps with a matching
@@ -152,7 +159,7 @@ export async function pictureToJpegBase64(file, maxSide = 2560) {
 }
 
 // Renders into `content`. Returns a dispose function.
-export function renderAppManager(content, { getDisplay, getPrefs, onDone, showToast, start = '' }) {
+export function renderAppManager(content, { getDisplay, getPrefs, onDone, showToast, start = '', touchViewer = true }) {
   const controller = new AbortController();
   showHint = (label) => showToast?.(label, 1500);
   const active = () => !controller.signal.aborted && box.isConnected;
@@ -225,9 +232,9 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   content.append(box);
 
   const displayId = () => getDisplay()?.id;
-  // The panel only exists on phones and tablets: a moved window takes the
-  // whole screen there, whatever the input mode.
-  const fill = () => true;
+  // On phones and tablets a moved window takes the whole screen, whatever the
+  // input mode. A computer has room for windows as they are.
+  const fill = () => touchViewer;
   // Larger text in terminals and code editors on a phone (two Command-plus
   // steps, as Snug does); tablets keep the app's size. The host undoes it on
   // Put back and only sends it to apps where Command-plus means text size.
@@ -254,8 +261,9 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     }
   }
 
-  const moveHere = (app, win) => (b) => act(b, () =>
-    api('/api/windows/move', 'POST', { pid: app.pid, window: win.id, display: displayId(), fill: fill(), fontSteps: fontSteps() }));
+  const moveHere = (app, win) => (b) => act(b, () => (keepsPlace(win, displayId(), touchViewer)
+    ? api('/api/windows/focus', 'POST', { pid: app.pid, window: win.id })
+    : api('/api/windows/move', 'POST', { pid: app.pid, window: win.id, display: displayId(), fill: fill(), fontSteps: fontSteps() })));
   // × on an app: a first tap arms it (it turns red), a second within three
   // seconds asks the app to quit the normal way (it shows its own dialog if
   // there is unsaved work).
@@ -365,8 +373,9 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
         const text = el('div', null, 'winText');
         text.append(el('span', win.title || t('apps.untitled'), 'winTitle'), el('span', placeLabel(place), 'winPlace'));
         row.append(text);
-        // Moving onto the screen it is already on just fills it and brings it
-        // to the front.
+        if (!touchViewer) row.title = win.title || '';
+        // On a phone, moving onto the screen it is already on just fills it
+        // and brings it to the front.
         row.onclick = () => moveHere(app, win)(row);
         card.append(row);
       }
@@ -441,7 +450,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   function renderSettings() {
     const footer = el('div', null, 'appSettings');
     list.append(footer);
-    renderShortcutSettings(footer, { editor: shortcutEditor, redraw: render, showToast });
+    renderShortcutSettings(footer, { editor: shortcutEditor, redraw: render, showToast, touch: touchViewer });
     // One switch; what it does opens under it (a phone has no tooltips).
     const option = (parent, { id, label, hint, checked, onChange }) => {
       const row = el('div', null, 'appOption');
@@ -481,35 +490,38 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       return section;
     };
 
-    // Size of what's on the virtual display, and whether it stays put.
-    const view = group(t('apps.group.view'));
-    const fitPrefs = readFitPrefs();
-    const changeFit = (next) => {
-      writeFitPrefs({ ...readFitPrefs(), ...next });
-      globalThis.dispatchEvent?.(new Event('tailremote:fitprefs'));
-      render();
-    };
-    const sizeRow = el('div', null, 'appTextSize');
-    sizeRow.append(el('span', t('apps.textSize')));
-    const sizes = el('div', null, 'segmented');
-    for (const key of Object.keys(TEXT_SIZES)) {
-      const b = el('button', t('apps.textSize.' + key));
-      b.type = 'button';
-      b.setAttribute('aria-pressed', String(fitPrefs.text === key));
-      b.onclick = () => changeFit({ text: key });
-      sizes.append(b);
+    // Size of what's on the virtual display, whether it stays put, and the
+    // magnifier: only a phone or tablet has these.
+    if (touchViewer) {
+      const view = group(t('apps.group.view'));
+      const fitPrefs = readFitPrefs();
+      const changeFit = (next) => {
+        writeFitPrefs({ ...readFitPrefs(), ...next });
+        globalThis.dispatchEvent?.(new Event('tailremote:fitprefs'));
+        render();
+      };
+      const sizeRow = el('div', null, 'appTextSize');
+      sizeRow.append(el('span', t('apps.textSize')));
+      const sizes = el('div', null, 'segmented');
+      for (const key of Object.keys(TEXT_SIZES)) {
+        const b = el('button', t('apps.textSize.' + key));
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(fitPrefs.text === key));
+        b.onclick = () => changeFit({ text: key });
+        sizes.append(b);
+      }
+      sizeRow.append(sizes);
+      view.append(sizeRow);
+      option(view, {
+        id: 'lockSize', label: t('apps.lockSize'), hint: t('apps.lockSizeHint'),
+        checked: fitPrefs.lock, onChange: (lock) => changeFit({ lock }),
+      });
+      // Magnifier next to the pointer in mouse mode.
+      option(view, {
+        id: 'lens', label: t('lens.setting'), hint: t('lens.hint'),
+        checked: mouseLensEnabled(), onChange: setMouseLensEnabled,
+      });
     }
-    sizeRow.append(sizes);
-    view.append(sizeRow);
-    option(view, {
-      id: 'lockSize', label: t('apps.lockSize'), hint: t('apps.lockSizeHint'),
-      checked: fitPrefs.lock, onChange: (lock) => changeFit({ lock }),
-    });
-    // Magnifier next to the pointer in mouse mode.
-    option(view, {
-      id: 'lens', label: t('lens.setting'), hint: t('lens.hint'),
-      checked: mouseLensEnabled(), onChange: setMouseLensEnabled,
-    });
     // The rest is the Mac's side: not known before it has answered.
     if (running) {
       const mac = group(t('apps.group.mac'));
@@ -562,13 +574,13 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
         }
       }
       const link = group(t('apps.group.link'));
-      // This phone's clipboard and the Mac's follow each other (on by default).
+      // This device's clipboard and the Mac's follow each other (on by default).
       option(link, {
         id: 'clipboard', label: t('apps.clipboardSync'), hint: t('apps.clipboardSyncHint'),
         checked: clipboardSyncEnabled(), onChange: setClipboardSyncEnabled,
       });
       // Keep the Mac's layout while this phone is in the background.
-      if (backgroundHold) {
+      if (touchViewer && backgroundHold) {
         option(link, {
           id: 'hold', label: t('apps.backgroundHold'), hint: t('apps.backgroundHoldHint'), checked: backgroundHold.enabled,
           onChange: (enabled) => act(null, async () => {
@@ -671,6 +683,8 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   }
   render();
   loadRunning();
+  // With a keyboard at hand, type right away what to look for.
+  if (!touchViewer && !search.hidden) search.focus();
   // Keep the running list fresh while it is open.
   const timer = setInterval(() => {
     if (!busy && tab === 'running' && document.visibilityState === 'visible') loadRunning(true);

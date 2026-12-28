@@ -135,8 +135,8 @@ export function installPanels({
   };
 
   const appsButton = $('appsButton');
-  // Opened from the toolbar or from the Apps button next to the keyboard
-  // button at the bottom; `start` 'shortcuts' goes to those in Settings.
+  // Opened from More on a computer, or from the Apps button next to the
+  // keyboard button at the bottom; `start` 'shortcuts' goes to those in Settings.
   function openApps(trigger = appsButton, start = '') {
     if (!openPanel(t('apps.title'), trigger, 'apps')) return;
     // The panel calls disposeModes() whenever it closes or switches content.
@@ -145,10 +145,10 @@ export function installPanels({
       getPrefs,
       showToast,
       start,
+      touchViewer,
       onDone: () => closePanel(),
     });
   }
-  if (appsButton) appsButton.onclick = () => openApps(appsButton);
 
   // Closing plays a short shrink-and-fade (the same curves as the mouse
   // buttons) before the dialog goes; a new open during it cancels it.

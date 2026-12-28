@@ -11,6 +11,7 @@ import { createZoom, createDesktopView } from './zoom.js';
 import { installInput } from './input.js';
 import { installTransfer } from './transfer.js';
 import { installMobileUI } from './mobile-ui.js';
+import { installComputerMore } from './more-menu.js';
 import { installPanels } from './panels.js';
 import { $, initOverlay } from './overlay.js';
 import { initSession, remoteIceServers } from './session.js';
@@ -83,6 +84,7 @@ function startViewer() {
   const panel = $('panel');
   let host, display, prefs, input, panels, transfer, displaySwitcher, session, overlay;
   let unlockUi = null;
+  let computerMore = null; // More on a computer
   let hideTimer;
   let viewerHz = 60;
   let viewerHzPending = true;
@@ -174,8 +176,7 @@ function startViewer() {
       showToast: (msg, ms) => transfer?.showToast(msg, ms),
     });
     unlockUi.refresh();
-    const appsButton = $('appsButton');
-    if (appsButton) appsButton.hidden = !touchViewer || host?.platform !== 'macos';
+    computerMore?.refresh();
     if (!display || !prefs) return;
     const isWin = host?.platform === 'windows';
     const target = viewerMatchTarget(host?.platform, { virtual: isWin && Boolean(display.isVirtual) });
@@ -683,7 +684,7 @@ function startViewer() {
       button.disabled = false;
     }
   };
-  // Remote microphone (in the More menu on phones and tablets).
+  // Remote microphone (in the More menu).
   const remoteMic = createRemoteMic({
     getSession: getCurrent,
     showToast: (msg, ms) => transfer?.showToast(msg, ms),
@@ -868,6 +869,16 @@ function startViewer() {
     restoreStageFocus,
     getMoreLabel: () => t('toolbar.displayTitle'),
   });
+  if (!touchViewer) {
+    computerMore = installComputerMore({
+      input,
+      getHost,
+      openApps: panels.openApps,
+      closePanel: panels.closePanel,
+      restoreStageFocus,
+    });
+    computerMore.refresh();
+  }
   const { refreshTouchMode, introduceGestures } = installMobileUI({
     touchViewer,
     tempMouse,

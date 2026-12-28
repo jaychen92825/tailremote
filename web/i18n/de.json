@@ -203,5 +203,5 @@
   "apps.quitRefused": "{name} hat die Anfrage zum Beenden nicht angenommen.",
   "apps.quitPending": "Wartet auf den Mac",
   "apps.clipboardSync": "Zwischenablage mit dem Mac abgleichen",
-  "apps.clipboardSyncHint": "Was du auf dem Mac kopierst, kommt auf dieses Telefon, und beim Einsetzen auf dem Mac wird die Zwischenablage dieses Telefons verwendet."
+  "apps.clipboardSyncHint": "Was du auf dem Mac kopierst, kommt auf dieses Gerät, und beim Einsetzen auf dem Mac wird die Zwischenablage dieses Geräts verwendet."
 }

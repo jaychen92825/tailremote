@@ -203,5 +203,5 @@
   "apps.quitRefused": "{name} は終了の要求を受け付けませんでした。",
   "apps.quitPending": "Mac で確認待ち",
   "apps.clipboardSync": "Mac とクリップボードを同期",
-  "apps.clipboardSyncHint": "Mac でコピーした内容がこのスマートフォンに届き、Mac でペーストするとこのスマートフォンのクリップボードの内容が使われます。"
+  "apps.clipboardSyncHint": "Mac でコピーした内容がこのデバイスに届き、Mac でペーストするとこのデバイスのクリップボードの内容が使われます。"
 }

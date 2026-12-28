@@ -1,5 +1,6 @@
 // The Shortcuts part of the app manager's Settings: the list of shortcut
-// buttons in the bottom bar, and the editor that adds or changes one.
+// buttons (in the bottom bar, or in More on a computer), and the editor that
+// adds or changes one.
 
 import { t } from './i18n.js';
 import { el } from './panel-stream.js';
@@ -16,6 +17,9 @@ const ICONS = {
   // The app switcher: a strip of apps with the chosen one marked.
   appSwitcher: '<rect x="1" y="4.25" width="14" height="7.5" rx="2.2"/><path d="M4.1 7.1v1.8M11.9 7.1v1.8" stroke-width="2.2"/><rect x="6.5" y="6.5" width="3" height="3" rx=".7" fill="currentColor"/>',
   spotlight: '<circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3.5 3.5"/>',
+  // In More: any other keys, and changing the list.
+  key: '<rect x="2" y="2" width="12" height="12" rx="3"/><path d="M5.5 10.75h5"/>',
+  edit: '<path d="M10.75 2.75 13.25 5.25 5.75 12.75 2.75 13.25 3.25 10.25z"/>',
 };
 
 export function shortcutIconSvg(name) {
@@ -45,9 +49,10 @@ const sameKeys = (a, b) => shortcutLabel(a) === shortcutLabel(b) && a.length ===
 /**
  * Adds the section to `parent`. `editor` is kept by the caller, so it survives
  * the panel being drawn again: { open, id, mods, key }. `redraw` draws it again.
+ * `touch`: on a phone or tablet, not a computer.
  */
-export function renderShortcutSettings(parent, { editor, redraw, showToast = () => {} }) {
-  const list = readShortcuts();
+export function renderShortcutSettings(parent, { editor, redraw, showToast = () => {}, touch = true }) {
+  const list = readShortcuts({ touch });
   const section = el('section', null, 'shortcutSettings');
   section.id = 'shortcutSettings';
   const head = el('div', null, 'shortcutHead');
@@ -55,11 +60,16 @@ export function renderShortcutSettings(parent, { editor, redraw, showToast = () 
   if (!editor.open && list.length < MAX_SHORTCUTS) {
     head.append(button(t('shortcut.add'), 'appAction primary', () => {
       Object.assign(editor, { open: true, id: '', mods: [], key: '' });
-      redraw();
+      showEditor();
     }));
   }
-  section.append(head, el('p', t('shortcut.hint'), 'shortcutHint'));
+  section.append(head, el('p', t(touch ? 'shortcut.hint' : 'shortcut.computerHint'), 'shortcutHint'));
 
+  // It opens under the list: bring all of it, with its buttons, into view.
+  function showEditor() {
+    redraw();
+    parent.ownerDocument.querySelector('.shortcutEditor')?.scrollIntoView({ block: 'nearest' });
+  }
   const save = (next) => {
     writeShortcuts(next);
     redraw();
@@ -92,7 +102,7 @@ export function renderShortcutSettings(parent, { editor, redraw, showToast = () 
         mods: shortcut.keys.filter((code) => mods.includes(code)),
         key: shortcut.keys.find((code) => !mods.includes(code)) || '',
       });
-      redraw();
+      showEditor();
     });
     main.setAttribute('aria-label', t('shortcut.change', { name }));
     if (editor.open && editor.id === shortcut.id) row.classList.add('editing');

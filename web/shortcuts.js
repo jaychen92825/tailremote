@@ -1,7 +1,7 @@
-// The shortcut buttons in the bottom bar: which Mac keys each one presses,
-// what it is called and what it shows. The list is set in the app manager's
-// Settings (shortcut-settings.js) and kept in localStorage; the buttons
-// themselves are made in mobile-ui.js.
+// The shortcut buttons: which Mac keys each one presses, what it is called
+// and what it shows. The list is set in the app manager's Settings
+// (shortcut-settings.js) and kept in localStorage. Phones and tablets show
+// them in the bottom bar (mobile-ui.js), computers in More (more-menu.js).
 
 import { localStore } from './api.js';
 
@@ -58,6 +58,7 @@ export const COMMON_SHORTCUTS = [
   { keys: ['MetaLeft', 'Space'], name: 'shortcut.spotlight', icon: 'spotlight' },
   { keys: ['Fn'], name: 'shortcut.fn' },
 ];
+const COMPUTER_FIRST = COMMON_SHORTCUTS.map(({ keys }) => keys).filter((keys) => keys[0] !== 'Fn');
 const same = (a, b) => a.length === b.length && a.every((code, i) => code === b[i]);
 const common = (keys) => COMMON_SHORTCUTS.find((c) => same(c.keys, keys)) || null;
 
@@ -128,8 +129,12 @@ function clean(list) {
   return out;
 }
 
-/** The saved shortcuts; before the first change, the old hold key and Mission Control. */
-export function readShortcuts({ platform = 'macos', storage = localStore() } = {}) {
+/**
+ * The saved shortcuts. Before the first change: the old hold key and Mission
+ * Control on a phone; on a computer, the keys it would act on itself instead
+ * of sending them to the Mac.
+ */
+export function readShortcuts({ platform = 'macos', touch = true, storage = localStore() } = {}) {
   let saved = null;
   let old = null;
   try {
@@ -138,6 +143,10 @@ export function readShortcuts({ platform = 'macos', storage = localStore() } = {
   } catch {}
   if (Array.isArray(saved)) return clean(saved);
   const first = [];
+  if (!touch) {
+    if (platform === 'macos') COMPUTER_FIRST.forEach((keys, i) => first.push({ id: 'dockKey-' + (i + 1), keys }));
+    return clean(first);
+  }
   // Its id is kept, so a button dragged onto the screen stays there.
   if (old?.enabled) first.push({ id: OLD_HOLD_ID, keys: [old.code || 'Fn'] });
   if (platform === 'macos') first.push({ id: 'dockKey-mc', keys: COMMON_SHORTCUTS[0].keys });

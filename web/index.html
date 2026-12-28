@@ -29,6 +29,7 @@
     <link rel="modulepreload" href="/input-touch.js" />
     <link rel="modulepreload" href="/link-watch.js" />
     <link rel="modulepreload" href="/mobile-ui.js" />
+    <link rel="modulepreload" href="/more-menu.js" />
     <link rel="modulepreload" href="/overlay.js" />
     <link rel="modulepreload" href="/panel-stream.js" />
     <link rel="modulepreload" href="/panels.js" />
@@ -374,12 +375,6 @@
           </svg>
           <span class="btnLabel" data-i18n="toolbar.pip">Mini window</span>
         </button>
-        <button id="disconnectButton" type="button" aria-label="Disconnect" data-i18n-aria="toolbar.disconnect" title="Disconnect and give the Mac its screen back" data-i18n-title="toolbar.disconnectTitle">
-          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M6 3H3.5v10H6M10 5.5 12.5 8 10 10.5M12.5 8H6.5" />
-          </svg>
-          <span class="btnLabel" data-i18n="toolbar.disconnect">Disconnect</span>
-        </button>
         <div id="moreWrap" class="touch-only" hidden>
           <button id="moreButton" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu" aria-label="More" data-i18n-aria="toolbar.more" title="More" data-i18n-title="toolbar.more">
             <svg class="icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -391,6 +386,12 @@
           </button>
           <div id="moreMenu" role="menu" hidden></div>
         </div>
+        <button id="disconnectButton" type="button" aria-label="Disconnect" data-i18n-aria="toolbar.disconnect" title="Disconnect and give the Mac its screen back" data-i18n-title="toolbar.disconnectTitle">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3H3.5v10H6M10 5.5 12.5 8 10 10.5M12.5 8H6.5" />
+          </svg>
+          <span class="btnLabel" data-i18n="toolbar.disconnect">Disconnect</span>
+        </button>
         <button id="updateButton" class="iconOnly" hidden aria-haspopup="dialog" aria-expanded="false" aria-label="Update host" data-i18n-aria="update.buttonAria" title="Update host" data-i18n-title="update.buttonAria">
           <svg class="icon update-idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="8" cy="8" r="6" />

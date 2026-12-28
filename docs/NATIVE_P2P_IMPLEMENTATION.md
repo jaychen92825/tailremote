@@ -1153,6 +1153,21 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.14: More on a computer
+
+- Question (Jay): the toolbar on a computer has far fewer choices than a phone;
+  on purpose? Partly: input modes, soft keyboard, gestures and wider modes are
+  for fingers. The app manager, shortcuts and the microphone were simply made
+  for phones first. They are now under More in the computer's toolbar, and in
+  the app manager windows keep their size and place there. See More on a
+  computer in DEVELOPMENT.md.
+- Files over a connection without Tailscale (direct or relayed) are still not
+  possible, on any device.
+- Adding a shortcut brings the whole editor into view; its buttons could be
+  below the edge of the panel.
+- Not tried here: moving windows on a real Mac from a computer, and the relay
+  with it. The browser tests stand in for the Mac.
+
 ### 2.5.13: IPv6, and a relay for networks that let nothing through
 
 - Report (Jay): on the office Wi-Fi the phone connects directly, a computer on
