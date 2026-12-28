@@ -74,6 +74,7 @@ extension HostController {
             "displays": displays.list(),
             "lidClosed": PlatformLid.closed,
             "codecs": media.supportedCodecs, "localSettings": req.local,
+            "pictureSleep": true,
             "update": AppUpdater.shared.remoteStatusPayload(),
             "direct": directStatusPayload(includeToken: req.local),
             "lan": localLANs.map(\.dictionary)

@@ -1153,6 +1153,25 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.15: The picture pauses while nobody looks
+
+- Wish (Jay): the page often stays open in the background, or in front without
+  being used. Keep the connection, show the last picture with a note, and send
+  no picture meanwhile. How it works: Paused picture in DEVELOPMENT.md.
+- Before: a connection nobody used went on with about 30 frames/s and
+  0.3 Mbit/s over the relay, some 130 MB an hour.
+- Measured with the app's own `MediaEngine` and engine, a made-up picture in
+  place of ScreenCaptureKit, and a real browser on the same Mac: paused it
+  sends 0.7 kbit/s (about 0.3 MB an hour) and needs next to no CPU; the new
+  picture is there 0.3 to 0.4 s after waking, in the same connection. That
+  was without sound: when it is on, it goes on and adds its own traffic.
+- While paused the engine goes on with its sender reports, so the viewer sees
+  no stall, and the Mac notices a viewer that is gone as it does with a still
+  screen.
+- The Mac itself stays awake with its display on, as during any connection.
+- Not tried here: stopping and starting the real screen capture, and the time
+  to wake over the relay.
+
 ### 2.5.14: More on a computer
 
 - Question (Jay): the toolbar on a computer has far fewer choices than a phone;

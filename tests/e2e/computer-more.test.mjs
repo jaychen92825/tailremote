@@ -2,128 +2,16 @@
 // used with a real mouse and keyboard over real data channels.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { once } from 'node:events';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { delay, startChrome } from '../helpers/chrome.mjs';
+import { openViewer, pointer, startMac } from '../helpers/fake-mac.mjs';
 
-const root = fileURLToPath(new URL('../../', import.meta.url));
-
-// Answers the viewer's offer in the page itself, and notes the keys it sends.
-function installPeer() {
-  const originalFetch = window.fetch.bind(window);
-  window.keys = [];
-  window.fetch = async (url, init) => {
-    if (url !== '/api/offer') return originalFetch(url, init);
-    const pc = window.peer = new RTCPeerConnection({ iceServers: [] });
-    const canvas = document.createElement('canvas');
-    canvas.width = 640;
-    canvas.height = 360;
-    const context = canvas.getContext('2d');
-    let frame = 0;
-    setInterval(() => {
-      context.fillStyle = `hsl(${frame++ % 360} 70% 50%)`;
-      context.fillRect(0, 0, 640, 360);
-    }, 33);
-    pc.ondatachannel = ({ channel }) => {
-      channel.binaryType = 'arraybuffer';
-      channel.onmessage = ({ data }) => {
-        if (!(data instanceof ArrayBuffer)) return;
-        const bytes = new Uint8Array(data);
-        if (bytes[0] === 5 || bytes[0] === 6) window.keys.push((bytes[0] === 5 ? '+' : '-') + new TextDecoder().decode(bytes.subarray(4)));
-      };
-    };
-    await pc.setRemoteDescription({ type: 'offer', sdp: JSON.parse(init.body).sdp });
-    const stream = canvas.captureStream(30);
-    pc.addTrack(stream.getVideoTracks()[0], stream);
-    await pc.setLocalDescription(await pc.createAnswer());
-    while (pc.iceGatheringState !== 'complete') await new Promise((resolve) => setTimeout(resolve, 20));
-    return Response.json({ sessionID: 'peer-1', sdp: pc.localDescription.sdp });
-  };
-}
-
-async function startServer(platform) {
-  const posts = [];
-  const window = (id, title, more = {}) => ({ id, title, minimized: false, display: 'display-1', ...more });
-  const answers = {
-    '/api/status': {
-      name: 'More test', platform, screenRecording: true, sameDevice: false, virtualDisplays: false, codecs: ['H264'], update: null,
-      displays: [{ id: 'display-1', name: 'Display', primary: true, width: 640, height: 360,
-        pixelWidth: 640, pixelHeight: 360, refreshRate: 60, isVirtual: false, cursorBaked: false }],
-    },
-    '/api/windows': {
-      apps: [{ pid: 7, name: 'Notes', bundleID: 'notes', windows: [window(1, 'Here'), window(2, 'Elsewhere', { display: 'display-2' }), window(3, 'In the Dock', { minimized: true })] }],
-      follow: null, virtualDisplay: null, backgroundHold: { enabled: true, minutes: 3 },
-    },
-    '/api/apps': { apps: [{ name: 'Maps', bundleID: 'maps', running: false }] },
-  };
-  const server = http.createServer(async (req, res) => {
-    const pathname = new URL(req.url, 'http://localhost').pathname;
-    if (pathname.startsWith('/api/')) {
-      let body = '';
-      for await (const chunk of req) body += chunk;
-      if (req.method === 'POST' && /^\/api\/windows\/(move|focus)$/.test(pathname)) posts.push([pathname, JSON.parse(body)]);
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify(answers[pathname] || { ok: true }));
-      return;
-    }
-    const file = pathname === '/' || pathname.startsWith('/display/') ? 'index.html' : pathname.slice(1);
-    try {
-      const content = await readFile(path.join(root, 'web', file));
-      res.setHeader('Content-Type', ({ '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css',
-        '.svg': 'image/svg+xml' })[path.extname(file)] || 'application/octet-stream');
-      res.end(content);
-    } catch {
-      res.writeHead(404).end();
-    }
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  return { server, posts, url: `http://127.0.0.1:${server.address().port}/` };
-}
-
-async function openViewer(cdp, url) {
-  await cdp.send('Page.enable');
-  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
-  await cdp.send('Emulation.setLocaleOverride', { locale: 'en-US' });
-  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-    source: `localStorage.setItem('tailremote.pinBar', '1'); (${installPeer.toString()})()`,
-  });
-  await cdp.send('Page.navigate', { url });
-  await cdp.wait(`window.peer?.connectionState === 'connected' && document.getElementById('screen')?.videoWidth > 0 &&
-    document.getElementById('connection').hidden`);
-}
-
-function pointer(cdp) {
-  const at = (expression) => cdp.wait(`(() => {
-    const node = ${expression};
-    const box = node?.getBoundingClientRect();
-    return box?.width ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null;
-  })()`);
-  const send = (type, point, more = {}) => cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1, ...more });
-  const press = async (expression) => {
-    const point = await at(expression);
-    await send('mouseMoved', point, { button: 'none', clickCount: 0 });
-    await send('mousePressed', point, { buttons: 1 });
-    return point;
-  };
-  return {
-    press,
-    move: (point) => send('mouseMoved', point, { buttons: 1 }),
-    release: (point) => send('mouseReleased', point),
-    click: async (expression) => { await send('mouseReleased', await press(expression)); },
-  };
-}
 const byId = (id) => `document.getElementById('${id}')`;
 const item = (text) => `[...document.querySelectorAll('#moreMenu button')].find((b) => b.innerText.includes('${text}'))`;
 const isOpen = '!document.getElementById("moreMenu").hidden';
 const takeKeys = 'window.keys.splice(0).join(" ")';
 
 test('More on a computer', { timeout: 45000 }, async (t) => {
-  const { server, posts, url } = await startServer('macos');
+  const { server, posts, url } = await startMac('macos');
   let cdp;
   try {
     cdp = await startChrome();
@@ -212,7 +100,7 @@ test('More on a computer', { timeout: 45000 }, async (t) => {
 });
 
 test('no More for a host that is not a Mac', { timeout: 30000 }, async () => {
-  const { server, url } = await startServer('linux');
+  const { server, url } = await startMac('linux');
   let cdp;
   try {
     cdp = await startChrome();

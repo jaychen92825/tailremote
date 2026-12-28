@@ -3079,6 +3079,58 @@ body.in-pip #statsHud {
   font: inherit;
 }
 
+/* The picture is paused while nobody looks at it: the last one, dimmed. */
+#sleepNote {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+  color: rgba(244, 244, 245, 0.86);
+  font: 450 14px/1.45 -apple-system, system-ui, sans-serif;
+  background: rgba(9, 9, 11, 0.72);
+  cursor: default;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  animation: fadeIn 0.4s ease;
+}
+#sleepNote[hidden] {
+  display: none;
+}
+/* Back after a moment: no flicker, but clicks still wait for the new picture. */
+#sleepNote.quiet {
+  background: none;
+  animation: none;
+}
+#sleepNote.quiet > p {
+  visibility: hidden;
+}
+#viewer:has(#sleepNote:not([hidden]):not(.quiet)) #touchCursor {
+  visibility: hidden;
+}
+#sleepNote p {
+  margin: 0;
+  max-width: 34ch;
+}
+#sleepNote p:empty {
+  display: none;
+}
+#sleepNote .sleepTitle {
+  color: #fff;
+  font-size: 18px;
+  font-weight: 600;
+}
+#sleepNote .sleepSince {
+  color: rgba(244, 244, 245, 0.62);
+  font-variant-numeric: tabular-nums;
+}
+
 /* The display button's icon tells which kind of screen is shown. */
 #displayButton .dispBuiltinIcon,
 #displayButton .dispVirtualIcon {

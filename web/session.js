@@ -87,6 +87,7 @@ export function initSession({
   getInput,
   getTransfer,
   getOverlay,
+  isPictureAsleep = () => false,
   overlay,
 }) {
   const ov = () => overlay || getOverlay?.();
@@ -807,7 +808,9 @@ export function initSession({
    * moment binds the stream to the video element again.
    */
   const REBIND_AFTER_MS = 700;
-  function rebindIfFrozen(session, playVideo) {
+  // A paused picture (picture-sleep.js) has to be captured afresh first.
+  const WAKE_CHECK_MS = 4000;
+  function rebindIfFrozen(session, playVideo, afterMs = REBIND_AFTER_MS) {
     const rebind = () => {
       if (current !== session || document.visibilityState !== 'visible' || inPip(video)) return;
       const activeStream = video.srcObject;
@@ -832,7 +835,7 @@ export function initSession({
       if (presented) return;
       video.cancelVideoFrameCallback?.(handle);
       rebind();
-    }, REBIND_AFTER_MS);
+    }, afterMs);
   }
 
   /**
@@ -843,8 +846,11 @@ export function initSession({
    */
   const FOREGROUND_CHECK_MS = 1200;
   const FOREGROUND_CHECKS = 5;
-  async function checkForegroundStream(session) {
-    const usable = () => current === session && document.visibilityState === 'visible' &&
+  let foregroundRound = 0;
+  async function checkForegroundStream(session, firstMs = FOREGROUND_CHECK_MS) {
+    clearTimeout(foregroundWatchdog);
+    const round = ++foregroundRound;
+    const usable = () => round === foregroundRound && current === session && document.visibilityState === 'visible' &&
       !ov()?.hostUpdating && !suppressAutoReconnect;
     const first = await readSessionVideoDiag(session.pc);
     if (first?.framesDecoded == null || !usable()) return;
@@ -863,7 +869,7 @@ export function initSession({
         }
         clearAutoReconnect(true);
         connect();
-      }, FOREGROUND_CHECK_MS);
+      }, checks ? FOREGROUND_CHECK_MS : firstMs);
     };
     next();
   }
@@ -892,10 +898,10 @@ export function initSession({
         // anew wakes it, but shows black until the next picture, so it is done
         // only when the picture asked for above doesn't show up by itself.
         // Never in the mini window: that would close it.
-        if (touchViewer && !inPip(video)) rebindIfFrozen(session, playVideo);
+        const asleep = isPictureAsleep();
+        if (touchViewer && !inPip(video)) rebindIfFrozen(session, playVideo, asleep ? WAKE_CHECK_MS : undefined);
         else if (video.paused) playVideo();
-        clearTimeout(foregroundWatchdog);
-        checkForegroundStream(session);
+        checkForegroundStream(session, asleep ? WAKE_CHECK_MS : undefined);
       } else if (video.paused) {
         playVideo();
       }
@@ -921,6 +927,8 @@ export function initSession({
     snapshotRtcStats,
     recordRtcStats,
     readInboundVideoDiag: readSessionVideoDiag,
+    // The picture was paused and is asked for again.
+    watchPicture: (session) => checkForegroundStream(session, WAKE_CHECK_MS),
     clearConnectOverlay,
     setSuppressAutoReconnect,
     resetStartupRecovery,

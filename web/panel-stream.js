@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { copyTextToClipboard } from './clipboard-data.js';
 import { t } from './i18n.js';
 import { canSwapCtrlCmd } from './input.js';
+import { readSleepAfter, SLEEP_CHOICES, writeSleepAfter } from './picture-sleep.js';
 
 export function formatNetworkPath(path) {
   if (!path) return '';
@@ -92,6 +93,16 @@ export function renderStreamPanel({
     if (modeButtons[1]) modeButtons[1].setAttribute('aria-pressed', String(Boolean(isSaver)));
   };
   content.append(el('p', t('panel.streamModeDesc'), 'sub'));
+  if (getHost()?.pictureSleep) {
+    segmentedField(
+      content,
+      t('sleep.after'),
+      SLEEP_CHOICES.map((minutes) => [minutes, minutes ? t('sleep.minutes', { n: minutes }) : t('panel.off')]),
+      readSleepAfter(),
+      writeSleepAfter,
+    );
+    content.append(el('p', t('sleep.afterDesc'), 'sub'));
+  }
   segmentedField(
     content,
     t('panel.statsHud'),

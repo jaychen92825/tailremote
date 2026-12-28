@@ -1,4 +1,4 @@
-export const I18N_VERSION = '20bb7d2384fa';
+export const I18N_VERSION = 'ad9817877958';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -100,6 +100,14 @@ const EN_DICT = {
   "apps.quitPending": "Waiting on the Mac",
   "pip.playing": "The Mac is showing in the mini window.",
   "pip.back": "Back to full screen",
+  "sleep.title": "Picture paused, still connected",
+  "sleep.hint": "Move the mouse or press any key to go on.",
+  "sleep.hintTouch": "Tap the screen to go on.",
+  "sleep.since": "This is how it looked at {time}.",
+  "sleep.waking": "Getting the picture back…",
+  "sleep.after": "Idle pause",
+  "sleep.minutes": "{n} min",
+  "sleep.afterDesc": "Stops sending the picture after this long without input. The connection and sound stay on. In a background tab it always pauses after 15 seconds.",
   "kb.viewMode": "How the picture makes room for the keyboard",
   "kb.viewShrink": "Shrink",
   "kb.viewPush": "Push up",

@@ -187,7 +187,7 @@ final class MediaEngine {
             if let width = snap.width { summary["width"] = width }
             if let height = snap.height { summary["height"] = height }
             if let framesEncoded = snap.framesEncoded { summary["framesEncoded"] = framesEncoded }
-            if let fps = snap.fps { summary["fps"] = fps }
+            if session.asleep { summary["asleep"] = true } else if let fps = snap.fps { summary["fps"] = fps }
             if !session.direct, let viewerID = session.viewer?.ID,
                let path = TSAccess.connectionPath(for: viewerID, fallback: session.viewer?.networkPath) {
                 summary["networkPath"] = path
@@ -348,7 +348,9 @@ final class MediaEngine {
             guard let self, self.sessions[sessionID] === session else { return false }
             try await session.waitUntilPrepared()
             guard self.sessions[sessionID] === session else { return false }
-            if session.capture.stream == nil {
+            if session.asleep {
+                try await session.setDisplayAsleep(displayID, fps: fps, showCursor: showCursor)
+            } else if session.capture.stream == nil {
                 try await session.startMissingStream(displayID: displayID, fps: fps, showCursor: showCursor)
             } else {
                 try await session.capture.switchDisplay(to: displayID, fps: fps, showCursor: showCursor)
@@ -493,6 +495,8 @@ private final class ActiveSession {
     private static let requestKeyframe = "request-keyframe".data(using: .utf8)!
     private static let viewerPaused = "viewer-paused".data(using: .utf8)!
     private static let viewerResumed = "viewer-resumed".data(using: .utf8)!
+    private static let videoSleep = "video-sleep".data(using: .utf8)!
+    private static let videoWake = "video-wake".data(using: .utf8)!
 
     let transport: TailRTCSession
     let capture: MediaCapture
@@ -524,6 +528,10 @@ private final class ActiveSession {
         return ContinuousClock.now - resumedAt < Self.resumeGrace
     }
     private var captureStarted = false
+    /// Nobody looks at the picture (see pictureSleep): nothing is captured or
+    /// encoded, while the connection, sound, microphone and input stay.
+    private(set) var asleep = false
+    private var sleepTask: Task<Void, Never>?
     private var closed = false
     private var prepareTask: Task<Void, Error>?
     private var lastSwitchTask: Task<Void, Never>?
@@ -601,9 +609,67 @@ private final class ActiveSession {
         _ = try? await serializedSwitch { [weak self] in
             guard let self, !self.closed, self.prepareTask != nil else { return }
             try await self.waitUntilPrepared()
-            guard !self.closed else { return }
+            // Asleep, the picture starts afresh on waking anyway.
+            guard !self.closed, !self.asleep else { return }
             try await self.recreateCaptureStream()
         }
+    }
+
+    /// The viewer says nobody looks at its picture. With a delay (its page
+    /// went to the background) the Mac counts the time: a phone freezes a page
+    /// in the background, which then can't. Waking takes a sleep that is still
+    /// to come back as well.
+    private func sleepPicture(after delay: Duration) {
+        sleepTask?.cancel()
+        sleepTask = Task { @MainActor [weak self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled else { return }
+            self?.setAsleep(true)
+        }
+    }
+
+    private func wakePicture() {
+        sleepTask?.cancel()
+        sleepTask = nil
+        // Not asleep after all: the viewer still waits for a new picture to
+        // know that what it shows is current, and a still screen sends none.
+        if asleep { setAsleep(false) } else { capture.requestKeyframe() }
+    }
+
+    private func setAsleep(_ sleep: Bool) {
+        guard !closed, asleep != sleep else { return }
+        asleep = sleep
+        Task { @MainActor in
+            _ = try? await serializedSwitch { [weak self] in
+                guard let self, !self.closed, self.prepareTask != nil else { return }
+                try await self.waitUntilPrepared()
+                // Only the last word counts, when several came in a row.
+                guard !self.closed, self.asleep == sleep else { return }
+                if sleep {
+                    await self.stopCaptureStream()
+                } else if self.capture.stream == nil {
+                    try await self.recreateCaptureStream()
+                } else {
+                    self.capture.requestKeyframe()
+                }
+            }
+        }
+    }
+
+    /// `video-sleep` (now) or `video-sleep:<seconds>`; nil for anything else.
+    static func sleepDelay(_ message: Data) -> Duration? {
+        guard message.starts(with: videoSleep) else { return nil }
+        let rest = message.dropFirst(videoSleep.count)
+        if rest.isEmpty { return .zero }
+        guard rest.first == UInt8(ascii: ":"), let text = String(data: rest.dropFirst(), encoding: .utf8),
+              let seconds = Int(text), (0...3600).contains(seconds) else { return nil }
+        return .seconds(seconds)
+    }
+
+    /// The display to show from the next waking on.
+    func setDisplayAsleep(_ newDisplayID: CGDirectDisplayID, fps: Int?, showCursor: Bool?) async throws {
+        try await capture.update(fps: fps, showCursor: showCursor)
+        setDisplay(newDisplayID)
     }
 
     func startMissingStream(displayID: CGDirectDisplayID, fps: Int?, showCursor: Bool?) async throws {
@@ -640,7 +706,7 @@ private final class ActiveSession {
         }
     }
 
-    private func recreateCaptureStream() async throws {
+    private func stopCaptureStream() async {
         if let oldStream = capture.detachStream() {
             if captureStarted {
                 captureStarted = false
@@ -649,6 +715,10 @@ private final class ActiveSession {
             capture.removeOutput(from: oldStream)
         }
         capture.resetFrameStateForRestart()
+    }
+
+    private func recreateCaptureStream() async throws {
+        await stopCaptureStream()
         guard !closed else { return }
 
         let retryDelaysMs = [0, 350, 750, 1500]
@@ -719,6 +789,10 @@ private final class ActiveSession {
             } else if data == Self.viewerResumed {
                 if self.backgrounded { self.resumedAt = .now }
                 self.backgrounded = false
+            } else if data == Self.videoWake {
+                self.wakePicture()
+            } else if let delay = Self.sleepDelay(data) {
+                self.sleepPicture(after: delay)
             }
         }
     }
@@ -739,6 +813,8 @@ private final class ActiveSession {
         closed = true
         prepareTask?.cancel()
         prepareTask = nil
+        sleepTask?.cancel()
+        sleepTask = nil
         cursorTask?.cancel()
         cursorTask = nil
         capture.stop()
@@ -772,6 +848,10 @@ private final class ActiveSession {
             var movedAt = 0
             while let self, !Task.isCancelled, !self.closed {
                 defer { tick += 1 }
+                if self.asleep {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    continue
+                }
                 let now = NSEvent.mouseLocation
                 if now != place {
                     place = now

@@ -15,6 +15,7 @@ import { installComputerMore } from './more-menu.js';
 import { installPanels } from './panels.js';
 import { $, initOverlay } from './overlay.js';
 import { initSession, remoteIceServers } from './session.js';
+import { createPictureSleep, createSleepNote } from './picture-sleep.js';
 import { createWakeLock } from './wake-lock.js';
 import { installUnlock } from './unlock.js';
 import { installPwaViewport } from './pwa-viewport.js';
@@ -85,6 +86,7 @@ function startViewer() {
   let host, display, prefs, input, panels, transfer, displaySwitcher, session, overlay;
   let unlockUi = null;
   let computerMore = null; // More on a computer
+  let pictureSleep = null;
   let hideTimer;
   let viewerHz = 60;
   let viewerHzPending = true;
@@ -619,6 +621,22 @@ function startViewer() {
     getInput: () => input,
     getTransfer: () => transfer,
     getOverlay: () => overlay,
+    isPictureAsleep: () => pictureSleep?.state === 'asleep',
+  });
+  const sleepNote = createSleepNote({ parent: $('viewer'), before: $('connection'), touchViewer });
+  pictureSleep = createPictureSleep({
+    getSession: getCurrent,
+    video,
+    supported: () => host?.pictureSleep === true,
+    hasPicture: () => $('connection').hidden && video.videoWidth > 0,
+    audible: () => Boolean(prefs?.audio && !video.muted),
+    // Keys meant for the Mac, not for a panel or button of this page.
+    isPicture: (target) => target === document.body || target === document.documentElement ||
+      target === $('softKeyboard') || stage.contains(target),
+    readFrames: async (cur) => (await session.readInboundVideoDiag(cur.pc))?.framesDecoded ?? null,
+    watchPicture: session.watchPicture,
+    beforeSleep: () => input?.releaseAll?.(),
+    onChange: sleepNote.show,
   });
   overlay = initOverlay({
     getHost,
@@ -814,7 +832,7 @@ function startViewer() {
     getHost,
     getDisplay,
     getSwapCtrlCmd,
-    send: (data) => (pressGate.allow(data) ? getCurrent()?.sendInput(data) ?? false : false),
+    send: (data) => (pictureSleep.allow(data) && pressGate.allow(data) ? getCurrent()?.sendInput(data) ?? false : false),
     cancelPending: () => getCurrent()?.sendInput.cancelPending?.(),
     onBeforePaste: transfer.syncClipboardBeforePaste,
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,

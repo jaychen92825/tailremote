@@ -649,6 +649,7 @@ enum TailRemoteCLI {
 
         var meta = ""
         if width > 0 && height > 0 { appendMeta(&meta, dims(width, height)) }
+        if boolVal(session, "asleep") { appendMetaC(&meta, "picture paused") }
         if fps > 0 { appendMeta(&meta, String(fps) + "fps") }
         if let enc = str(session, "encoder") ?? str(session, "codec") { appendMeta(&meta, enc) }
         if let path = str(session, "networkPath") { appendMeta(&meta, path) }
