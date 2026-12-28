@@ -38,6 +38,7 @@ function installPeer() {
       stream.getVideoTracks()[0].requestFrame();
     }, 33);
     pc.ondatachannel = ({ channel }) => {
+      if (channel.label === 'input') window.channel = channel;
       channel.binaryType = 'arraybuffer';
       channel.onmessage = ({ data }) => {
         if (!(data instanceof ArrayBuffer)) {
@@ -63,7 +64,8 @@ function installPeer() {
   };
 }
 
-export async function startMac(platform, status = {}) {
+/** `files`: see file-mac.mjs. */
+export async function startMac(platform, status = {}, files = null) {
   const posts = [];
   const window = (id, title, more = {}) => ({ id, title, minimized: false, display: 'display-1', ...more });
   const answers = {
@@ -81,6 +83,7 @@ export async function startMac(platform, status = {}) {
   };
   const server = http.createServer(async (req, res) => {
     const pathname = new URL(req.url, 'http://localhost').pathname;
+    if (await files?.handle(req, res)) return;
     if (pathname.startsWith('/api/')) {
       let body = '';
       for await (const chunk of req) body += chunk;
@@ -88,7 +91,7 @@ export async function startMac(platform, status = {}) {
         posts.push([pathname, JSON.parse(body)]);
         answers[pathname] = Object.assign(answers['/api/windows'].away, JSON.parse(body));
       }
-      if (req.method === 'POST' && /^\/api\/windows\/(move|focus)$/.test(pathname)) posts.push([pathname, JSON.parse(body)]);
+      if (req.method === 'POST' && /^\/api\/(windows\/(move|focus)|clipboard)$/.test(pathname)) posts.push([pathname, JSON.parse(body)]);
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify(answers[pathname] || { ok: true }));
       return;
@@ -108,7 +111,8 @@ export async function startMac(platform, status = {}) {
   return { server, posts, url: `http://127.0.0.1:${server.address().port}/` };
 }
 
-export async function openViewer(cdp, url, before = '') {
+export async function openViewer(cdp, url, before = '', ready = `window.peer?.connectionState === 'connected' && document.getElementById('screen')?.videoWidth > 0 &&
+    document.getElementById('connection').hidden`) {
   await cdp.send('Page.enable');
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   await cdp.send('Emulation.setLocaleOverride', { locale: 'en-US' });
@@ -117,8 +121,7 @@ export async function openViewer(cdp, url, before = '') {
     source: `localStorage.setItem('tailremote.pinBar', '1'); (${installPeer.toString()})(); ${before}`,
   });
   await cdp.send('Page.navigate', { url });
-  await cdp.wait(`window.peer?.connectionState === 'connected' && document.getElementById('screen')?.videoWidth > 0 &&
-    document.getElementById('connection').hidden`);
+  await cdp.wait(ready);
 }
 
 export function pointer(cdp) {

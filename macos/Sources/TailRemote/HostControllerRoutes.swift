@@ -4,7 +4,7 @@ import ApplicationServices
 extension HostController {
     private static let supportedFrameRates = [30, 60, 90, 120]
 
-    private static func normalizeClientIP(_ raw: String?) -> String? {
+    static func normalizeClientIP(_ raw: String?) -> String? {
         guard let raw else { return nil }
         let normalized = DirectNetwork.normalizeMappedIPv4(raw).lowercased()
         return normalized.isEmpty ? nil : normalized

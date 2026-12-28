@@ -221,8 +221,9 @@ final class MediaEngine {
     /// removed, or remote access was turned off. Not left to its page.
     func endRemoteViewers(phoneID: String? = nil) {
         for (id, session) in sessions {
+            // The owner is kept in small letters, like an address.
             guard let owner = session.ownerClientIP, owner.hasPrefix(Self.remoteOwner),
-                  phoneID == nil || owner == Self.remoteOwner + phoneID! else { continue }
+                  phoneID == nil || owner == (Self.remoteOwner + phoneID!).lowercased() else { continue }
             close(sessionID: id, as: .finished)
         }
     }
@@ -396,6 +397,26 @@ final class MediaEngine {
 
     func broadcast(_ text: String) {
         for session in sessions.values {
+            session.sendMessage(text)
+        }
+    }
+
+    /// The viewer that is connected (one at a time, see closeOtherClients):
+    /// the addresses its requests come from, and what is known of its name.
+    /// A phone's id is in small letters here.
+    var currentViewer: (addresses: Set<String>, phoneID: String?, name: String?)? {
+        for session in sessions.values {
+            guard let owner = session.ownerClientIP else { continue }
+            let addresses = Set([owner] + (session.viewer?.TailscaleIPs ?? []).map { $0.lowercased() })
+            let phone = owner.hasPrefix(Self.remoteOwner) ? String(owner.dropFirst(Self.remoteOwner.count)) : nil
+            return (addresses, phone, session.viewer?.HostName)
+        }
+        return nil
+    }
+
+    /// Sends a word to the viewer with one of these addresses.
+    func tell(_ addresses: Set<String>, _ text: String) {
+        for session in sessions.values where session.ownerClientIP.map(addresses.contains) == true {
             session.sendMessage(text)
         }
     }

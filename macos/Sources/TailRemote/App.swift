@@ -158,6 +158,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
+        // Files dropped on the icon go to the connected viewer.
+        statusItem.button?.window?.registerForDraggedTypes([.fileURL])
+        statusItem.button?.window?.delegate = self
+        host.sentFiles.onChange = { [weak self] in self?.updateSentItems() }
 
         let resources = Bundle.main.resourceURL!.appendingPathComponent("Web")
         let transfer = host.transfer
@@ -181,8 +185,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             },
             downloadLookup: { [host] token in
                 await MainActor.run {
-                    guard let entry = host.transfer.download(for: token) else { return nil }
-                    return (entry.url, entry.name)
+                    if let entry = host.transfer.download(for: token) { return (entry.url, entry.name) }
+                    return host.sentFiles.file(token).map { ($0.url, $0.name) }
+                }
+            },
+            pieceLookup: { [host] token, fetched in
+                await MainActor.run {
+                    if let entry = host.transfer.download(for: token) { return entry.piece }
+                    guard let file = host.sentFiles.file(token) else { return nil }
+                    host.sentFiles.noteFetched(token, upTo: min(fetched, file.size))
+                    return file
                 }
             },
             localKeyURL: localKeyURL
@@ -195,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             remote.onChange = { [weak self] in self?.hubModel?.refreshP2P() }
             remote.onRevoked = { [host] phoneID in host.media.endRemoteViewers(phoneID: phoneID) }
+            host.pairedPhoneName = { [weak remote] id in remote?.devices.devices.first { $0.id.lowercased() == id }?.name }
             self.remote = remote
             remote.apply()
         }
@@ -878,6 +891,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                    "重新点亮屏幕，窗口和显示器恢复原样。")
         }
         menu.addItem(.separator())
+        for item in Self.fileItems(for: host.fileViewer, batches: host.sentFiles.batches, target: self) { menu.addItem(item) }
+        menu.addItem(.separator())
         for item in makePeerItems() {
             menu.addItem(item)
         }
@@ -924,6 +939,120 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func takeMacBack() { host.takeBackFromMacKeyboard() }
+
+    // MARK: Files to the viewer (see PlatformSentFiles)
+
+    private static let fileItemTag = 101
+
+    /// "Send Files to …", and what became of the ones sent lately.
+    static func fileItems(for viewer: PlatformSentFiles.Viewer?, batches: [PlatformSentFiles.Batch], target: AppDelegate?) -> [NSMenuItem] {
+        // Without a name the title stays general, so the quotes are for names only.
+        let name = viewer?.name ?? ""
+        let send = NSMenuItem(title: name.isEmpty ? tr("Send Files to the Remote Device…", "发送文件到远程设备…")
+                                  : tr("Send Files to \(name)…", "发送文件到「\(name)」…"),
+                              action: viewer == nil ? nil : #selector(chooseFilesToSend), keyEquivalent: "")
+        send.target = target
+        send.isEnabled = viewer != nil
+        send.toolTip = viewer == nil
+            ? tr("Connect from your phone or computer first.", "先用手机或电脑连上这台 Mac。")
+            : tr("You can also drop files on this icon in the menu bar.", "也可以把文件直接拖到菜单栏的图标上。")
+        return [send] + batches.map { sentItem($0, target: target) }
+    }
+
+    private static func sentItem(_ batch: PlatformSentFiles.Batch, target: AppDelegate?) -> NSMenuItem {
+        let item = NSMenuItem(title: sentTitle(batch), action: nil, keyEquivalent: "")
+        item.tag = fileItemTag
+        item.representedObject = batch.id
+        item.indentationLevel = 1
+        if batch.isOpen {
+            let stop = NSMenuItem(title: tr("Cancel Sending", "取消发送"), action: #selector(cancelSending(_:)), keyEquivalent: "")
+            stop.target = target
+            stop.representedObject = batch.id
+            item.submenu = NSMenu()
+            item.submenu?.addItem(stop)
+        }
+        return item
+    }
+
+    static func sentTitle(_ batch: PlatformSentFiles.Batch) -> String {
+        let what = batch.files.count == 1 ? batch.files[0].file.name
+            : tr("\(batch.files.count) files", "\(batch.files.count) 个文件")
+        switch batch.state {
+        case .waiting: return tr("\(what): waiting for Save on the device", "\(what)：等对方点「保存」")
+        case .sending: return tr("\(what): \(Int(batch.progress * 100))% sent", "\(what)：已发送 \(Int(batch.progress * 100))%")
+        case .saved: return tr("\(what): sent", "\(what)：已发送")
+        case .declined: return tr("\(what): not saved on the device", "\(what)：对方没有保存")
+        }
+    }
+
+    /// The progress goes on while the menu is open.
+    private func updateSentItems() {
+        guard let menu = openMenu else { return }
+        for item in menu.items where item.tag == Self.fileItemTag {
+            guard let batch = host.sentFiles.batches.first(where: { $0.id == item.representedObject as? String }) else {
+                menu.removeItem(item)
+                continue
+            }
+            item.title = Self.sentTitle(batch)
+            if !batch.isOpen { item.submenu = nil }
+        }
+    }
+
+    @objc private func cancelSending(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { host.withdrawFiles(id) }
+    }
+
+    @objc private func chooseFilesToSend() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.message = Self.tr("Choose the files to send. The device shows them with a Save button.",
+                                "选择要发送的文件。对方设备上会出现「保存」按钮。")
+        panel.prompt = Self.tr("Send", "发送")
+        panel.begin { [weak self] response in
+            MainActor.assumeIsolated {
+                guard response == .OK else { return }
+                self?.sendFiles(panel.urls)
+            }
+        }
+    }
+
+    func sendFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        guard let refused = host.sendFiles(urls) else {
+            let alert = NSAlert()
+            alert.messageText = Self.tr("No device is connected", "现在没有设备连着这台 Mac")
+            alert.informativeText = Self.tr("Connect from your phone or computer, then send the files again.",
+                                            "先用手机或电脑连上，再发送文件。")
+            return NonModalAlert.present(alert, tag: "send-files")
+        }
+        guard let text = Self.refusedText(refused) else { return }
+        let alert = NSAlert()
+        alert.messageText = Self.tr("Some files were not sent", "有些文件没有发送")
+        alert.informativeText = text
+        NonModalAlert.present(alert, tag: "send-files")
+    }
+
+    static func refusedText(_ refused: PlatformSentFiles.Refused) -> String? {
+        guard !refused.isEmpty else { return nil }
+        let list = { (names: [String]) in names.prefix(5).joined(separator: tr(", ", "、")) + (names.count > 5 ? "…" : "") }
+        var lines: [String] = []
+        if !refused.folders.isEmpty {
+            lines.append(tr("Folders can't be sent yet. Compress them first: ", "还不能发送文件夹，请先压缩：") + list(refused.folders))
+        }
+        if !refused.tooBig.isEmpty {
+            lines.append(tr("Over 500 MB, too big for this connection: ", "超过 500 MB，这种连接方式传不了：") + list(refused.tooBig))
+        }
+        if !refused.unreadable.isEmpty {
+            lines.append(tr("Couldn't be read: ", "读不到：") + list(refused.unreadable))
+        }
+        if refused.tooMany {
+            lines.append(tr("Only the first \(PlatformSentFiles.maxFiles) files were sent.", "一次最多发送 \(PlatformSentFiles.maxFiles) 个，后面的没有发送。"))
+        }
+        return lines.joined(separator: "\n\n")
+    }
 
     @objc private func checkForUpdates() {
         showMainWindow(refreshPeers: false)
@@ -1325,5 +1454,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         image.isTemplate = true
         image.accessibilityDescription = "TailRemote"
         return image
+    }
+}
+
+// MARK: - Files dropped on the menu bar icon
+
+/// The icon's window hands these on to its delegate.
+extension AppDelegate: NSWindowDelegate, NSDraggingDestination {
+    private static func files(_ info: NSDraggingInfo) -> [URL] {
+        info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+
+    func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard !Self.files(sender).isEmpty, sender.draggingSourceOperationMask.contains(.copy) else { return [] }
+        statusItem.button?.highlight(true)
+        return .copy
+    }
+
+    func draggingExited(_ sender: NSDraggingInfo?) { statusItem.button?.highlight(false) }
+    func draggingEnded(_ sender: NSDraggingInfo) { statusItem.button?.highlight(false) }
+
+    func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = Self.files(sender)
+        guard !urls.isEmpty else { return false }
+        // After the drag is over: a question here would hold up the app the
+        // files come from.
+        DispatchQueue.main.async { [weak self] in self?.sendFiles(urls) }
+        return true
     }
 }

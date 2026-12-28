@@ -14,7 +14,7 @@ import { installMobileUI } from './mobile-ui.js';
 import { installComputerMore } from './more-menu.js';
 import { installPanels } from './panels.js';
 import { $, initOverlay } from './overlay.js';
-import { initSession, remoteIceServers } from './session.js';
+import { initSession } from './session.js';
 import { createPictureSleep, createSleepNote } from './picture-sleep.js';
 import { createWakeLock } from './wake-lock.js';
 import { installUnlock } from './unlock.js';
@@ -776,9 +776,6 @@ function startViewer() {
     remoteMic.stop();
     void session.disconnect();
   };
-  // Files can't go over the direct (no Tailscale) connection yet: no button
-  // that only leads to an error.
-  if (remoteIceServers().length) $('uploadButton').hidden = true;
   $('uploadButton').onclick = () => {
     if (!getCurrent()) return;
     $('uploadInput').click();
@@ -811,8 +808,6 @@ function startViewer() {
     getDisplay,
     getHostName: () => host?.name || 'host',
     restoreStageFocus,
-    // No files over the direct (no Tailscale) connection yet.
-    filesAllowed: !remoteIceServers().length,
   });
   const tempMouse = { on: false };
   const pressGate = createPressGate({

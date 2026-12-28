@@ -272,6 +272,11 @@ final class HostController {
             _ = await self.giveMacBack(mainWasSwitched: mainWasSwitched, regardless: true)
         }
     }
+    /// Files on their way from this Mac to the viewer.
+    let sentFiles = PlatformSentFiles()
+    /// The name a paired phone has in the Mac's list (set by the app).
+    var pairedPhoneName: ((_ phoneID: String) -> String?)?
+
     lazy var pasteAtAction: @MainActor (_ normX: Double, _ normY: Double, _ displayID: CGDirectDisplayID) async -> Bool = { [weak self] normX, normY, displayID in
         guard let self else { return false }
         return await self.dropProbe.pasteAt(normX: normX, normY: normY, displayID: displayID)
@@ -537,6 +542,9 @@ final class HostController {
             }
             if let micResponse = try await handleMicRoute(req) {
                 return micResponse
+            }
+            if let filesResponse = try handleFilesRoute(req) {
+                return filesResponse
             }
             let response: Any
             switch (req.method, req.path) {

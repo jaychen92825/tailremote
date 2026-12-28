@@ -24,6 +24,7 @@ enum UITestHarness {
         checkPhones(model, vc)
         checkWays(model, vc)
         checkAway(host, model, vc)
+        checkFileMenu()
         model.performBatch {
             model.deviceName = "MacBook Pro"
             model.screenRecording = true
@@ -127,6 +128,37 @@ enum UITestHarness {
         check(card.lockAfter.toggle.state == .off && card.mute.toggle.state == .on, "away-changed-from-a-viewer")
         for row in [card.stayAwake, card.mute] { row.toggle.performClick(nil) }
         check(!model.away.stayAwake && !host.stayAwake.active && !host.hostMute.enabled, "away-switch-off")
+    }
+
+    /// The menu bar's items for files, from nobody connected to all saved.
+    private static func checkFileMenu() {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "files-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let one = folder.appending(path: "Plan.pdf"), two = folder.appending(path: "Photo.jpg")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for url in [one, two] { try Data(count: 1000).write(to: url) }
+        } catch { fail("files-setup") }
+        let sent = PlatformSentFiles()
+        let phone = PlatformSentFiles.Viewer(addresses: ["p2p:a"], name: "Pixel 10", sizeLimit: 500)
+        let near = PlatformSentFiles.Viewer(addresses: ["p2p:a"], name: "", sizeLimit: nil)
+        let items = { (viewer: PlatformSentFiles.Viewer?) in AppDelegate.fileItems(for: viewer, batches: sent.batches, target: nil) }
+
+        check(items(nil).count == 1 && items(nil)[0].action == nil && !items(nil)[0].isEnabled, "files-nobody-connected")
+        check(items(phone)[0].title.contains("Pixel 10") && items(phone)[0].isEnabled, "files-to-a-phone")
+        check(items(near)[0].isEnabled && items(near)[0].title == items(nil)[0].title, "files-to-a-nameless-device")
+
+        let refused = sent.offer([one, folder], to: phone)
+        check(refused.batch == nil && refused.refused.tooBig == ["Plan.pdf"] && refused.refused.folders.count == 1, "files-refused")
+        check(AppDelegate.refusedText(refused.refused)?.contains("Plan.pdf") == true, "files-refused-says-which")
+        check(items(phone).count == 1, "files-nothing-offered")
+
+        guard let batch = sent.offer([one, two], to: near).batch, let token = batch.files.first?.token else { fail("files-offer") }
+        check(items(near).count == 2 && items(near)[1].submenu?.items.count == 1, "files-can-be-cancelled")
+        let waiting = items(near)[1].title
+        sent.noteFetched(token, upTo: 1000)
+        check(items(near)[1].title != waiting && items(near)[1].title.contains("50%"), "files-halfway")
+        check(sent.settle(batch.id, as: .saved, by: "p2p:a") && items(near)[1].submenu == nil, "files-saved")
     }
 
     /// Which way to connect comes first, and what is left to the others.

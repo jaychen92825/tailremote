@@ -10,6 +10,8 @@ final class PlatformTransfer {
         let url: URL
         let name: String
         let size: Int64
+        /// The same file for a viewer that fetches it in pieces.
+        var piece: FileOnOffer?
     }
 
     nonisolated static let maxClipboardTextBytes = 2 * 1024 * 1024
@@ -565,7 +567,7 @@ final class PlatformTransfer {
                    let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
                    let size = attrs[.size] as? Int64, size > 0 {
                     let token = UUID().uuidString
-                    let entry = DownloadEntry(url: url, name: url.lastPathComponent, size: size)
+                    let entry = DownloadEntry(url: url, name: url.lastPathComponent, size: size, piece: FileOnOffer(url: url))
                     exported.append((token: token, entry: entry))
                 }
             }

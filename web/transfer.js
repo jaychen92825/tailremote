@@ -1,6 +1,7 @@
 import { t } from './i18n.js';
 import { installClipboard } from './transfer-clipboard.js';
-import { createTransferQueue } from './transfer-queue.js';
+import { createIncoming } from './transfer-incoming.js';
+import { createTransferQueue, formatBytes } from './transfer-queue.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -8,6 +9,7 @@ const DROP_PROBE_THROTTLE_MS = 130;
 const DROP_PROBE_MOVE_PX = 12;
 const DROP_STALE_PX = 16;
 const DROP_FINAL_PROBE_TIMEOUT_MS = 280;
+const CELLULAR_ASK_BYTES = 20 * 1024 * 1024;
 
 async function readAllDirectoryEntries(dirEntry) {
   const reader = dirEntry.createReader();
@@ -96,7 +98,7 @@ async function collectDroppedItems(entries, fallbackFiles) {
   return { items, topLevelNames };
 }
 
-export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostName, restoreStageFocus, filesAllowed = true }) {
+export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostName, restoreStageFocus }) {
   let toastTimer = null;
   let toastHideTimer = null;
   let stageInteractionSeq = 0;
@@ -266,10 +268,28 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     hideTransferToast,
     showClipboardSurface,
     restoreStageFocus: restoreToastFocus,
-    filesAllowed,
+    receiveFiles: (files) => incoming.receive(files),
   });
-  const enqueueDropJob = createTransferQueue(showTransferToast, (files, autoPaste) =>
+  const queue = createTransferQueue(showTransferToast, (files, autoPaste) =>
     clipboard.commitDroppedFiles(files, autoPaste, stageInteractionSeq));
+  const incoming = createIncoming({ queue, getHostName, showToast: showTransferToast });
+
+  // On mobile data a big file is worth a question first (only Android says
+  // what kind of network it is).
+  function sendFiles(items, ...rest) {
+    const size = items.reduce((sum, item) => sum + item.size, 0);
+    if (navigator.connection?.type !== 'cellular' || size < CELLULAR_ASK_BYTES) {
+      queue.enqueueDropJob(items, ...rest);
+      return;
+    }
+    showTransferToast(t('transfer.cellular', { size: formatBytes(size) }), {
+      actionLabel: t('transfer.send'),
+      onAction: () => {
+        hideTransferToast();
+        queue.enqueueDropJob(items, ...rest);
+      },
+    });
+  }
 
   // Non-blocking compact bottom drop dock + dynamic cursor-following target badge
   const dropDock = $('dropDock');
@@ -633,7 +653,7 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
         };
       }
     }
-    enqueueDropJob(items, topLevelNames, destination, jobOpts);
+    sendFiles(items, topLevelNames, destination, jobOpts);
     if (destination === 'clipboard') {
       stage.focus({ preventScroll: true });
     }
@@ -645,11 +665,15 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     const files = Array.from(fileList || []);
     if (!files.length) return;
     const { items, topLevelNames } = await collectDroppedItems([], files);
-    if (items.length) enqueueDropJob(items, topLevelNames, 'downloads', {});
+    if (items.length) sendFiles(items, topLevelNames, 'downloads', {});
   }
 
   return {
     uploadFiles,
+    /** A connection is up, or the Mac says there is something. */
+    lookForFiles: () => { void incoming.look(); },
+    /** The Disconnect button. */
+    stopFiles: () => { queue.stopUploads(); incoming.stop(); },
     showToast: (text, opts) =>
       showTransferToast(text, typeof opts === 'number' ? { autoHideMs: opts } : (opts || {})),
     hideToast: hideTransferToast,

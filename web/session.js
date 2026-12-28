@@ -303,6 +303,7 @@ export function initSession({
     // over a dead link not at all: say at once that the button did something,
     // and let the remote page know that a link that ends now stays ended.
     ov()?.showConnection(t('conn.disconnecting'));
+    getTransfer?.()?.stopFiles();
     tellRemotePage({ type: 'tr-disconnecting' });
     if (sessionID) {
       try {
@@ -395,6 +396,9 @@ export function initSession({
         scheduleAutoReconnect(t('conn.lost'));
       };
       channel.onclose = channel.onerror = recoverInput;
+      channel.addEventListener('open', () => {
+        if (current === session) getTransfer?.()?.lookForFiles();
+      }, { once: true });
       session.stopInputRecovery = () => { channel.onclose = channel.onerror = null; };
       ov()?.startSlowConnectDiag(session);
       const onDisplayConfigChanged = onDisplayChange(session);
@@ -429,6 +433,10 @@ export function initSession({
             return;
           }
           await getTransfer().handleRemoteMessage(msg);
+          return;
+        }
+        if (data === 'files-offer') {
+          getTransfer?.()?.lookForFiles();
           return;
         }
         if (data === 'display-configuration-changed') {

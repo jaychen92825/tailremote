@@ -227,7 +227,7 @@ success rates (Phase 5). Since 2.5.13 each owner can add it for their own Macs.
     kept for last, see 2.5.11).
   - `HostHTTPServer.tunnelResponse` (auth context: `direct: true`,
     `remotePeer: <phone id>`, client id `p2p:<phone id>`); `/api/files/*`
-    answers 501 over the tunnel for now.
+    in pieces since 2.5.17.
   - `handleOffer`: remote viewers get LAN host IPs + STUN public candidate on
     the media session (`MediaTransportOfferOptions.publicCandidate`);
     TailRTCSession defers destroying the engine if closed mid-lookup.
@@ -248,7 +248,7 @@ success rates (Phase 5). Since 2.5.13 each owner can add it for their own Macs.
 - [ ] Phase 1: repeated-connection test (>= 10 runs), stats (success, setup
       time, RTT, loss, reconnect), long runs (5/15/30 min), Wi-Fi <-> 4G
       switch, video over the P2P path. Needs the user's phone.
-- [ ] File upload/download over the tunnel (streaming).
+- [x] File upload/download over the tunnel (in pieces, 2.5.17).
 - [x] Automatic reconnect after a drop or network change (full reconnect
       through signaling, not ICE restart).
 - [ ] Public signaling deployment (needs the user's account; see section 5).
@@ -1152,6 +1152,41 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   pairing link can be pasted, for an app whose storage is apart from the
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
+
+### 2.5.17: Files both ways, also over P2P and the relay
+
+- Wish (Jay): files in both directions, and sending from the Mac's menu bar.
+  How it works: Send files from the Mac and Files over P2P in DEVELOPMENT.md.
+  Needs no deploy: the remote page and the signaling server are unchanged.
+- Not SSH or SFTP: a browser speaks neither, and it would open a second way
+  into the Mac. The files use the encrypted connection that is there.
+- Tried with the app's own `HostController`, server and engine, the real
+  remote page and Chromium on the same Mac, a made-up picture in place of
+  ScreenCaptureKit: 60 MB each way direct (about 3 and 5 s), 20 MB each way
+  through a test relay, and 24 MB each way at once with a line that was dead
+  for 12 s in the middle. All arrived whole, and went on where they stopped.
+- The same over a line of limited rate, with a picture made to need all it may
+  (moving noise, 30 frames/s; Mbit/s):
+
+  | Line down/up, round trip | Picture alone | While downloading | File down | File up |
+  |---|---|---|---|---|
+  | 25/8, 40 ms | 11.7 | 10.6 | 9.0 | 6.5 |
+  | 20/5, 150 ms | 11.0 | 7.3 | 9.3 | 4.5 |
+  | 8/2, 40 ms | 4.9 | 2.9 | 3.7 | 1.7 |
+  | 3/1, 80 ms | 1.2 to 2.2 | 1.0 to 1.5 | 1.1 to 1.7 | 0.8 to 0.9 |
+
+  The frame rate stayed at 30 on all but the last, where it was 16 to 30. An
+  upload doesn't touch the picture, but the input shares its way: on 2 Mbit/s
+  up it waited about 0.1 s longer meanwhile. A normal screen needs far less
+  than this picture, so files get more of the line then.
+- Judging the pace by each single piece got the download stuck at 0.1 MB/s
+  next to an upload: every frame of the picture holds the line for a moment.
+  It goes by the quickest of the last three now, and starts with one piece.
+- Fixed on the way: removing a phone in the Mac's list didn't end its running
+  session when its id had capital letters.
+- Not tried yet: a drop on the menu bar icon by hand, the file chooser from the
+  menu, a real phone (Android's download, the iPhone's share sheet), and a
+  real relay.
 
 ### 2.5.16: Three switches for when you're away
 

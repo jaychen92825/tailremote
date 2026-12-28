@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { localizeError, t } from './i18n.js';
+import { keptTransfers, overTunnel, sendInPieces } from './transfer-pieces.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -110,13 +111,50 @@ function sendUploadXhr({ file, isDir = false, name = '', relPath, destination, d
   });
 }
 
+/** The same over the connection without Tailscale, where files go in pieces. */
+async function sendUploadPieces({ id = makeTransferId(), onRegister, onActivity, onProgress, signal, timeoutMs = 0, ...what }) {
+  const stop = new AbortController();
+  let timedOut = false;
+  let stallTimer = null;
+  const armStall = () => {
+    if (timeoutMs <= 0) return;
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => { timedOut = true; stop.abort(); }, timeoutMs);
+  };
+  const onAbort = () => stop.abort();
+  if (signal?.aborted) stop.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  onRegister?.(stop);
+  armStall();
+  try {
+    return await sendInPieces({
+      ...what,
+      id,
+      signal: stop.signal,
+      onProgress: (sent) => {
+        armStall();
+        onActivity?.();
+        onProgress?.(sent);
+      },
+    });
+  } catch (error) {
+    if (timedOut) throw Object.assign(new Error(t('transfer.networkError')), { timedOut: true });
+    throw error;
+  } finally {
+    clearTimeout(stallTimer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+const sendUpload = (what) => (overTunnel() ? sendUploadPieces(what) : sendUploadXhr(what));
+
 export async function uploadPastedFiles(files, { signal, timeoutMs = 10000, keepAlive } = {}) {
   const transferId = makeTransferId();
   const uploadedPaths = [];
   for (const file of files) {
     if (signal?.aborted) throw Object.assign(new Error(t('transfer.cancelled')), { aborted: true });
     keepAlive?.();
-    const res = await sendUploadXhr({
+    const res = await sendUpload({
       file,
       relPath: '',
       destination: 'clipboard',
@@ -170,11 +208,12 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
     };
   }
 
+  /** Where on the Mac it goes: files come the other way too. */
   function destinationBadgeLabel(job) {
-    if (job.destination === 'folder' && job.targetLabel) return job.targetLabel;
-    if (job.destination === 'desktop') return t('drop.desktop.title');
     if (job.destination === 'clipboard') return job.autoPaste?.appLabel || t('drop.clipboard.title');
-    return t('drop.downloads.title');
+    const place = job.destination === 'folder' && job.targetLabel ? job.targetLabel
+      : t(job.destination === 'desktop' ? 'drop.desktop.title' : 'drop.downloads.title');
+    return t('transfer.toPlace', { name: place });
   }
 
   function destinationDoneLabel(job) {
@@ -227,6 +266,26 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
     return t('transfer.toastSavedDownloads', { summary });
   }
 
+  // Over the connection without Tailscale a transfer outlives this page (see
+  // keptTransfers): what the next one needs to go on with it.
+  function keepUpload(job) {
+    if (!overTunnel()) return;
+    const kept = keptTransfers();
+    if (job.status !== 'running' && job.status !== 'committing') {
+      kept.uploads.delete(job.transferId);
+      return;
+    }
+    kept.uploads.set(job.transferId, {
+      page: kept.page,
+      transferId: job.transferId,
+      destination: job.destination,
+      destPath: job.destPath,
+      targetLabel: job.targetLabel,
+      topLevelNames: job.topLevelNames,
+      items: job.items,
+    });
+  }
+
   function removeJob(job) {
     clearTimeout(job.queueTimer);
     clearTimeout(job.dismissTimer);
@@ -251,6 +310,7 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
       try { xhr.abort(); } catch {}
     }
     job.xhrs.clear();
+    keepUpload(job);
     scheduleRenderQueue();
     pumpScheduler();
   }
@@ -277,9 +337,15 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
     btn.type = 'button';
     btn.className = 'tqCancel';
     btn.textContent = '×';
-    btn.onclick = () => cancelJob(job);
+    btn.onclick = () => (job.onClose ? job.onClose() : cancelJob(job));
 
-    top.append(badge, title, btn);
+    const action = document.createElement('button');
+    action.type = 'button';
+    action.className = 'tqAction';
+    action.hidden = true;
+    action.onclick = () => job.onAction?.();
+
+    top.append(badge, title, action, btn);
 
     const track = document.createElement('div');
     track.className = 'tqTrack';
@@ -295,68 +361,68 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
     meta.append(metaLeft, metaRight);
 
     row.append(top, track, meta);
-    return { row, badge, title, btn, fill, metaLeft, metaRight };
+    return { row, badge, title, btn, action, track, fill, metaLeft, metaRight };
+  }
+
+  // What a row shows of an upload. A file from the Mac brings its own `view`.
+  function uploadView(job) {
+    const finished = job.status === 'done' || job.status === 'committing';
+    const part = finished ? 1 : job.totalBytes > 0
+      ? Math.min(1, job.uploadedBytes / job.totalBytes)
+      : job.completedFiles / Math.max(1, job.items.length);
+    const view = {
+      badge: destinationBadgeLabel(job),
+      badgeClass: `dest-${job.destination}`,
+      title: jobTitle(job),
+      part,
+      left: '',
+      right: '',
+      close: job.status !== 'committing',
+      closeLabel: job.status === 'running' ? t('transfer.cancel') : t('toast.dismiss'),
+    };
+    if (job.status === 'running' || job.status === 'committing') {
+      Object.assign(view, progressTexts(job, part));
+    } else if (job.status === 'done') {
+      view.left = destinationDoneLabel(job);
+      view.right = formatBytes(job.totalBytes);
+    } else if (job.status === 'cancelled') {
+      view.left = t('transfer.cancelled');
+    } else {
+      view.left = job.errorMessage || t('transfer.uploadFailed');
+    }
+    return view;
+  }
+
+  function progressTexts(job, part) {
+    const sizeStr = job.totalBytes > 0
+      ? `${formatBytes(job.uploadedBytes)} / ${formatBytes(job.totalBytes)}`
+      : `${job.completedFiles}/${job.items.length}`;
+    return {
+      left: `${Math.round(part * 100)}% · ${sizeStr}`,
+      right: [formatSpeed(job.speedBps), formatEta(job.etaSec)].filter(Boolean).join(' · '),
+    };
   }
 
   function updateJobRow(entry, job) {
-    const rowClass = `tqRow status-${job.status}`;
-    if (entry.row.className !== rowClass) entry.row.className = rowClass;
-
-    const badgeClass = `tqBadge dest-${job.destination}`;
-    if (entry.badge.className !== badgeClass) entry.badge.className = badgeClass;
-    const badgeText = destinationBadgeLabel(job);
-    if (entry.badge.textContent !== badgeText) entry.badge.textContent = badgeText;
-
-    const titleText = jobTitle(job);
-    if (entry.title.textContent !== titleText) {
-      entry.title.textContent = titleText;
-      entry.title.title = titleText;
+    const view = job.view ? job.view(progressTexts) : uploadView(job);
+    const set = (node, key, value) => { if (node[key] !== value) node[key] = value; };
+    set(entry.row, 'className', `tqRow status-${job.status}`);
+    set(entry.badge, 'className', `tqBadge ${view.badgeClass}`);
+    set(entry.badge, 'textContent', view.badge);
+    set(entry.title, 'textContent', view.title);
+    set(entry.title, 'title', view.title);
+    set(entry.btn, 'disabled', !view.close);
+    set(entry.btn, 'hidden', !view.close);
+    if (view.close && entry.btn.getAttribute('aria-label') !== view.closeLabel) {
+      entry.btn.setAttribute('aria-label', view.closeLabel);
     }
-
-    if (job.status === 'committing') {
-      entry.btn.disabled = true;
-      entry.btn.hidden = true;
-    } else {
-      entry.btn.disabled = false;
-      entry.btn.hidden = false;
-      const ariaLabel = job.status === 'running' ? t('transfer.cancel') : t('toast.dismiss');
-      if (entry.btn.getAttribute('aria-label') !== ariaLabel) {
-        entry.btn.setAttribute('aria-label', ariaLabel);
-      }
-    }
-
-    const pct = job.totalBytes > 0
-      ? Math.min(100, Math.round((job.uploadedBytes / job.totalBytes) * 100))
-      : (job.status === 'done' || job.status === 'committing'
-        ? 100
-        : Math.round((job.completedFiles / Math.max(1, job.items.length)) * 100));
-
-    const fillTransform = `scaleX(${(job.status === 'done' || job.status === 'committing' ? 100 : pct) / 100})`;
+    set(entry.action, 'hidden', !view.action);
+    if (view.action) set(entry.action, 'textContent', view.action);
+    set(entry.track, 'hidden', view.part === null);
+    const fillTransform = `scaleX(${Math.round((view.part ?? 0) * 100) / 100})`;
     if (entry.fill.style.transform !== fillTransform) entry.fill.style.transform = fillTransform;
-
-    let leftText = '';
-    let rightText = '';
-    if (job.status === 'running' || job.status === 'committing') {
-      const sizeStr = job.totalBytes > 0
-        ? `${formatBytes(job.uploadedBytes)} / ${formatBytes(job.totalBytes)}`
-        : `${job.completedFiles}/${job.items.length}`;
-      leftText = `${pct}% · ${sizeStr}`;
-      const parts = [];
-      const spd = formatSpeed(job.speedBps);
-      const eta = formatEta(job.etaSec);
-      if (spd) parts.push(spd);
-      if (eta) parts.push(eta);
-      rightText = parts.join(' · ');
-    } else if (job.status === 'done') {
-      leftText = destinationDoneLabel(job);
-      rightText = formatBytes(job.totalBytes);
-    } else if (job.status === 'cancelled') {
-      leftText = t('transfer.cancelled');
-    } else {
-      leftText = job.errorMessage || t('transfer.uploadFailed');
-    }
-    if (entry.metaLeft.textContent !== leftText) entry.metaLeft.textContent = leftText;
-    if (entry.metaRight.textContent !== rightText) entry.metaRight.textContent = rightText;
+    set(entry.metaLeft, 'textContent', view.left);
+    set(entry.metaRight, 'textContent', view.right);
   }
 
   function renderQueue() {
@@ -438,11 +504,13 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
     if (job.failedFiles > 0) {
       job.status = 'error';
       job.showInQueue = true;
+      keepUpload(job);
       scheduleRenderQueue();
       return;
     }
 
     job.status = 'done';
+    keepUpload(job);
     job.uploadedBytes = job.totalBytes;
     job.etaSec = 0;
 
@@ -453,6 +521,11 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
       scheduleRenderQueue();
       job.dismissTimer = setTimeout(() => removeJob(job), DONE_AUTO_DISMISS_MS);
     }
+  }
+
+  function noteClipboardPath(job, item) {
+    if (job.destination !== 'clipboard') return;
+    job.clipboardPaths.add(item.isTopDir ? `${job.transferId}/${item.topLevel}` : item.path);
   }
 
   function pickNextPendingItem() {
@@ -488,7 +561,8 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
       activeUploads++;
 
       let xhrRef = null;
-      sendUploadXhr({
+      sendUpload({
+        id: item.id,
         file: item.file,
         isDir: Boolean(item.isDir),
         name: item.name,
@@ -510,15 +584,10 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
           if (job.status !== 'running') return;
           item.status = 'done';
           item.uploadedBytes = item.size;
+          item.path = res?.path || `${job.transferId}/${res?.name || item.name || item.file.name}`;
           job.completedFiles++;
-          if (job.destination === 'clipboard') {
-            if (item.isTopDir) {
-              job.clipboardPaths.add(`${job.transferId}/${item.topLevel}`);
-            } else {
-              const stored = res?.path || `${job.transferId}/${res?.name || item.file.name}`;
-              job.clipboardPaths.add(stored);
-            }
-          }
+          keepUpload(job);
+          noteClipboardPath(job, item);
           updateJobProgress(job);
         })
         .catch((err) => {
@@ -539,41 +608,44 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
     }
   }
 
-  function enqueueDropJob(items, topLevelNames, destination, { destPath = '', targetLabel = '', autoPaste = null } = {}) {
-    const totalBytes = items.reduce((sum, it) => sum + it.size, 0);
+  function newJob(items, more) {
     const now = performance.now();
-    const isLargeOrMany = totalBytes >= TINY_JOB_MAX_BYTES || items.length >= TINY_JOB_MAX_FILES;
-
-    const job = {
+    return {
       id: ++nextJobId,
-      transferId: makeTransferId(),
-      destination,
-      destPath,
-      targetLabel,
-      autoPaste,
-      pasted: false,
       items,
-      topLevelNames,
-      totalBytes,
+      totalBytes: items.reduce((sum, it) => sum + it.size, 0),
       uploadedBytes: 0,
       completedFiles: 0,
       failedFiles: 0,
       status: 'running',
       errorMessage: '',
-      startedAt: now,
       lastSampleAt: now,
       lastSampleBytes: 0,
       speedBps: 0,
       etaSec: null,
       xhrs: new Set(),
       clipboardPaths: new Set(),
-      showInQueue: isLargeOrMany,
+      showInQueue: true,
       queueTimer: null,
       dismissTimer: null,
+      ...more,
     };
+  }
+
+  function enqueueDropJob(items, topLevelNames, destination, { destPath = '', targetLabel = '', autoPaste = null } = {}) {
+    const job = newJob(items, { transferId: makeTransferId(), destination, destPath, targetLabel, autoPaste, pasted: false, topLevelNames });
+    job.showInQueue = job.totalBytes >= TINY_JOB_MAX_BYTES || items.length >= TINY_JOB_MAX_FILES;
+    if (overTunnel()) {
+      const { keepFile } = keptTransfers();
+      items.forEach((item, i) => {
+        item.id = `${job.transferId}-${i}`;
+        if (item.file) item.file = keepFile(item.file);
+      });
+      keepUpload(job);
+    }
 
     jobs.push(job);
-    if (isLargeOrMany) {
+    if (job.showInQueue) {
       scheduleRenderQueue();
     } else {
       job.queueTimer = setTimeout(() => {
@@ -586,5 +658,47 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
     pumpScheduler();
   }
 
-  return enqueueDropJob;
+  /** Goes on with what an earlier page of this connection had to leave. */
+  function resumeUploads() {
+    if (!overTunnel()) return;
+    const kept = keptTransfers();
+    for (const left of kept.uploads.values()) {
+      if (left.page === kept.page) continue;
+      const items = Array.from(left.items, (item) => ({ ...item, status: item.status === 'done' ? 'done' : 'pending' }));
+      const { page, items: _, ...what } = left;
+      // Nothing of the old page's own: that would keep all of it in memory.
+      const topLevelNames = Array.from(left.topLevelNames, (top) => ({ ...top }));
+      const job = newJob(items, { ...what, topLevelNames, autoPaste: null, pasted: false });
+      const done = items.filter((item) => item.status === 'done');
+      job.completedFiles = done.length;
+      for (const item of done) noteClipboardPath(job, item);
+      job.uploadedBytes = job.lastSampleBytes = items.reduce((sum, item) => sum + item.uploadedBytes, 0);
+      jobs.push(job);
+      keepUpload(job);
+      if (done.length === items.length) void finalizeJob(job);
+    }
+    scheduleRenderQueue();
+    pumpScheduler();
+  }
+
+  /** Disconnect: nothing goes on behind the person's back. */
+  function stopUploads() {
+    for (const job of [...jobs]) if (!job.view && job.status === 'running') cancelJob(job);
+  }
+
+  return {
+    enqueueDropJob,
+    resumeUploads,
+    stopUploads,
+    /** A row that isn't an upload: `view`, `onAction` and `onClose` say what it shows and does. */
+    addRow(items, more) {
+      const job = newJob(items, more);
+      jobs.push(job);
+      scheduleRenderQueue();
+      return job;
+    },
+    refreshRow: scheduleRenderQueue,
+    progressRow: updateJobProgress,
+    removeRow: removeJob,
+  };
 }

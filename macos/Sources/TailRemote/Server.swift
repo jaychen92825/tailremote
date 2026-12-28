@@ -94,6 +94,9 @@ actor HostHTTPServer {
     typealias Handler = @Sendable (HostRequest) async throws -> HostResponse
     typealias UploadCreator = @Sendable (String, String, String?, String?, Bool, String?) async throws -> (url: URL, handle: FileHandle?, relativePath: String, releaseLease: (@Sendable () -> Void)?)
     typealias DownloadLookup = @Sendable (String) async -> (url: URL, name: String)?
+    /// A file for a viewer on the P2P connection; `fetched` is how far it gets
+    /// with the piece it asks for.
+    typealias PieceLookup = @Sendable (_ token: String, _ fetched: Int64) async -> FileOnOffer?
     typealias TailscaleProxyVerifier = @Sendable (_ clientIP: String, _ clientPort: UInt16, _ serverPort: UInt16) -> Bool
 
     private let listener: TailHTTPServer
@@ -110,6 +113,8 @@ actor HostHTTPServer {
     private let handler: Handler
     private let createUpload: UploadCreator
     private let downloadLookup: DownloadLookup
+    private let pieceLookup: PieceLookup
+    private let partialUploads: PartialUploads
     private let appleTouchIconProvider: (@Sendable () -> Data?)?
     private let tailscaleProxyVerifier: TailscaleProxyVerifier
     nonisolated let localKey: String
@@ -162,6 +167,8 @@ actor HostHTTPServer {
         handler: @escaping Handler,
         createUpload: @escaping UploadCreator,
         downloadLookup: @escaping DownloadLookup,
+        pieceLookup: @escaping PieceLookup = { _, _ in nil },
+        partialUploads: PartialUploads = PartialUploads(),
         appleTouchIconProvider: (@Sendable () -> Data?)? = nil,
         pacer: HTTPTransferPacer = .shared,
         tailscaleProxyVerifier: @escaping TailscaleProxyVerifier = {
@@ -176,6 +183,8 @@ actor HostHTTPServer {
         self.handler = handler
         self.createUpload = createUpload
         self.downloadLookup = downloadLookup
+        self.pieceLookup = pieceLookup
+        self.partialUploads = partialUploads
         self.appleTouchIconProvider = appleTouchIconProvider
         self.tailscaleProxyVerifier = tailscaleProxyVerifier
         self.localKey = localKey
@@ -458,6 +467,64 @@ actor HostHTTPServer {
         )
     }
 
+    /// Files over the P2P connection, in pieces (see PlatformFilePieces):
+    /// `begin`, `part`, `finish` and `cancel` for one the viewer sends, GET
+    /// `part` for one it fetches. nil: not one of these.
+    private nonisolated func tunnelFiles(_ request: RemoteTunnelRequest, owner: String) async -> HostResponse? {
+        let id = request.query["id"] ?? ""
+        do {
+            switch (request.method, request.path) {
+            case ("POST", "/api/files/begin"):
+                let body = try JSONObject.decode(request.body)
+                var target = PartialUploads.Target(filename: (body["name"] as? String) ?? "file")
+                target.destination = ((body["destination"] as? String) ?? target.destination).lowercased()
+                target.relativePath = body["relativePath"] as? String
+                target.transferId = body["transferId"] as? String
+                target.destinationPath = body["destinationPath"] as? String
+                if (body["directory"] as? Bool) == true {
+                    let made = try await createUpload(target.filename, target.destination, target.relativePath, target.transferId, true, target.destinationPath)
+                    made.releaseLease?()
+                    return try Self.stored(.init(name: made.url.lastPathComponent, path: made.relativePath, destination: target.destination, size: 0))
+                }
+                guard let size = (body["size"] as? NSNumber)?.int64Value else { throw PlatformError("Invalid file size.", status: 400) }
+                switch try await partialUploads.begin(owner: owner, id: id, size: size, target: target) {
+                case .received(let bytes): return try .json(["received": bytes])
+                case .stored(let result): return try Self.stored(result)
+                }
+            case ("POST", "/api/files/part"):
+                guard let offset = Int64(request.query["offset"] ?? "") else { throw PlatformError("Invalid piece of a file.", status: 400) }
+                return try .json(["received": try await partialUploads.write(owner: owner, id: id, offset: offset, data: request.body)])
+            case ("POST", "/api/files/finish"):
+                return try Self.stored(try await partialUploads.finish(owner: owner, id: id, create: createUpload))
+            case ("POST", "/api/files/cancel"):
+                await partialUploads.cancel(owner: owner, id: id)
+                return try .json([:] as [String: String])
+            case ("GET", "/api/files/part"):
+                guard let offset = Int64(request.query["offset"] ?? ""), let length = Int(request.query["length"] ?? ""),
+                      (0...PartialUploads.maxSize).contains(offset), length > 0 else {
+                    throw PlatformError("Invalid piece of a file.", status: 400)
+                }
+                guard let file = await pieceLookup(request.query["token"] ?? "", offset + Int64(min(length, PartialUploads.maxPiece))) else {
+                    throw PlatformError("File is no longer available.", status: 404)
+                }
+                let data = try await HTTPFileIO.run { try file.piece(offset: offset, length: length) }
+                return HostResponse(status: 200, type: "application/octet-stream", body: data)
+            case (_, "/api/files/upload"), (_, "/api/files/download"):
+                return .error("Files go in pieces over this connection.", status: 501)
+            default:
+                return nil
+            }
+        } catch let error as PlatformError {
+            return .error(error.localizedDescription, status: error.status)
+        } catch {
+            return .error(error.localizedDescription, status: 500)
+        }
+    }
+
+    private nonisolated static func stored(_ file: PartialUploads.Stored) throws -> HostResponse {
+        try .json(["done": true, "name": file.name, "path": file.path, "destination": file.destination, "size": file.size] as [String: Any])
+    }
+
     private static func staticResource(for path: String) -> (file: String, mime: String)? {
         if path == "/" || path.hasPrefix("/display/") {
             return ("index.html", "text/html; charset=utf-8")
@@ -530,9 +597,7 @@ actor HostHTTPServer {
     /// "p2p:<phone id>", so session ownership works as for other viewers.
     func tunnelResponse(_ request: RemoteTunnelRequest) async -> HostResponse {
         let clientIP = MediaEngine.remoteOwner + request.phoneId
-        if request.path.hasPrefix("/api/files/") {
-            return .error("File transfer isn't available over a remote connection yet.", status: 501)
-        }
+        if let files = await tunnelFiles(request, owner: clientIP) { return files }
         if request.path.hasPrefix("/api/") {
             let maxBytes = request.path == "/api/clipboard" ? (12 * 1024 * 1024 + 4096)
                 : request.path == "/api/host-blank/picture" ? (9 * 1024 * 1024) : (512 * 1024)

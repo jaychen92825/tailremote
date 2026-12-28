@@ -1010,6 +1010,39 @@ body.touch-mode #transferToast:not(.clipboard-surface) #transferToastText {
   background: rgba(16, 185, 129, 0.22);
   color: #a7f3d0;
 }
+.tqBadge.from-mac {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: rgba(59, 130, 246, 0.24);
+  color: #bfdbfe;
+}
+.tqAction {
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 12px;
+  min-height: 0;
+  background: #2f6fed;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tqAction:hover {
+  background: #3f7cf5;
+}
+body.touch-mode .tqAction {
+  min-height: 36px;
+  padding: 4px 16px;
+  font-size: 14px;
+}
+body.touch-mode .tqCancel {
+  min-width: 36px;
+  min-height: 36px;
+  font-size: 18px;
+}
 .tqTitle {
   flex: 1 1 auto;
   min-width: 0;
