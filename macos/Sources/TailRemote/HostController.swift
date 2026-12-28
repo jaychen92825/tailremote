@@ -17,6 +17,33 @@ final class HostController {
     let windows = PlatformWindows()
     let mainDisplay = PlatformMainDisplay()
     let hostBlank = PlatformHostBlank()
+    let stayAwake = PlatformStayAwake()
+    let lockAfter = PlatformLockAfter()
+    let hostMute = PlatformHostMute()
+    /// One of the three switches above, or what they depend on, changed.
+    var onAwayChanged: (() -> Void)?
+
+    var awayPayload: [String: Any] {
+        [
+            "stayAwake": stayAwake.enabled, "onPower": stayAwake.onPower,
+            "lockAfter": lockAfter.enabled, "canUnlock": canUnlockFromAfar,
+            "mute": hostMute.enabled, "canMute": hostMute.canMute,
+        ]
+    }
+
+    /// Some phone or computer can open the Lock Screen by itself.
+    var canUnlockFromAfar: Bool { unlock.passwordSaved && unlock.devices.contains(where: \.isApproved) }
+
+    /// nil leaves a switch as it is.
+    func setAway(stayAwake awake: Bool? = nil, lockAfter lock: Bool? = nil, mute: Bool? = nil) {
+        if let awake { stayAwake.setEnabled(awake) }
+        if let lock { lockAfter.setEnabled(lock) }
+        if let mute {
+            hostMute.setEnabled(mute)
+            refreshMainDisplay()
+        }
+        onAwayChanged?()
+    }
     let unlock = PlatformUnlock()
     var nativeFileDrag = NativeFileDrag()
 
@@ -30,6 +57,7 @@ final class HostController {
             await self?.media.refreshCaptureExclusions() ?? true
         }
         windows.paused = { [weak self] in self?.media.sessionCount == 0 }
+        lockAfter.viewers = { [weak self] in self?.media.sessionCount ?? 0 }
         windows.isVirtualDisplay = { [weak self] id in
             self?.displays.resolve("virtual") == id
         }
@@ -63,20 +91,23 @@ final class HostController {
             cancelBackgroundHold()
             dropRestoreTask?.cancel()
             dropRestoreTask = nil
+            lockAfter.viewerIsHere()
         } else if countChanged, !localEscape, BackgroundHold.enabled, let hold = holdTime(after: media.lastClose?.kind) {
             startBackgroundHold(for: hold)
         }
-        // Holding for a backgrounded phone: cover and main display stay.
+        // Holding for a backgrounded phone: cover, main display and silence stay.
         if backgroundHoldTask != nil { return }
         if localEscape {
             mainDisplay.update(viewedVirtual: nil)
             hostBlank.update(viewers: 0, viewed: [])
+            hostMute.update(viewers: 0)
             return
         }
         let viewed = media.viewedDisplayIDs()
         let virtual = displays.resolve("virtual").flatMap { viewed.contains($0) ? $0 : nil }
         mainDisplay.update(viewedVirtual: virtual)
         hostBlank.update(viewers: count, viewed: viewed)
+        hostMute.update(viewers: count)
     }
 
     private var lastSessionCount = 0
@@ -113,6 +144,7 @@ final class HostController {
         cancelDisplayRestore()
         mainDisplay.cancelRevert()
         hostBlank.cancelRelease()
+        hostMute.cancelRelease()
         startBackgroundHold(for: Self.reconnectHold)
     }
 
@@ -148,7 +180,16 @@ final class HostController {
     /// the Mac does that first); nil means look now. It takes a few seconds: a
     /// viewer that connects meanwhile keeps what isn't put back yet, unless
     /// `regardless` (the person at the Mac wants it back, or quitting).
-    func giveMacBack(mainWasSwitched: Bool? = nil, regardless: Bool = false) async -> Int {
+    ///
+    /// Last of all the Mac locks, when that is switched on: windows can't be
+    /// moved behind the Lock Screen.
+    func giveMacBack(mainWasSwitched: Bool? = nil, regardless: Bool = false, lockAfter delay: Duration = .zero) async -> Int {
+        let restored = await putBack(mainWasSwitched: mainWasSwitched, regardless: regardless)
+        if media.sessionCount == 0, !quitting { lockAfter.remoteEnded(after: delay) }
+        return restored
+    }
+
+    private func putBack(mainWasSwitched: Bool?, regardless: Bool) async -> Int {
         cancelBackgroundHold()
         dropRestoreTask?.cancel()
         dropRestoreTask = nil
@@ -192,7 +233,9 @@ final class HostController {
             guard let self, !Task.isCancelled else { return }
             self.dropRestoreTask = nil
             guard self.media.sessionCount == 0, self.backgroundHoldTask == nil else { return }
-            _ = await self.giveMacBack()
+            // The page was closed: done. A connection that broke may come back.
+            let done = self.media.lastClose?.kind == .finished
+            _ = await self.giveMacBack(lockAfter: done ? .zero : PlatformLockAfter.lostGrace)
         }
     }
     /// Set by Control-Option-Command-Escape on the Mac: whoever sits at the Mac
@@ -205,6 +248,7 @@ final class HostController {
         localEscape = true
         mainDisplay.revertNow()
         hostBlank.releaseNow()
+        hostMute.releaseNow()
     }
 
     /// Control-Option-Command-Escape on the Mac's own keyboard: the person at
@@ -258,6 +302,7 @@ final class HostController {
     /// display stayed wherever macOS put them when that display went away.
     func putBackForQuit() async {
         quitting = true
+        lockAfter.forget()
         let mainWasSwitched = mainDisplay.switchedTo != nil
         escapeFromMacKeyboard()
         media.closeAll()

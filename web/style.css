@@ -2933,6 +2933,7 @@ body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transfe
 .appOptionInfo[aria-expanded='true'] { color: var(--accent-ink); }
 .appOptionHint { grid-column: 1 / -1; margin: 0; padding: 0 8px 8px 26px; color: var(--faint); font-size: 12.5px; line-height: 1.5; }
 .appOptionHint[hidden] { display: none; }
+.appOptionHint.notice { color: var(--ink); }
 .appOptionButtons { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 6px 26px; }
 .appTextSize { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; font-size: 13px; color: var(--ink); }
 .appTextSize .segmented button { min-width: 44px; min-height: 40px; }

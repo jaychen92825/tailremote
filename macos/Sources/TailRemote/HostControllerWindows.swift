@@ -15,6 +15,7 @@ import ApplicationServices
 //                                (touch mode); widenOnly: only make what is cut off fit (mouse mode)
 //   POST /api/windows/widen      {display?, fontSteps?}  one step more width for the app in front, normal after the last
 //   POST /api/host-blank         {enabled}  cover the Mac's own screens while someone is connected
+//   POST /api/away               {stayAwake?, lockAfter?, mute?}  awake while plugged in; lock after remote use; silent while used
 //   POST /api/host-blank/picture {image: base64 JPEG or PNG, or null}  picture shown on the cover
 // display defaults to the virtual display.
 extension HostController {
@@ -56,6 +57,7 @@ extension HostController {
                 "autoMainDisplay": mainDisplay.statusPayload,
                 "blankHost": hostBlank.statusPayload,
                 "backgroundHold": BackgroundHold.statusPayload,
+                "away": awayPayload,
             ]
             return try .json(payload)
         case ("GET", "/api/apps"):
@@ -151,6 +153,16 @@ extension HostController {
             hostBlank.setEnabled(enabled)
             refreshMainDisplay()
             return try .json(hostBlank.statusPayload)
+        case ("POST", "/api/away"):
+            let body = try JSONObject.decode(req.body)
+            let awake = try JSONObject.optBool(body, "stayAwake")
+            let lock = try JSONObject.optBool(body, "lockAfter")
+            let mute = try JSONObject.optBool(body, "mute")
+            guard awake != nil || lock != nil || mute != nil else {
+                throw PlatformError("Supply stayAwake, lockAfter or mute.", status: 400)
+            }
+            setAway(stayAwake: awake, lockAfter: lock, mute: mute)
+            return try .json(awayPayload)
         case ("POST", "/api/background-hold"):
             let body = try JSONObject.decode(req.body)
             let enabled = try JSONObject.optBool(body, "enabled")

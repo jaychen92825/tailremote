@@ -126,6 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         host.unlock.onApprovalNeeded = { [weak self] device in self?.askToAllowUnlockDevice(device) }
         host.unlock.askForWaitingDevices()
         // The unlock card in the main window.
+        host.onAwayChanged = { [weak self] in self?.hubModel?.refreshAway() }
+        host.stayAwake.onPowerChange = { [weak self] in self?.hubModel?.refreshAway() }
         host.unlock.onSwitch = { [weak self] in
             guard let self else { return }
             PlatformStatusCache.shared.invalidate()
@@ -271,7 +273,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     // Windows it had moved go back too, unless the phone is
                     // here again before the usual wait is over.
                     self.host.windows.pruneQuitApps()
-                    if self.host.media.sessionCount == 0, !self.host.windows.placements.isEmpty {
+                    if self.host.media.sessionCount == 0,
+                       !self.host.windows.placements.isEmpty || self.host.lockAfter.isDue {
                         self.host.scheduleDropRestore()
                     }
                     self.mainWindow?.model.refreshLocal()
@@ -407,6 +410,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         host.mainDisplay.revertNow()
         // Turn the Mac's screens and keyboard light back on.
         host.hostBlank.releaseNow()
+        host.hostMute.releaseNow()
+        host.lockAfter.forget()
         tailnetRecovery.stop()
         menuDiscoveryGen &+= 1
         pathMonitor?.cancel()
@@ -532,6 +537,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                     on: host.directConfig.enabled, action: #selector(toggleDirectNetwork)))
         items.append(makeSwitchItem(Self.tr("Unlock From Your Phone", "手机解锁"),
                                     on: host.unlock.passwordSaved, action: #selector(togglePhoneUnlock)))
+        let away = NSMenuItem(title: AwayState.title, action: nil, keyEquivalent: "")
+        let awayMenu = NSMenu()
+        awayMenu.addItem(makeSwitchItem(AwayState.stayAwakeTitle, on: host.stayAwake.enabled, action: #selector(toggleStayAwake)))
+        awayMenu.addItem(makeSwitchItem(AwayState.lockAfterTitle, on: host.lockAfter.enabled, action: #selector(toggleLockAfter)))
+        awayMenu.addItem(makeSwitchItem(AwayState.muteTitle, on: host.hostMute.enabled, action: #selector(toggleHostMute)))
+        away.submenu = awayMenu
+        items.append(away)
         if let remote, case .online = remote.signalingState {
             let pair = NSMenuItem(title: Self.tr("Connect a Phone…", "用手机连接…"), action: #selector(connectRemotePhone), keyEquivalent: "")
             pair.target = self
@@ -539,6 +551,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         return items
     }
+
+    @objc private func toggleStayAwake() { host.setAway(stayAwake: !host.stayAwake.enabled) }
+    @objc private func toggleLockAfter() { host.setAway(lockAfter: !host.lockAfter.enabled) }
+    @objc private func toggleHostMute() { host.setAway(mute: !host.hostMute.enabled) }
 
     @objc private func togglePhoneUnlock() { askToSwitchPhoneUnlock(!host.unlock.passwordSaved) }
 

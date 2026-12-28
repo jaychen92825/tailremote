@@ -1153,6 +1153,22 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.16: Three switches for when you're away
+
+- After a look at what a commercial remote desktop app offers that TailRemote
+  didn't: stay awake while plugged in, lock when remote use ends, mute this Mac
+  during remote use. All off by default. How they work: When you're away in
+  DEVELOPMENT.md.
+- Tried with the app's own `HostController` and engine and a real browser on
+  the same Mac, a made-up picture in place of ScreenCaptureKit, and a counter
+  in place of the Lock Screen: Disconnect, taking the Mac back, closing the
+  page, coming back in time, a lost connection, a phone in the background, and
+  a crash during a session. The sound output was really muted and came back
+  each time; `pmset -g assertions` showed the assertion only while the switch
+  was on.
+- Not tried yet: whether ScreenCaptureKit still delivers the Mac's sound while
+  its output is muted, and the real Lock Screen call.
+
 ### 2.5.15: The picture pauses while nobody looks
 
 - Wish (Jay): the page often stays open in the background, or in front without

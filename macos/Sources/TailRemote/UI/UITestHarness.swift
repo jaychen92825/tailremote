@@ -12,8 +12,9 @@ enum UITestHarness {
     /// Draws the main window in the states a phone goes through into PNG
     /// files, without putting a window on the screen.
     static func snapshot(to folder: URL) -> Never {
+        let host = HostController()
         let model = HubViewModel(
-            host: HostController(), onSyncTailnet: { $0() }, onOpenPeer: { _ in }, onPeersUpdated: { _ in }, readRecent: { [:] }
+            host: host, onSyncTailnet: { $0() }, onOpenPeer: { _ in }, onPeersUpdated: { _ in }, readRecent: { [:] }
         )
         let vc = HubViewController(model: model)
         let win = HubWindow(contentViewController: vc)
@@ -22,6 +23,7 @@ enum UITestHarness {
         win.titleVisibility = .hidden
         checkPhones(model, vc)
         checkWays(model, vc)
+        checkAway(host, model, vc)
         model.performBatch {
             model.deviceName = "MacBook Pro"
             model.screenRecording = true
@@ -44,6 +46,7 @@ enum UITestHarness {
             var name: String
             var p2p = P2PState(available: true)
             var unlock = PhoneUnlockState()
+            var away = AwayState()
             /// What the user did to the other ways to connect, if anything.
             var others: Bool?
             var tailscale: String?
@@ -63,6 +66,10 @@ enum UITestHarness {
             .init(name: "p2p-only", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link), tailscale: noTailscale),
             .init(name: "p2p-phones", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link), unlock: .init(on: true, devices: devices)),
             .init(name: "p2p-others", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link), others: true, lan: true),
+            .init(name: "away-on", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link), unlock: .init(on: true, devices: [devices[0]]),
+                  away: .init(stayAwake: true, lockAfter: true, canUnlock: true, mute: true)),
+            .init(name: "away-warnings", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link),
+                  away: .init(stayAwake: true, onPower: false, lockAfter: true, mute: true, canMute: false)),
             .init(name: "p2p-offline", p2p: .init(available: true, link: .waiting(error: "timeout"), phones: phones), unlock: .init(on: true, devices: [devices[0]])),
         ]
         for (code, dark) in [("zh-Hans", false), ("en", true)] {
@@ -72,6 +79,7 @@ enum UITestHarness {
                 model.performBatch {
                     model.p2p = shot.p2p
                     model.unlock = shot.unlock
+                    model.away = shot.away
                     model.othersChoice = shot.others
                     model.networkError = shot.tailscale
                     model.remoteURL = shot.tailscale == nil ? "https://smoke-mac.ts.net:7443" : nil
@@ -95,6 +103,31 @@ enum UITestHarness {
     }
 
     private static func onShow(_ view: NSView) -> Bool { !view.isHiddenOrHasHiddenAncestor && view.superview != nil }
+
+    /// The switches for a Mac nobody sits at reach the host, and a change made
+    /// from a viewer shows here. With settings of its own.
+    private static func checkAway(_ host: HostController, _ model: HubViewModel, _ vc: HubViewController) {
+        let settings = FileManager.default.temporaryDirectory.appending(path: "away-\(UUID().uuidString).json")
+        setenv("TAILREMOTE_SETTINGS_PATH", settings.path, 1)
+        defer {
+            unsetenv("TAILREMOTE_SETTINGS_PATH")
+            try? FileManager.default.removeItem(at: settings)
+        }
+        let card = vc.awayCard
+        host.setAway(stayAwake: false, lockAfter: false, mute: false)
+        model.refreshAway()
+        for row in [card.stayAwake, card.lockAfter, card.mute] {
+            row.toggle.performClick(nil)
+            check(row.toggle.state == .on, "away-switch-on")
+        }
+        check(host.stayAwake.enabled && host.lockAfter.enabled && host.hostMute.enabled, "away-reaches-host")
+        check(card.lockAfter.subtitle.textColor == .systemOrange, "away-lock-without-a-key")
+        host.setAway(lockAfter: false)
+        model.refreshAway()
+        check(card.lockAfter.toggle.state == .off && card.mute.toggle.state == .on, "away-changed-from-a-viewer")
+        for row in [card.stayAwake, card.mute] { row.toggle.performClick(nil) }
+        check(!model.away.stayAwake && !host.stayAwake.active && !host.hostMute.enabled, "away-switch-off")
+    }
 
     /// Which way to connect comes first, and what is left to the others.
     private static func checkWays(_ model: HubViewModel, _ vc: HubViewController) {

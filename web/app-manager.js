@@ -175,6 +175,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
   let autoMain = false;
   let backgroundHold = null;
   let blankHost = null;
+  let away = null; // stay awake, lock afterwards, silent meanwhile; null from an older Mac app
   let mic = null;
   let error = '';
   let busy = false;
@@ -452,7 +453,8 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
     list.append(footer);
     renderShortcutSettings(footer, { editor: shortcutEditor, redraw: render, showToast, touch: touchViewer });
     // One switch; what it does opens under it (a phone has no tooltips).
-    const option = (parent, { id, label, hint, checked, onChange }) => {
+    // `notice`: the hint says that something is missing, so it shows by itself.
+    const option = (parent, { id, label, hint, checked, onChange, notice = false }) => {
       const row = el('div', null, 'appOption');
       const line = el('label', null, 'appFollow');
       const check = el('input');
@@ -461,7 +463,12 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       check.onchange = () => onChange(check.checked);
       line.append(check, el('span', label));
       row.append(line);
-      if (hint) {
+      if (hint && notice) {
+        const text = el('p', hint, 'appOptionHint notice');
+        text.id = 'appHint-' + id;
+        check.setAttribute('aria-describedby', text.id);
+        row.append(text);
+      } else if (hint) {
         const text = el('p', hint, 'appOptionHint');
         text.id = 'appHint-' + id;
         const info = el('button', null, 'appOptionInfo');
@@ -573,6 +580,19 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
           mac.append(buttons);
         }
       }
+      // The same three switches as in the Mac's window and menu.
+      if (away) {
+        const awayGroup = group(t('apps.group.away'));
+        const awaySwitch = (key, name, missing) => option(awayGroup, {
+          id: key, label: t(name), hint: t(away[key] && missing ? missing : name + 'Hint'), checked: away[key], notice: Boolean(away[key] && missing),
+          onChange: (enabled) => act(null, async () => {
+            away = await api('/api/away', 'POST', { [key]: enabled });
+          }, false),
+        });
+        awaySwitch('stayAwake', 'apps.stayAwake', !away.onPower && 'apps.stayAwakeBattery');
+        awaySwitch('lockAfter', 'apps.lockAfter', !away.canUnlock && 'apps.lockAfterNoKey');
+        awaySwitch('mute', 'apps.muteMac', !away.canMute && 'apps.muteMacCant');
+      }
       const link = group(t('apps.group.link'));
       // This device's clipboard and the Mac's follow each other (on by default).
       option(link, {
@@ -651,6 +671,7 @@ export function renderAppManager(content, { getDisplay, getPrefs, onDone, showTo
       virtualId = result.virtualDisplay ?? null;
       autoMain = Boolean(result.autoMainDisplay?.enabled);
       blankHost = result.blankHost ?? null;
+      away = result.away ?? null;
       backgroundHold = result.backgroundHold ?? null;
       if (!quiet || !mic) mic = await api('/api/mic').catch(() => null);
       error = '';

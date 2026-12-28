@@ -75,6 +75,7 @@ export async function startMac(platform, status = {}) {
     '/api/windows': {
       apps: [{ pid: 7, name: 'Notes', bundleID: 'notes', windows: [window(1, 'Here'), window(2, 'Elsewhere', { display: 'display-2' }), window(3, 'In the Dock', { minimized: true })] }],
       follow: null, virtualDisplay: null, backgroundHold: { enabled: true, minutes: 3 },
+      away: { stayAwake: false, onPower: true, lockAfter: false, canUnlock: false, mute: false, canMute: true },
     },
     '/api/apps': { apps: [{ name: 'Maps', bundleID: 'maps', running: false }] },
   };
@@ -83,6 +84,10 @@ export async function startMac(platform, status = {}) {
     if (pathname.startsWith('/api/')) {
       let body = '';
       for await (const chunk of req) body += chunk;
+      if (req.method === 'POST' && pathname === '/api/away') {
+        posts.push([pathname, JSON.parse(body)]);
+        answers[pathname] = Object.assign(answers['/api/windows'].away, JSON.parse(body));
+      }
       if (req.method === 'POST' && /^\/api\/windows\/(move|focus)$/.test(pathname)) posts.push([pathname, JSON.parse(body)]);
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify(answers[pathname] || { ok: true }));

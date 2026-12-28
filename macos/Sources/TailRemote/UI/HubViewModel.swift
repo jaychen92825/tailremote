@@ -37,6 +37,7 @@ struct HubState: Equatable {
     let appVersion: String
     var p2p = P2PState()
     var unlock = PhoneUnlockState()
+    var away = AwayState()
     /// Whether the user opened or closed the other ways to connect; nil until then.
     var othersChoice: Bool?
 
@@ -240,6 +241,9 @@ final class HubViewModel {
     var unlock = PhoneUnlockState() {
         didSet { if unlock != oldValue { notifyChange() } }
     }
+    var away = AwayState() {
+        didSet { if away != oldValue { notifyChange() } }
+    }
     /// No pairing code is made for a window nobody can see.
     var windowVisible = false {
         didSet {
@@ -353,6 +357,7 @@ final class HubViewModel {
             appVersion: updater.currentVersion,
             p2p: p2p,
             unlock: unlock,
+            away: away,
             othersChoice: othersChoice
         )
     }
@@ -413,6 +418,7 @@ final class HubViewModel {
                 on: host.unlock.passwordSaved,
                 devices: host.unlock.devices.map { .init(id: $0.id, name: $0.name, approved: $0.isApproved) }
             )
+            refreshAway()
             refreshP2P()
         }
     }
@@ -472,6 +478,20 @@ final class HubViewModel {
     func setPhoneUnlock(_ on: Bool) {
         askToSwitchPhoneUnlock?(on)
         refreshLocal()
+    }
+
+    func refreshAway() {
+        away = AwayState(
+            stayAwake: host.stayAwake.enabled, onPower: host.stayAwake.onPower,
+            lockAfter: host.lockAfter.enabled, canUnlock: host.canUnlockFromAfar,
+            mute: host.hostMute.enabled, canMute: host.hostMute.canMute
+        )
+    }
+
+    /// nil leaves a switch as it is.
+    func setAway(stayAwake: Bool? = nil, lockAfter: Bool? = nil, mute: Bool? = nil) {
+        host.setAway(stayAwake: stayAwake, lockAfter: lockAfter, mute: mute)
+        refreshAway()
     }
 
     func allowUnlockDevice(id: String) {

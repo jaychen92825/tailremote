@@ -77,9 +77,9 @@ test('More on a computer', { timeout: 45000 }, async (t) => {
     await t.test('the shortcuts are changed in Settings, without what only a phone has', async () => {
       await mouse.click(byId('moreButton'));
       await mouse.click(item('Edit shortcuts'));
-      await cdp.wait(`document.querySelectorAll('.appSettings h3').length === 3`);
+      await cdp.wait(`document.querySelectorAll('.appSettings h3').length === 4`);
       assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll('.appSettings h3')].map((h) => h.innerText)`),
-        ['Shortcuts', 'Mac screen and windows', 'Clipboard and background']);
+        ['Shortcuts', 'Mac screen and windows', "When you're away from the Mac", 'Clipboard and background']);
       assert.equal(await cdp.evaluate(`document.querySelectorAll('.appSettings .menuSelect').length`), 0);
       await mouse.click(`document.querySelector('.shortcutHead .appAction')`);
       await mouse.click(`document.querySelectorAll('.shortcutMods button')[4]`);
@@ -92,6 +92,29 @@ test('More on a computer', { timeout: 45000 }, async (t) => {
       await mouse.click(item('⌘W'));
       await cdp.wait('window.keys.length === 4');
       assert.equal(await cdp.evaluate(takeKeys), '+MetaLeft +KeyW -KeyW -MetaLeft');
+    });
+
+    await t.test('the switches for being away go to the Mac, and say what is missing', async () => {
+      await mouse.click(byId('moreButton'));
+      await mouse.click(item('Edit shortcuts'));
+      const row = (label) => `[...document.querySelectorAll('.appOption')].find((o) => o.innerText.includes('${label}'))`;
+      const notes = `[...document.querySelectorAll('.appOptionHint.notice')].map((p) => p.innerText.slice(0, 40))`;
+      const lock = `${row('Lock when remote use ends')}?.querySelector('input')`;
+      await cdp.wait(`Boolean(${lock})`);
+      assert.deepEqual(await cdp.evaluate(notes), []);
+      for (const [label, key] of [['Stay awake while plugged in', 'stayAwake'], ['Mute the Mac during remote use', 'mute'], ['Lock when remote use ends', 'lockAfter']]) {
+        const box = `${row(label)}?.querySelector('input')`;
+        await cdp.evaluate(`${box}.scrollIntoView({ block: 'center' })`);
+        await mouse.click(box);
+        await cdp.wait(`${box}?.checked === true && !document.querySelector('.busy')`);
+        assert.deepEqual(posts.splice(0), [['/api/away', { [key]: true }]]);
+      }
+      // Nothing can unlock this Mac yet: that shows without a tap.
+      await cdp.wait(`${notes}.length === 1`);
+      assert.deepEqual(await cdp.evaluate(notes), ['The Mac locks when you disconnect. No de']);
+      await mouse.click(lock);
+      await cdp.wait(`${notes}.length === 0`);
+      assert.deepEqual(posts.splice(0), [['/api/away', { lockAfter: false }]]);
     });
   } finally {
     await cdp?.close();

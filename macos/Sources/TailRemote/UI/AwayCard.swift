@@ -1,0 +1,126 @@
+import AppKit
+
+// The card of the main window with the three switches for a Mac that is used
+// from somewhere else (see PlatformAway.swift).
+
+struct AwayState: Equatable {
+    var stayAwake = false
+    var onPower = true
+    var lockAfter = false
+    /// Some device can open the Lock Screen by itself.
+    var canUnlock = false
+    var mute = false
+    /// The sound output in use has something to mute.
+    var canMute = true
+
+    /// Titles, shared with the menu of the menu bar icon.
+    @MainActor static var title: String { AppLanguage.tr("When You’re Away", "人不在电脑前时") }
+    @MainActor static var stayAwakeTitle: String { AppLanguage.tr("Stay awake while plugged in", "插电时不睡眠") }
+    @MainActor static var lockAfterTitle: String { AppLanguage.tr("Lock when remote use ends", "远程结束后锁屏") }
+    @MainActor static var muteTitle: String { AppLanguage.tr("Mute this Mac during remote use", "远程时这台 Mac 静音") }
+}
+
+@MainActor
+final class AwayCard: NSObject {
+    @MainActor
+    final class Row: NSObject {
+        let view: NSStackView
+        let toggle = NSSwitch()
+        let subtitle = HubTheme.makeLabel("", size: 11.5, color: .secondaryLabelColor, singleLine: false)
+        private let badge: IconBadge
+        private let symbol: String
+        private let title = HubTheme.makeLabel("", size: 13, weight: .semibold)
+        private var on = false
+        var onToggle: ((Bool) -> Void)?
+
+        init(symbol: String) {
+            self.symbol = symbol
+            badge = IconBadge(size: 28, cornerRadius: 8, symbol: symbol, symbolSize: 13, tone: .muted)
+            let text = HubTheme.makeStack([title, subtitle], orientation: .vertical, alignment: .leading, spacing: 1)
+            view = HubTheme.makeStack(
+                [badge.view, text, HubTheme.makeSpacer(minWidth: 8, priority: .init(1)), toggle],
+                orientation: .horizontal, alignment: .centerY, spacing: 10
+            )
+            super.init()
+            // Card and window margins, badge, switch and the gaps between them.
+            subtitle.preferredMaxLayoutWidth = HubTheme.windowWidth - 2 * (18 + 16) - 28 - 40 - 28
+            subtitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            toggle.controlSize = .small
+            toggle.translatesAutoresizingMaskIntoConstraints = false
+            toggle.target = self
+            toggle.action = #selector(toggled(_:))
+        }
+
+        func update(title: String, detail: String, warning: Bool = false, help: String? = nil, on: Bool) {
+            self.on = on
+            self.title.stringValue = title
+            subtitle.stringValue = detail
+            subtitle.textColor = warning ? .systemOrange : .secondaryLabelColor
+            badge.configure(symbol: symbol, tone: on ? .accent : .muted)
+            toggle.state = on ? .on : .off
+            toggle.setAccessibilityLabel(title)
+            view.toolTip = help
+        }
+
+        @objc private func toggled(_ sender: NSSwitch) {
+            let wanted = sender.state == .on
+            sender.state = on ? .on : .off
+            onToggle?(wanted)
+        }
+    }
+
+    let view = NSView()
+    let stayAwake = Row(symbol: "powerplug.fill")
+    let lockAfter = Row(symbol: "lock.fill")
+    let mute = Row(symbol: "speaker.slash.fill")
+    private var rendered: AwayState?
+    private var renderedLanguage: String?
+
+    override init() {
+        super.init()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        let root = HubTheme.makeStack(
+            [stayAwake.view, HubTheme.makeDivider(alpha: 0.45, leadingInset: 38), lockAfter.view,
+             HubTheme.makeDivider(alpha: 0.45, leadingInset: 38), mute.view],
+            orientation: .vertical, alignment: .width, spacing: 10
+        )
+        view.addSubview(root)
+        root.pinEdges(to: view)
+    }
+
+    func update(state: HubState) {
+        let away = state.away
+        guard away != rendered || renderedLanguage != state.languageCode else { return }
+        rendered = away
+        renderedLanguage = state.languageCode
+
+        stayAwake.update(
+            title: AwayState.stayAwakeTitle,
+            detail: away.stayAwake && !away.onPower
+                ? AppLanguage.tr("On battery now. Works again when plugged in.", "现在用的是电池，接上电源后生效")
+                : AppLanguage.tr("Your phone can always connect. The screen still turns off.", "手机随时能连上，屏幕照常熄灭"),
+            help: AppLanguage.tr("Closing the lid still puts this Mac to sleep.", "合上盖子，Mac 仍然会睡眠。"),
+            on: away.stayAwake
+        )
+        let noKey = away.lockAfter && !away.canUnlock
+        lockAfter.update(
+            title: AwayState.lockAfterTitle,
+            detail: noKey
+                ? AppLanguage.tr("Set up Unlock From Your Phone too, or you’ll type the Mac password each time.",
+                                 "建议把「手机解锁」也设好，不然每次连上都要手动输入 Mac 密码")
+                : AppLanguage.tr("At once after Disconnect, or a minute after the connection is lost", "断开就锁；连接意外中断时，等 1 分钟再锁"),
+            warning: noKey,
+            help: AppLanguage.tr("Whichever side ends it. A phone that went to the background gets the time set for that first.",
+                                 "不管从哪一边断开都会锁。手机切到后台时，先等完设定的保持时间再锁。"),
+            on: away.lockAfter
+        )
+        mute.update(
+            title: AwayState.muteTitle,
+            detail: away.canMute
+                ? AppLanguage.tr("Sound plays only on your device, and here again afterwards", "声音只在你手上的设备里放，结束后恢复")
+                : AppLanguage.tr("The sound output in use now can’t be muted", "现在用的声音输出设备不能静音"),
+            warning: away.mute && !away.canMute,
+            on: away.mute
+        )
+    }
+}

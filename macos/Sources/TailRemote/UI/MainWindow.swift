@@ -37,6 +37,9 @@ final class HubViewController: NSViewController {
     let p2pCard = P2PShareCard()
     let unlockCard = PhoneUnlockCard()
     let unlockBox = HubTheme.makeCard(cornerRadius: 14, hasShadow: true)
+    let awayCard = AwayCard()
+    private let awayBox = HubTheme.makeCard(cornerRadius: 14, hasShadow: true)
+    private let awayTitleLabel = HubTheme.makeLabel("", size: 12, weight: .semibold, color: .secondaryLabelColor)
 
     // Devices section
     private let devicesTitleLabel = HubTheme.makeLabel("", size: 12, weight: .semibold, color: .secondaryLabelColor)
@@ -60,6 +63,7 @@ final class HubViewController: NSViewController {
     let remoteUnlockCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     let launchAtLoginCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
 
+    private var awaySection = NSStackView()
     private var observers: [NSObjectProtocol] = []
     private var peerRowsByID: [String: PeerRow] = [:]
     private var renderedPeerIDs: [String] = []
@@ -157,6 +161,12 @@ final class HubViewController: NSViewController {
 
         let shareSection = HubTheme.makeStack([shareTitleLabel, permissionsBanner.view, shareCard, otherWays.view, unlockBox], orientation: .vertical, alignment: .width, spacing: 9)
         bodyStack.addArrangedSubview(shareSection)
+
+        // Away section
+        awayBox.addSubview(awayCard.view)
+        awayCard.view.pinEdges(to: awayBox, horizontal: 16, vertical: 14)
+        awaySection = HubTheme.makeStack([awayTitleLabel, awayBox], orientation: .vertical, alignment: .width, spacing: 9)
+        bodyStack.addArrangedSubview(awaySection)
 
         // Devices section
         devicesSpinner.style = .spinning
@@ -260,6 +270,10 @@ final class HubViewController: NSViewController {
         unlockCard.onAllow = { [weak self] in self?.model.allowUnlockDevice(id: $0) }
         unlockCard.onRemove = { [weak self] in self?.model.removeUnlockDevice(id: $0) }
 
+        awayCard.stayAwake.onToggle = { [weak self] in self?.model.setAway(stayAwake: $0) }
+        awayCard.lockAfter.onToggle = { [weak self] in self?.model.setAway(lockAfter: $0) }
+        awayCard.mute.onToggle = { [weak self] in self?.model.setAway(mute: $0) }
+
         model.onChange = { [weak self] state in self?.render(state) }
 
         let langObs = NotificationCenter.default.addObserver(forName: AppLanguage.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -332,6 +346,11 @@ final class HubViewController: NSViewController {
         }
         unlockBox.isHidden = !permissionsReady
         unlockCard.update(state: state)
+
+        // Away section
+        awaySection.isHidden = !permissionsReady
+        awayTitleLabel.stringValue = AwayState.title
+        awayCard.update(state: state)
 
         // Devices section
         devicesTitleLabel.stringValue = lang.t("devices.title")
