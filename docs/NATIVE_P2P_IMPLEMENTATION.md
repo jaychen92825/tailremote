@@ -1169,8 +1169,10 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   no stall, and the Mac notices a viewer that is gone as it does with a still
   screen.
 - The Mac itself stays awake with its display on, as during any connection.
-- Not tried here: stopping and starting the real screen capture, and the time
-  to wake over the relay.
+- Tried with the installed app and a real computer over the relay: in the
+  background for about two minutes, the real screen capture stopped and came
+  back within about a second in the same connection. The app sent 255 kbit/s
+  before and at most 10 kbit/s while paused (with the measuring itself in it).
 
 ### 2.5.14: More on a computer
 
