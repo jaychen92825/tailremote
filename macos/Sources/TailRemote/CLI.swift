@@ -55,6 +55,11 @@ enum TailRemoteCLI {
             code = runDirect(args: rest)
         case "wake":
             code = runWake(args: rest)
+        // For the script that installs a new version (macos/install-touch.sh).
+        case UnlockHandover.giveCommand:
+            code = UnlockHandover.give(to: rest.first)
+        case UnlockHandover.takeCommand:
+            code = UnlockHandover.take()
         default:
             printHelp()
             code = 2

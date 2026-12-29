@@ -108,19 +108,41 @@ final class PlatformUnlock {
         (SettingsStore.readDictionary()[enabledKey] as? Bool) == true
     }
 
+    /// macOS is asking on the Mac whether this build may read the item.
+    private var asking = false
+
     /// allowPrompt: let macOS ask on the Mac whether this build may read the
-    /// item (after a rebuild); only on launch and when the screen unlocks,
-    /// never from a viewer's poll.
+    /// item (after an update that couldn't hand it over, see UnlockHandover);
+    /// only on launch and when the screen unlocks, never from a viewer's poll.
+    /// The answer can take hours when nobody is there, so nothing waits for
+    /// it: TailRemote goes online, and whoever connects can answer.
     func warmUp(allowPrompt: Bool = true) {
-        guard cachedPassword == nil, !Self.screenLocked, !LoginWindowHost.active else { return }
-        if passwordSaved {
-            cachedPassword = Self.readPassword(allowPrompt: allowPrompt)
-        } else if let saved = Self.readPassword(allowPrompt: allowPrompt) {
-            // Saved by an earlier build, before the flag existed.
-            cachedPassword = saved
-            try? SettingsStore.update { $0[Self.enabledKey] = true }
+        guard cachedPassword == nil, !asking, !Self.screenLocked, !LoginWindowHost.active else { return }
+        if let saved = Self.readPassword() { return keep(saved) }
+        guard allowPrompt, Self.keychainItemExists else { return }
+        asking = true
+        DispatchQueue.global(qos: .utility).async {
+            let saved = Self.readPassword(allowPrompt: true)
+            Task { @MainActor in
+                self.asking = false
+                // Saved again or forgotten while macOS was asking: that counts.
+                guard let saved, self.cachedPassword == nil else { return }
+                // Allow was clicked, not Always Allow: once is enough.
+                if Self.deleteKeychainItem() == errSecSuccess { _ = Self.addKeychainItem(saved) }
+                self.keep(saved)
+            }
         }
     }
+
+    private func keep(_ saved: String) {
+        guard Self.keychainItemExists else { return }
+        cachedPassword = saved
+        // Saved by an earlier build, before the flag existed.
+        if !passwordSaved { try? SettingsStore.update { $0[Self.enabledKey] = true } }
+    }
+
+    /// The saved password, without asking anybody.
+    private func savedPassword() -> String? { cachedPassword ?? (asking ? nil : Self.readPassword()) }
 
     /// Checks the password against this Mac account, saves it in the Keychain
     /// and turns the feature on.
@@ -134,21 +156,13 @@ final class PlatformUnlock {
         // Deleted and added, not changed: the new item belongs to this build,
         // so macOS doesn't ask whether it may use it.
         Self.deleteKeychainItem()
-        let item: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.keychainService,
-            kSecAttrAccount as String: Self.keychainAccount,
-        ]
-        var status = SecItemAdd(item.merging([
-            kSecAttrLabel as String: "TailRemote passkey unlock",
-            kSecValueData as String: Data(password.utf8),
-        ]) { $1 } as CFDictionary, nil)
+        var status = Self.addKeychainItem(password)
         if status == errSecDuplicateItem {
-            status = SecItemUpdate(item as CFDictionary, [kSecValueData as String: Data(password.utf8)] as CFDictionary)
+            status = SecItemUpdate(Self.keychainItem as CFDictionary, [kSecValueData as String: Data(password.utf8)] as CFDictionary)
         }
         guard status == errSecSuccess else {
             // The old one is gone too: don't say unlocking is on.
-            if SecItemCopyMatching(item as CFDictionary, nil) == errSecItemNotFound { forgetPassword() }
+            if !Self.keychainItemExists { forgetPassword() }
             throw PlatformError("The Mac couldn't save the password in its Keychain (\(status)).", status: 500)
         }
         cachedPassword = password
@@ -262,14 +276,14 @@ final class PlatformUnlock {
             throw error
         }
         if Self.screenLocked {
-            guard let password = cachedPassword ?? Self.readPassword() else {
+            guard let password = savedPassword() else {
                 throw PlatformError("The Mac can't read the saved password while locked. Unlock it once by typing, or save the password again; after that passkey unlock works.", status: 409)
             }
             cachedPassword = password
             await Self.typeAtLockScreen(password)
             return ["typed": true, "target": "lockScreen"]
         }
-        guard let password = cachedPassword ?? Self.readPassword() else {
+        guard let password = savedPassword() else {
             throw PlatformError("The Mac can't read the saved password. Save it again in the TailRemote window.", status: 409)
         }
         var found = PlatformAuthPrompt.find()
@@ -389,24 +403,46 @@ final class PlatformUnlock {
         try record.verifyPassword(password)
     }
 
-    static func deleteKeychainItem() {
-        let query: [String: Any] = [
+    nonisolated private static var keychainItem: [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: keychainService,
             kSecAttrAccount as String: keychainAccount,
         ]
-        SecItemDelete(query as CFDictionary)
+    }
+
+    /// Never asks: only reading the password itself does.
+    nonisolated static var keychainItemExists: Bool {
+        SecItemCopyMatching(keychainItem as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// SecItemDelete leaves an item that another build saved where it is
+    /// (errSecInvalidOwnerEdit); this deletes it, and doesn't ask either.
+    @discardableResult
+    nonisolated static func deleteKeychainItem() -> OSStatus {
+        var found: CFTypeRef?
+        let status = SecItemCopyMatching(keychainItem.merging([kSecReturnRef as String: true]) { $1 } as CFDictionary, &found)
+        guard status == errSecSuccess, let found, CFGetTypeID(found) == SecKeychainItemGetTypeID() else { return status }
+        return SecKeychainItemDelete(found as! SecKeychainItem)
+    }
+
+    /// The new item belongs to this build, which may then read it unasked.
+    nonisolated static func addKeychainItem(_ password: String) -> OSStatus {
+        SecItemAdd(keychainItem.merging([
+            kSecAttrLabel as String: "TailRemote passkey unlock",
+            kSecValueData as String: Data(password.utf8),
+        ]) { $1 } as CFDictionary, nil)
     }
 
     nonisolated static func readPassword(allowPrompt: Bool = false) -> String? {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
+        // kSecUseAuthenticationUIFail doesn't keep this Keychain from asking
+        // (measured on macOS 27.3); this does, for the whole program.
+        if !allowPrompt { SecKeychainSetUserInteractionAllowed(false) }
+        defer { if !allowPrompt { SecKeychainSetUserInteractionAllowed(true) } }
+        let query = keychainItem.merging([
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        if !allowPrompt { query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail }
+        ]) { $1 }
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
               let data = item as? Data, let password = String(data: data, encoding: .utf8), !password.isEmpty else { return nil }

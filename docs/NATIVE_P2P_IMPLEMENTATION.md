@@ -1153,6 +1153,27 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.22: updates that don't ask for the password
+
+- Report (Jay): every update asked for the login password on the Mac, so
+  another remote desktop app was needed to answer. The new version now gets the
+  saved unlock password from the old one; see "Updating without a password" in
+  DEVELOPMENT.md. When macOS does ask, TailRemote no longer waits for the answer
+  before it goes online.
+- `kSecUseAuthenticationUIFail` doesn't keep the login Keychain from asking, and
+  `SecItemDelete` leaves an item saved by another build where it is (both
+  measured on macOS 27.3). `SecKeychainSetUserInteractionAllowed` and
+  `SecKeychainItemDelete` do what is needed.
+- Tried with renamed copies of the release build and a made-up password: given
+  to the new version and back without a dialog, refused to a copy with another
+  signature and to a shell. The script was tried with stand-in apps: a normal
+  update, one from a version that can't hand over, a wrong signature, and new
+  versions that don't come up.
+- Seen with the release build: online within half a second while macOS was
+  still asking.
+- The first real one, from 2.5.22 to 2.5.23: no dialog, and the phone was back
+  after 14 s.
+
 ### 2.5.21: reachable at the login window
 
 - Report (Jay): after a restart the Mac couldn't be reached until somebody had
@@ -1456,7 +1477,8 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
 - Menu: switches with a check mark for P2P, the direct network and phone
   unlock, and Pair a Phone, which opens the window on the P2P page.
 - The remote page's steps name the new places (needs its own deploy).
-- `--ui-snapshot <folder>` (debug builds) draws the window in its states to
+- `--ui-snapshot <folder>` (debug builds only: a release build ignores it and
+  starts as a second TailRemote, with this Mac's Keychain entry) draws the window in its states to
   PNG files without showing it, and runs the checks of the P2P page.
 
 ### 2.5.8: buttons in your own order; two switches that work
