@@ -429,6 +429,19 @@ function startViewer() {
     }
   }
 
+  let loginNoted = false;
+  /** The Mac waits for its password. A picture that comes later may already be
+   *  the desktop's, with everything this page left out until then. */
+  async function atLoginWindow() {
+    if (!loginNoted) {
+      loginNoted = true;
+      transfer?.showToast(t('loginWindow.note'), 9000);
+      return;
+    }
+    const status = await api('/api/status').catch(() => null);
+    if (status && !status.loginWindow && host?.loginWindow) load();
+  }
+
   async function selectDisplay(next, push, generation = beginSelection(), matchViewer = true) {
     if (!isSelectionCurrent(generation)) return;
     if (next.isVirtual && matchViewer && !phoneViewer) {
@@ -607,6 +620,7 @@ function startViewer() {
       } else {
         scheduleHide();
       }
+      if (host?.loginWindow) atLoginWindow();
     },
     onDisplayChange: createDisplayConfigHandler,
     onSessionReady: applyViewerFps,

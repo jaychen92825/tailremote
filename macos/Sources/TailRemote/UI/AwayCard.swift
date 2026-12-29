@@ -1,7 +1,7 @@
 import AppKit
 
-// The card of the main window with the three switches for a Mac that is used
-// from somewhere else (see PlatformAway.swift).
+// The card of the main window with the switches for a Mac that is used from
+// somewhere else (see PlatformAway.swift and LoginWindowService.swift).
 
 struct AwayState: Equatable {
     var stayAwake = false
@@ -12,12 +12,17 @@ struct AwayState: Equatable {
     var mute = false
     /// The sound output in use has something to mute.
     var canMute = true
+    /// Reachable before anyone logs in; nil where the app can't do that.
+    var loginWindow: LoginWindowService.State?
+    /// It works over P2P only.
+    var p2p = true
 
     /// Titles, shared with the menu of the menu bar icon.
     @MainActor static var title: String { AppLanguage.tr("When You’re Away", "人不在电脑前时") }
     @MainActor static var stayAwakeTitle: String { AppLanguage.tr("Stay awake while plugged in", "插电时不睡眠") }
     @MainActor static var lockAfterTitle: String { AppLanguage.tr("Lock when remote use ends", "远程结束后锁屏") }
     @MainActor static var muteTitle: String { AppLanguage.tr("Mute this Mac during remote use", "远程时这台 Mac 静音") }
+    @MainActor static var loginWindowTitle: String { AppLanguage.tr("Connect at the login window", "登录界面也能连接") }
 }
 
 @MainActor
@@ -73,6 +78,8 @@ final class AwayCard: NSObject {
     let stayAwake = Row(symbol: "powerplug.fill")
     let lockAfter = Row(symbol: "lock.fill")
     let mute = Row(symbol: "speaker.slash.fill")
+    let loginWindow = Row(symbol: "person.crop.circle.fill")
+    private let loginWindowDivider = HubTheme.makeDivider(alpha: 0.45, leadingInset: 38)
     private var rendered: AwayState?
     private var renderedLanguage: String?
 
@@ -80,7 +87,8 @@ final class AwayCard: NSObject {
         super.init()
         view.translatesAutoresizingMaskIntoConstraints = false
         let root = HubTheme.makeStack(
-            [stayAwake.view, HubTheme.makeDivider(alpha: 0.45, leadingInset: 38), lockAfter.view,
+            [stayAwake.view, loginWindowDivider, loginWindow.view,
+             HubTheme.makeDivider(alpha: 0.45, leadingInset: 38), lockAfter.view,
              HubTheme.makeDivider(alpha: 0.45, leadingInset: 38), mute.view],
             orientation: .vertical, alignment: .width, spacing: 10
         )
@@ -101,6 +109,21 @@ final class AwayCard: NSObject {
                 : AppLanguage.tr("Your phone can always connect. The screen still turns off.", "手机随时能连上，屏幕照常熄灭"),
             help: AppLanguage.tr("Closing the lid still puts this Mac to sleep.", "合上盖子，Mac 仍然会睡眠。"),
             on: away.stayAwake
+        )
+        loginWindow.view.isHidden = away.loginWindow == nil
+        loginWindowDivider.isHidden = away.loginWindow == nil
+        let on = away.loginWindow != nil && away.loginWindow != .off
+        loginWindow.update(
+            title: AwayState.loginWindowTitle,
+            detail: away.loginWindow == .outdated
+                ? AppLanguage.tr("Changed in this version. Turn it off and on again to update it.", "这个版本有改动，关掉再打开一次就会更新")
+                : on && !away.p2p
+                ? AppLanguage.tr("Needs P2P Access, which is off", "要先打开「P2P 连接」才能用")
+                : AppLanguage.tr("After a restart, before anyone has logged in to the desktop", "重启后还没登录桌面时，也能从手机连上"),
+            warning: away.loginWindow == .outdated || on && !away.p2p,
+            help: AppLanguage.tr("Turning it on asks for this Mac’s administrator password. With FileVault on, the disk password still comes first, typed at the Mac or over SSH.",
+                                 "打开时要输一次这台 Mac 的管理员密码。开着 FileVault 时，仍要先在 Mac 上或用 SSH 输入磁盘密码。"),
+            on: on
         )
         let noKey = away.lockAfter && !away.canUnlock
         lockAfter.update(

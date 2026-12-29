@@ -298,6 +298,10 @@ final class HostController {
             || mainDisplay.switchedTo != nil || !windows.placements.isEmpty
     }
 
+    /// Serves the login window, where there is nothing to arrange or put back
+    /// (see LoginWindowHost).
+    var atLoginWindow = false
+
     /// Set once TailRemote is quitting: a viewer that reconnects by itself
     /// must not switch the displays again while they are put back.
     private(set) var quitting = false

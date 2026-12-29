@@ -142,7 +142,7 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
             // Marked, so the Mac's cover can tell a remote viewer's input
             // (from this app or its input daemon) from the Mac's own keyboard.
             event.setIntegerValueField(.eventSourceUserData, value: PlatformInputSession.remoteInputMarker)
-            event.post(tap: .cghidEventTap)
+            if LoginWindowHost.active { LoginWindowInput.post(event) } else { event.post(tap: .cghidEventTap) }
         }
         super.init()
         Self.primeKeyboardLayoutSnapshot()
@@ -752,7 +752,8 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         .maskSecondaryFn,
     ]
     private static let keyClassificationFlags: [CGKeyCode: CGEventFlags] = {
-        let source = CGEventSource(stateID: .privateState)
+        // Making a source hangs at the login window (LoginWindowInput).
+        let source = LoginWindowHost.active ? nil : CGEventSource(stateID: .privateState)
         var map: [CGKeyCode: CGEventFlags] = [:]
         for key in keyCodes.values where !modifierKeys.contains(key) && map[key] == nil {
             if let flags = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true)?

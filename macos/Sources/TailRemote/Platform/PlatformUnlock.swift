@@ -112,7 +112,7 @@ final class PlatformUnlock {
     /// item (after a rebuild); only on launch and when the screen unlocks,
     /// never from a viewer's poll.
     func warmUp(allowPrompt: Bool = true) {
-        guard cachedPassword == nil, !Self.screenLocked else { return }
+        guard cachedPassword == nil, !Self.screenLocked, !LoginWindowHost.active else { return }
         if passwordSaved {
             cachedPassword = Self.readPassword(allowPrompt: allowPrompt)
         } else if let saved = Self.readPassword(allowPrompt: allowPrompt) {

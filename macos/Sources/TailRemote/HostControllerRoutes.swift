@@ -84,6 +84,10 @@ extension HostController {
             if !wakeable.isEmpty { status["wakeablePeers"] = wakeable }
         }
         if let error = media.lastSessionError { status["lastSessionError"] = error }
+        if atLoginWindow {
+            status["loginWindow"] = true
+            status["virtualDisplays"] = false
+        }
         return status
     }
 
@@ -270,7 +274,7 @@ extension HostController {
     /// connection still waits for its grace periods instead.
     func disconnectViewer(sessionID: String) async -> [String: Any] {
         media.close(sessionID: sessionID, as: .finished)
-        guard media.sessionCount == 0 else {
+        guard media.sessionCount == 0, !atLoginWindow else {
             return ["restored": false, "viewers": media.sessionCount]
         }
         let windowsRestored = await giveMacBack()

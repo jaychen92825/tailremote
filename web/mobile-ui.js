@@ -216,7 +216,7 @@ export function installMobileUI({
       button.title = name;
     }
     if (dockApps) {
-      const show = getHost()?.platform === 'macos';
+      const show = getHost()?.platform === 'macos' && !getHost().loginWindow;
       setClass(dockApps, 'dock-solo', !mouseOn);
       setDockHidden(dockApps, kbOpen);
       dockApps.hidden = !show;

@@ -28,7 +28,7 @@ private func savedSwitch(_ key: String) -> Bool {
 /// to sleep.
 @MainActor
 final class PlatformStayAwake {
-    static let settingKey = "stayAwakeOnPower"
+    nonisolated static let settingKey = "stayAwakeOnPower"
 
     struct System {
         var onPower: @MainActor () -> Bool = { PlatformStayAwake.isOnPower() }

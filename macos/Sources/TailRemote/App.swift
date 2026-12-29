@@ -9,6 +9,9 @@ enum TailRemoteApp {
         if CommandLine.arguments.contains("--daemon") {
             PrivilegedInputDaemon.run()
         }
+        if let at = CommandLine.arguments.firstIndex(of: LoginWindowHost.flag) {
+            LoginWindowHost.run(home: CommandLine.arguments.dropFirst(at + 1).first)
+        }
         if TailRemoteCLI.shouldHandle(CommandLine.arguments) {
             TailRemoteCLI.run(CommandLine.arguments)
         }
@@ -553,6 +556,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let away = NSMenuItem(title: AwayState.title, action: nil, keyEquivalent: "")
         let awayMenu = NSMenu()
         awayMenu.addItem(makeSwitchItem(AwayState.stayAwakeTitle, on: host.stayAwake.enabled, action: #selector(toggleStayAwake)))
+        if LoginWindowService.available {
+            awayMenu.addItem(makeSwitchItem(AwayState.loginWindowTitle, on: LoginWindowService.state != .off, action: #selector(toggleLoginWindow)))
+        }
         awayMenu.addItem(makeSwitchItem(AwayState.lockAfterTitle, on: host.lockAfter.enabled, action: #selector(toggleLockAfter)))
         awayMenu.addItem(makeSwitchItem(AwayState.muteTitle, on: host.hostMute.enabled, action: #selector(toggleHostMute)))
         away.submenu = awayMenu
@@ -568,6 +574,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleStayAwake() { host.setAway(stayAwake: !host.stayAwake.enabled) }
     @objc private func toggleLockAfter() { host.setAway(lockAfter: !host.lockAfter.enabled) }
     @objc private func toggleHostMute() { host.setAway(mute: !host.hostMute.enabled) }
+
+    @objc private func toggleLoginWindow() { switchLoginWindow(LoginWindowService.state == .off) }
+
+    private var switchingLoginWindow = false
+
+    /// Shows macOS's password dialog; cancelling it leaves everything as it is.
+    private func switchLoginWindow(_ on: Bool) {
+        guard !switchingLoginWindow else { return }
+        switchingLoginWindow = true
+        Task {
+            do {
+                if on { try await LoginWindowService.install() } else { try await LoginWindowService.remove() }
+            } catch let error as PlatformError where error.errorDescription == AdminCommand.cancelled.errorDescription {
+            } catch {
+                NonModalAlert.presentError(
+                    tag: "login-window-error",
+                    title: Self.tr("Couldn’t change “Connect at the login window”", "没能更改「登录界面也能连接」"),
+                    summary: Self.tr("Nothing was changed for the desktop. Try again, or restart TailRemote first if it was just updated.",
+                                     "桌面上的连接不受影响。请再试一次；如果刚更新过 TailRemote，先重新打开它。"),
+                    context: "LoginWindowService", rawError: error.localizedDescription, status: "on=\(on)"
+                )
+            }
+            switchingLoginWindow = false
+            hubModel?.refreshAway()
+        }
+    }
 
     @objc private func togglePhoneUnlock() { askToSwitchPhoneUnlock(!host.unlock.passwordSaved) }
 
@@ -1353,6 +1385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
             model.connectingPeerIDs = openingPeerIDs
             model.askToSwitchPhoneUnlock = { [weak self] in self?.askToSwitchPhoneUnlock($0) }
+            model.askToSwitchLoginWindow = { [weak self] in self?.switchLoginWindow($0) }
             model.askToRemoveUnlockDevice = { [weak self] in self?.askToRemoveUnlockDevice($0) }
             if let remote { model.p2pHooks = makeP2PHooks(remote) }
             hubModel = model

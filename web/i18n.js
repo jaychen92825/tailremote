@@ -111,6 +111,8 @@ const EN_DICT = {
   "apps.quitPending": "Waiting on the Mac",
   "pip.playing": "The Mac is showing in the mini window.",
   "pip.back": "Back to full screen",
+  "loginWindow.note": "This Mac is at its login window. Type the password to log in: the connection drops for a moment, then comes back by itself.",
+  "loginWindow.refused": "Available once you’re logged in to the Mac.",
   "sleep.title": "Picture paused, still connected",
   "sleep.hint": "Move the mouse or press any key to go on.",
   "sleep.hintTouch": "Tap the screen to go on.",
@@ -450,6 +452,8 @@ const EN_DICT = {
 // built-in fallback so the mode selector is localized even with a cached pack.
 const TOUCH_MODE_DICT = {
   'zh-Hans': {
+    'loginWindow.note': '这台 Mac 停在登录界面。输入密码登录后，连接会断开一下，然后自动连上。',
+    'loginWindow.refused': '登录这台 Mac 之后才能用。',
     'key.up': '上方向键',
     'key.down': '下方向键',
     'key.left': '左方向键',
@@ -571,6 +575,8 @@ const TOUCH_MODE_DICT = {
     'apps.needsAccess': '请在 Mac 上为 TailRemote 打开辅助功能权限，才能移动窗口。',
   },
   'zh-Hant': {
+    'loginWindow.note': '這台 Mac 停在登入畫面。輸入密碼登入後，連線會中斷一下，然後自動連上。',
+    'loginWindow.refused': '登入這台 Mac 之後才能使用。',
     'key.up': '上方向鍵',
     'key.down': '下方向鍵',
     'key.left': '左方向鍵',
@@ -1094,6 +1100,7 @@ export function localizeError(raw, code, status) {
   if (code === 'reverse-control') {
     return t('error.reverseControl');
   }
+  if (code === 'login-window') return t('loginWindow.refused');
   if (code === 'session-locked') {
     return t('conn.sessionLocked');
   }

@@ -68,9 +68,11 @@ enum UITestHarness {
             .init(name: "p2p-phones", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link), unlock: .init(on: true, devices: devices)),
             .init(name: "p2p-others", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link), others: true, lan: true),
             .init(name: "away-on", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link), unlock: .init(on: true, devices: [devices[0]]),
-                  away: .init(stayAwake: true, lockAfter: true, canUnlock: true, mute: true)),
+                  away: .init(stayAwake: true, lockAfter: true, canUnlock: true, mute: true, loginWindow: .on)),
             .init(name: "away-warnings", p2p: .init(available: true, link: .online, phones: phones, pairingLink: link),
-                  away: .init(stayAwake: true, onPower: false, lockAfter: true, mute: true, canMute: false)),
+                  away: .init(stayAwake: true, onPower: false, lockAfter: true, mute: true, canMute: false, loginWindow: .outdated)),
+            .init(name: "away-login-window-off", away: .init(loginWindow: .off)),
+            .init(name: "away-login-window-no-p2p", away: .init(loginWindow: .on, p2p: false)),
             .init(name: "p2p-offline", p2p: .init(available: true, link: .waiting(error: "timeout"), phones: phones), unlock: .init(on: true, devices: [devices[0]])),
         ]
         for (code, dark) in [("zh-Hans", false), ("en", true)] {

@@ -1153,6 +1153,27 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.21: reachable at the login window
+
+- Report (Jay): after a restart the Mac couldn't be reached until somebody had
+  logged in to the desktop; another remote desktop app could be. Now there is a
+  switch for it, Connect at the login window, off by default. See there in
+  DEVELOPMENT.md. The disk password (FileVault) still comes first, at the Mac
+  or over SSH: before that no installed program runs, theirs neither.
+- Measured at the real login window with a small test program run as root
+  (macOS 27.3): the screen can be captured, hardware encoding works, and
+  `IOHIDPostEvent` moves the pointer and types into the password field.
+  `CGEvent.post` hangs there. Clicks, double clicks, dragging, capitals and
+  scrolling that way were checked on the desktop only.
+- The service itself was tried on the desktop, as the user, with a local
+  signaling server and Chrome: picture after about 1 s, everything outside
+  `LoginWindowHost.allows` refused, gone when P2P is turned off or macOS ends
+  it. Twice in ten runs macOS started its video encoder service more than a
+  minute late, for two processes at once, and the picture waited for it; the
+  cause isn't known.
+- Not tried yet: the installed service after a real restart, the way over the
+  internet from there, and the change to the desktop after the login.
+
 ### 2.5.20: a new connection before the old one is gone
 
 - Report (Jay): the remote desktop on a computer kept dropping and coming

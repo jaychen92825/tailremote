@@ -273,6 +273,7 @@ final class HubViewController: NSViewController {
         awayCard.stayAwake.onToggle = { [weak self] in self?.model.setAway(stayAwake: $0) }
         awayCard.lockAfter.onToggle = { [weak self] in self?.model.setAway(lockAfter: $0) }
         awayCard.mute.onToggle = { [weak self] in self?.model.setAway(mute: $0) }
+        awayCard.loginWindow.onToggle = { [weak self] in self?.model.askToSwitchLoginWindow?($0) }
 
         model.onChange = { [weak self] state in self?.render(state) }
 

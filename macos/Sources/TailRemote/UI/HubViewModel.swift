@@ -444,6 +444,7 @@ final class HubViewModel {
     func setP2PEnabled(_ enabled: Bool) {
         p2pHooks?.setEnabled(enabled)
         refreshP2P()
+        refreshAway()
         // Its card may have just moved to the other ways: keep it in sight.
         reveal(.p2p)
     }
@@ -484,7 +485,8 @@ final class HubViewModel {
         away = AwayState(
             stayAwake: host.stayAwake.enabled, onPower: host.stayAwake.onPower,
             lockAfter: host.lockAfter.enabled, canUnlock: host.canUnlockFromAfar,
-            mute: host.hostMute.enabled, canMute: host.hostMute.canMute
+            mute: host.hostMute.enabled, canMute: host.hostMute.canMute,
+            loginWindow: LoginWindowService.available ? LoginWindowService.state : nil, p2p: RemoteSettings.enabled
         )
     }
 
@@ -493,6 +495,9 @@ final class HubViewModel {
         host.setAway(stayAwake: stayAwake, lockAfter: lockAfter, mute: mute)
         refreshAway()
     }
+
+    /// Asks for the administrator password first (set by the app).
+    var askToSwitchLoginWindow: (@MainActor (Bool) -> Void)?
 
     func allowUnlockDevice(id: String) {
         host.unlock.approveDevice(id: id)

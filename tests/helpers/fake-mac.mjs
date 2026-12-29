@@ -108,7 +108,7 @@ export async function startMac(platform, status = {}, files = null) {
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return { server, posts, url: `http://127.0.0.1:${server.address().port}/` };
+  return { server, posts, answers, url: `http://127.0.0.1:${server.address().port}/` };
 }
 
 export async function openViewer(cdp, url, before = '', ready = `window.peer?.connectionState === 'connected' && document.getElementById('screen')?.videoWidth > 0 &&
