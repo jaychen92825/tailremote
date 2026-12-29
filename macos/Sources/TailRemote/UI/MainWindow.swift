@@ -274,6 +274,9 @@ final class HubViewController: NSViewController {
         awayCard.lockAfter.onToggle = { [weak self] in self?.model.setAway(lockAfter: $0) }
         awayCard.mute.onToggle = { [weak self] in self?.model.setAway(mute: $0) }
         awayCard.loginWindow.onToggle = { [weak self] in self?.model.askToSwitchLoginWindow?($0) }
+        awayCard.diskUnlock.onToggle = { _ in
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Sharing-Settings.extension?Services_RemoteLogin")!)
+        }
 
         model.onChange = { [weak self] state in self?.render(state) }
 

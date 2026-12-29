@@ -111,7 +111,9 @@ export function installComputerMore({ input, getHost, openApps, closePanel, rest
     e.stopPropagation(); // the menu stays: it is where buttons come from
     setArranging(true);
   };
-  setup.append(edit, arrange);
+  const disk = $('diskButton');
+  disk.setAttribute('role', 'menuitem');
+  setup.append(edit, arrange, disk);
   const done = document.createElement('button');
   done.id = 'arrangeDone';
   done.type = 'button';

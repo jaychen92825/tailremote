@@ -486,8 +486,22 @@ final class HubViewModel {
             stayAwake: host.stayAwake.enabled, onPower: host.stayAwake.onPower,
             lockAfter: host.lockAfter.enabled, canUnlock: host.canUnlockFromAfar,
             mute: host.hostMute.enabled, canMute: host.hostMute.canMute,
-            loginWindow: LoginWindowService.available ? LoginWindowService.state : nil, p2p: RemoteSettings.enabled
+            loginWindow: LoginWindowService.available ? LoginWindowService.state : nil, p2p: RemoteSettings.enabled,
+            diskUnlock: away.diskUnlock
         )
+        refreshDiskUnlock()
+    }
+
+    private var diskUnlockAsked = ContinuousClock.now - .seconds(60)
+
+    /// macOS's own programs answer this, so not on every refresh.
+    private func refreshDiskUnlock() {
+        guard AppIdentity.isTouchExperiment, diskUnlockAsked.duration(to: .now) > .seconds(3) else { return }
+        diskUnlockAsked = .now
+        Task { [weak self] in
+            let now = await DiskUnlock.offMain { DiskUnlock.readiness() }
+            self?.away.diskUnlock = now == .noFileVault ? nil : now == .ready
+        }
     }
 
     /// nil leaves a switch as it is.

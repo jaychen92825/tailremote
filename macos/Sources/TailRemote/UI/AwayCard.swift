@@ -16,6 +16,9 @@ struct AwayState: Equatable {
     var loginWindow: LoginWindowService.State?
     /// It works over P2P only.
     var p2p = true
+    /// Another Mac can enter the disk password after a restart; nil where
+    /// there is none to enter.
+    var diskUnlock: Bool?
 
     /// Titles, shared with the menu of the menu bar icon.
     @MainActor static var title: String { AppLanguage.tr("When You’re Away", "人不在电脑前时") }
@@ -23,6 +26,7 @@ struct AwayState: Equatable {
     @MainActor static var lockAfterTitle: String { AppLanguage.tr("Lock when remote use ends", "远程结束后锁屏") }
     @MainActor static var muteTitle: String { AppLanguage.tr("Mute this Mac during remote use", "远程时这台 Mac 静音") }
     @MainActor static var loginWindowTitle: String { AppLanguage.tr("Connect at the login window", "登录界面也能连接") }
+    @MainActor static var diskUnlockTitle: String { AppLanguage.tr("Unlock the disk from another Mac", "用另一台 Mac 解锁硬盘") }
 }
 
 @MainActor
@@ -80,6 +84,8 @@ final class AwayCard: NSObject {
     let mute = Row(symbol: "speaker.slash.fill")
     let loginWindow = Row(symbol: "person.crop.circle.fill")
     private let loginWindowDivider = HubTheme.makeDivider(alpha: 0.45, leadingInset: 38)
+    let diskUnlock = Row(symbol: "internaldrive.fill")
+    private let diskUnlockDivider = HubTheme.makeDivider(alpha: 0.45, leadingInset: 38)
     private var rendered: AwayState?
     private var renderedLanguage: String?
 
@@ -87,7 +93,7 @@ final class AwayCard: NSObject {
         super.init()
         view.translatesAutoresizingMaskIntoConstraints = false
         let root = HubTheme.makeStack(
-            [stayAwake.view, loginWindowDivider, loginWindow.view,
+            [stayAwake.view, loginWindowDivider, loginWindow.view, diskUnlockDivider, diskUnlock.view,
              HubTheme.makeDivider(alpha: 0.45, leadingInset: 38), lockAfter.view,
              HubTheme.makeDivider(alpha: 0.45, leadingInset: 38), mute.view],
             orientation: .vertical, alignment: .width, spacing: 10
@@ -124,6 +130,18 @@ final class AwayCard: NSObject {
             help: AppLanguage.tr("Turning it on asks for this Mac’s administrator password. With FileVault on, the disk password still comes first, typed at the Mac or over SSH.",
                                  "打开时要输一次这台 Mac 的管理员密码。开着 FileVault 时，仍要先在 Mac 上或用 SSH 输入磁盘密码。"),
             on: on
+        )
+        diskUnlock.view.isHidden = away.diskUnlock == nil
+        diskUnlockDivider.isHidden = away.diskUnlock == nil
+        // The switch is Remote Login's, which only System Settings can turn.
+        diskUnlock.update(
+            title: AwayState.diskUnlockTitle,
+            detail: away.diskUnlock == true
+                ? AppLanguage.tr("After a restart, connect your phone to another Mac at home and type the password there", "重启后停在硬盘密码时，手机连家里另一台 Mac 就能输入")
+                : AppLanguage.tr("Needs Remote Login. This switch opens it in System Settings.", "要先打开系统的「远程登录」，点开关会打开那一页"),
+            help: AppLanguage.tr("Connect the phone to this Mac once first, so that it knows it. Both Macs need TailRemote and the same network. The password isn’t saved.",
+                                 "手机要先连过这台 Mac 一次，才认得它。两台 Mac 都要装 TailRemote，并在同一个网络里。密码不会保存。"),
+            on: away.diskUnlock == true
         )
         let noKey = away.lockAfter && !away.canUnlock
         lockAfter.update(

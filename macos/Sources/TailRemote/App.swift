@@ -6,6 +6,7 @@ import Network
 @MainActor
 enum TailRemoteApp {
     static func main() {
+        DiskUnlock.answerIfAsked()
         if CommandLine.arguments.contains("--daemon") {
             PrivilegedInputDaemon.run()
         }

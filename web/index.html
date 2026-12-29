@@ -47,6 +47,7 @@
     <link rel="modulepreload" href="/app-manager.js" />
     <link rel="modulepreload" href="/wake-lock.js" />
     <link rel="modulepreload" href="/unlock.js" />
+    <link rel="modulepreload" href="/disk-unlock.js" />
     <link rel="modulepreload" href="/pwa-viewport.js" />
     <link rel="modulepreload" href="/back-guard.js" />
     <link rel="modulepreload" href="/clipboard-data.js" />
@@ -344,6 +345,12 @@
             <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0" />
           </svg>
           <span class="btnLabel" data-i18n="unlock.setupButton">Set up unlock</span>
+        </button>
+        <button id="diskButton" type="button" hidden aria-label="Unlock another Mac's disk" data-i18n-aria="disk.button" title="Unlock another Mac's disk" data-i18n-title="disk.button">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3.5 3h9l1.75 6.5v2A1.5 1.5 0 0 1 12.75 13h-9.5a1.5 1.5 0 0 1-1.5-1.5v-2L3.5 3ZM1.75 9.5h12.5M11 11.25h.75" />
+          </svg>
+          <span class="btnLabel" data-i18n="disk.button">Unlock another Mac's disk</span>
         </button>
         <button id="widenButton" class="touch-only" type="button" hidden aria-label="Widen for this app" data-i18n-aria="widen.button" title="More room for the app in front, until you switch to another one" data-i18n-title="widen.title">
           <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

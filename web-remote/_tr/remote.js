@@ -87,7 +87,8 @@ function signalFailureText(e) {
 }
 
 /** The phone and the Mac couldn't meet at the signaling server: another way in may still work. */
-const signalError = (e) => Object.assign(new Error(signalFailureText(e)), { signaling: true });
+const signalError = (e) => Object.assign(new Error(signalFailureText(e)),
+  { signaling: true, offline: e.message === 'mac-offline' || e.serverCode === 'offline' });
 
 /** Opens and authenticates signaling, with each step in the log. */
 async function joinMac(macId, key, log) {

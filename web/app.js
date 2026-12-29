@@ -17,6 +17,7 @@ import { $, initOverlay } from './overlay.js';
 import { initSession } from './session.js';
 import { createPictureSleep, createSleepNote } from './picture-sleep.js';
 import { createWakeLock } from './wake-lock.js';
+import { installDiskUnlock } from './disk-unlock.js';
 import { installUnlock } from './unlock.js';
 import { installPwaViewport } from './pwa-viewport.js';
 import { createRemoteMic } from './mic.js';
@@ -429,6 +430,7 @@ function startViewer() {
     }
   }
 
+  let diskUnlock = null;
   let loginNoted = false;
   /** The Mac waits for its password. A picture that comes later may already be
    *  the desktop's, with everything this page left out until then. */
@@ -621,6 +623,15 @@ function startViewer() {
         scheduleHide();
       }
       if (host?.loginWindow) atLoginWindow();
+      else {
+        diskUnlock ??= installDiskUnlock({
+          button: $('diskButton'),
+          viewer: $('viewer'),
+          getHost,
+          restoreFocus: () => restoreStageFocus(),
+        });
+        diskUnlock.connected();
+      }
     },
     onDisplayChange: createDisplayConfigHandler,
     onSessionReady: applyViewerFps,

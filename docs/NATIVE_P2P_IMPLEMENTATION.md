@@ -1153,6 +1153,25 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.23: another Mac at home enters the disk password
+
+- Report (Jay): after a restart only an SSH login from the other Mac at home
+  got this one past its disk password; could the two do that for each other?
+  Now the phone, connected to one, can unlock the other. The password is typed
+  each time and kept nowhere. See Unlocking the disk from another Mac in
+  DEVELOPMENT.md. The remote page needs its own deploy for its button.
+- Tried against macOS's own sshd, run by the test with keys of its own: the
+  words shown before unlocking, a running Mac, another machine at the address
+  (no password sent), a wrong password (sent once), another address. Tried
+  through the real routes against this Mac's Remote Login: running, and not
+  recognized with another key.
+- Not tried yet: a real restart. That macOS shows the same host key and those
+  words before the disk is unlocked is taken from its manual and
+  `sshd-keygen-wrapper`. If the key were another one, nothing is sent and the
+  page says so.
+- In one of the remote page's tests the Mac's Tailscale address could be
+  missing after pairing again, when the computer was busy; it now waits.
+
 ### 2.5.22: updates that don't ask for the password
 
 - Report (Jay): every update asked for the login password on the Mac, so

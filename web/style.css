@@ -1987,6 +1987,50 @@ body.dock-arrange #dockBar .dock-picked {
   font-size: 14px;
 }
 .unlockSheetRow button.primary { background: #0a84ff; border-color: #0a84ff; }
+.unlockSheet [hidden] { display: none; }
+.unlockSheetList { display: flex; flex-direction: column; gap: 6px; }
+.unlockSheetList:empty { display: none; }
+.unlockSheetList button {
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 15px;
+  text-align: start;
+}
+#diskNote {
+  position: absolute;
+  z-index: 12;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 14px;
+  background: #1c1c20;
+  color: #fff;
+  font-size: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+/* Below the toolbar of a computer. */
+body:not(.touch-mode) #diskNote { top: 64px; }
+#diskNote span { flex: 1; }
+#diskNote button {
+  flex: none;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 14px;
+}
+#diskNote button.primary { background: #0a84ff; }
 
 #unlockOverlay {
   position: absolute;

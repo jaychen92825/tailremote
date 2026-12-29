@@ -197,6 +197,39 @@ test('direct first, then Tailscale, then the relay, then the Tailscale page', { 
       await leave();
     });
 
+    await t.test('a Mac that isn\'t there may wait for its disk password: another one can enter it', async () => {
+      const failed = async () => {
+        await page.evaluate(`[...document.querySelectorAll('.macRow')].find((b) => b.querySelector('strong').textContent === 'Attic').click()`);
+        await page.wait(`/isn't online/.test(document.getElementById('status').textContent)`);
+      };
+      await page.evaluate(`import('/_tr/store.js').then(async ({ store }) => {
+        const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+        const { b64url } = await import('/_tr/crypto.js');
+        const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+        mac.attic = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', raw))).slice(0, 22);
+        await store.putMac({ macId: mac.attic, pub: b64url(raw), name: 'Attic', paired: Date.now() });
+      })`);
+      await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { origin: location.origin, source: document.getElementById('viewer').contentWindow, data: { type: 'tr-disconnect' } }))`);
+      await page.wait(`document.querySelectorAll('.macRow').length === 2`);
+      // Not known to have one: nothing is offered.
+      await failed();
+      assert.notEqual(await page.evaluate(label('secondary')), 'Unlock its disk');
+      await page.evaluate(press('back'));
+      await page.wait(`document.querySelectorAll('.macRow').length === 2 && !document.getElementById('macs').hidden`);
+      await page.evaluate(`localStorage.setItem('tailremote.diskCards', JSON.stringify({ [mac.attic]: { name: 'Attic' } }))`);
+      await failed();
+      assert.equal(await page.evaluate(label('secondary')), 'Unlock its disk');
+      assert.match(await page.evaluate(`document.getElementById('status').textContent`), /Another Mac at home can enter it/);
+      await shot('phone-disk');
+      await page.evaluate(press('secondary'));
+      await page.wait(connected);
+      // The viewer reads this with its first picture.
+      assert.equal(await page.evaluate(`document.getElementById('viewer').contentWindow.sessionStorage.getItem('tailremote.diskUnlockFor') === mac.attic`), true);
+      await page.evaluate(`sessionStorage.removeItem('tailremote.diskUnlockFor')`);
+      await page.evaluate(`import('/_tr/store.js').then(({ store }) => store.removeMac(mac.attic))`);
+      await leave();
+    });
+
     await t.test('nothing works, the relay neither: it says so', async () => {
       await page.evaluate(`mac.direct = false; mac.relay = [{ ...${JSON.stringify(turn.servers[0])}, credential: 'wrong' }]`);
       await page.evaluate(press('primary'));
@@ -235,6 +268,8 @@ test('direct first, then Tailscale, then the relay, then the Tailscale page', { 
       assert.equal(await page.evaluate('mac.pairings'), 1);
       await page.evaluate(press('primary'));
       await page.wait(connected);
+      // Pairing starts anew; the address is asked for again once connected.
+      await page.wait(`mac.stored().then((m) => Boolean(m.tailscale))`);
       await leave();
       await page.evaluate('mac.paired = false');
       await openLink(-60);

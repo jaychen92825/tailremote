@@ -16,6 +16,8 @@ let diag = new DiagLog((d) => d.render($('diag')));
 // across the internet). Not after the Disconnect button, and not for errors
 // that a retry can't fix (no longer paired, an answer not signed by the Mac).
 const RETRY_WAITS_MS = [1000, 2000, 4000, 8000, 15000, 30000, 30000, 30000];
+// About a quarter of a minute.
+const DISK_AFTER_TRIES = 4;
 let auto = null; // { mac, attempt, timer }
 let lastPath = ''; // the kind of path the last connection used
 // Where a direct path most likely isn't there, or the old connection has just
@@ -45,8 +47,11 @@ function scheduleReconnect(mac, error = null) {
       return;
     }
     stopAuto();
-    showFailure(mac, tr('Check the network on this device and that the Mac is awake.', '请检查这台设备的网络，并确认 Mac 没有睡眠。'),
-      { title: tr(`${mac.name} can't be reached`, `连不上 ${mac.name}`), error });
+    diskInstead(mac, error).then((disk) => {
+      if (starting || live || auto) return;
+      showFailure(mac, tr('Check the network on this device and that the Mac is awake.', '请检查这台设备的网络，并确认 Mac 没有睡眠。'),
+        { title: tr(`${mac.name} can't be reached`, `连不上 ${mac.name}`), error, disk });
+    });
     return;
   }
   auto.attempt += 1;
@@ -55,13 +60,21 @@ function scheduleReconnect(mac, error = null) {
   const next = seconds > 2
     ? tr(`Trying ${mac.name} again in ${seconds} seconds.`, `${seconds} 秒后再次连接 ${mac.name}。`)
     : tr(`Reconnecting to ${mac.name}…`, `正在重新连接 ${mac.name}…`);
-  show({
+  const stop = () => { stopAuto(); render(); };
+  const screen = (disk = null) => show({
     face: 'stuck',
     title: tr('Connection lost', '连接断开了'),
-    text: other ? next + ' ' + other.hint : next,
+    text: [next, disk?.hint, other?.hint].filter(Boolean).join(' '),
     primary: other || { label: tr('Reconnect now', '立即重连'), run: reconnectNow },
-    secondary: { label: tr('Stop', '停止'), run: () => { stopAuto(); render(); } },
+    secondary: disk || { label: tr('Stop', '停止'), run: stop },
+    back: disk ? stop : null,
   });
+  screen();
+  // Away for longer than a moment: it may have been restarted.
+  if (auto.attempt > DISK_AFTER_TRIES) {
+    const timer = auto;
+    diskInstead(mac, error).then((disk) => { if (disk && auto === timer && auto.timer) screen(disk); });
+  }
   auto.timer = setTimeout(() => {
     if (!auto) return;
     auto.timer = 0;
@@ -119,17 +132,50 @@ function tailscaleInstead(mac, error) {
   };
 }
 
+// The viewer keeps these for the Macs it was connected to (web/disk-unlock.js).
+const DISK_CARDS = 'tailremote.diskCards';
+const DISK_WANTED = 'tailremote.diskUnlockFor';
+function diskCards() {
+  try { return JSON.parse(localStorage.getItem(DISK_CARDS)) || {}; } catch { return {}; }
+}
+
+/**
+ * The Mac isn't there, and may be waiting for its disk password after a
+ * restart: another paired Mac at home can pass that on. Null when it can't help.
+ */
+async function diskInstead(mac, error) {
+  if (!error?.offline || !diskCards()[mac.macId]) return null;
+  const helpers = (await store.listMacs().catch(() => [])).filter((m) => m.macId !== mac.macId && !m.needsRepair);
+  if (!helpers.length) return null;
+  const ask = (helper) => {
+    closeSheet();
+    try { sessionStorage.setItem(DISK_WANTED, mac.macId); } catch {}
+    start(helper);
+  };
+  return {
+    label: tr('Unlock its disk', '解锁它的硬盘'),
+    hint: tr('If it was just restarted, it may be waiting for its disk password. Another Mac at home can enter it.',
+      '如果它刚重启过，可能停在硬盘密码，可以让家里另一台 Mac 帮忙输入。'),
+    run: () => {
+      stopAuto();
+      if (helpers.length === 1) { ask(helpers[0]); return; }
+      openSheet(tr('Which Mac is at home with it?', '哪台 Mac 和它在同一个网络？'),
+        ...helpers.map((m) => menuItem(m.name, () => ask(m))), menuItem(tr('Cancel', '取消'), closeSheet));
+    },
+  };
+}
+
 /** Couldn't connect: what happened, what to do, and the steps one tap away. */
-function showFailure(mac, text, { title = tr(`Couldn't connect to ${mac.name}`, `没连上 ${mac.name}`), again = null, error = null } = {}) {
+function showFailure(mac, text, { title = tr(`Couldn't connect to ${mac.name}`, `没连上 ${mac.name}`), again = null, error = null, disk = null } = {}) {
   const retry = again || { label: tr('Try again', '重试'), run: () => start(mac) };
   const other = tailscaleInstead(mac, error);
   show({
     face: 'stuck',
     title,
-    text: other ? text + ' ' + other.hint : text,
+    text: [text, disk?.hint, other?.hint].filter(Boolean).join(' '),
     primary: other || retry,
     // The details are in the More menu as well.
-    secondary: other ? retry : { label: tr('Connection details', '连接详情'), run: showDetails },
+    secondary: disk || (other ? retry : { label: tr('Connection details', '连接详情'), run: showDetails }),
     back: () => render(),
   });
 }
@@ -223,6 +269,8 @@ function forgetMac(mac) {
       className: 'danger',
       run: async () => {
         await store.removeMac(mac.macId);
+        const { [mac.macId]: gone, ...cards } = diskCards();
+        if (gone) localStorage.setItem(DISK_CARDS, JSON.stringify(cards));
         await StaticCache.forget(mac.macId);
         closeSheet();
         render();
@@ -391,8 +439,11 @@ async function start(mac, { auto: automatic = false, link = null } = {}) {
       return;
     }
     const repair = Boolean(deviceKeyNotice()) || error.code === 'not-paired';
+    const disk = await diskInstead(mac, error);
+    // Something else was started meanwhile.
+    if (starting || live) return;
     showFailure(mac, deviceKeyNotice() || error.message || String(error),
-      { again: repair ? { label: tr('Pair again', '重新配对'), run: showGuide } : null, error });
+      { again: repair ? { label: tr('Pair again', '重新配对'), run: showGuide } : null, error, disk });
   }
 }
 

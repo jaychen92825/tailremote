@@ -23,7 +23,7 @@ test('More on a computer', { timeout: 45000 }, async (t) => {
 
     await t.test('a shortcut presses its keys on the Mac, and typing goes on there', async () => {
       await mouse.click(byId('moreButton'));
-      assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll('#moreMenu button')].map((b) => b.querySelector('.btnLabel').innerText)`),
+      assert.deepEqual(await cdp.evaluate(`[...document.querySelectorAll('#moreMenu button')].filter((b) => b.getClientRects().length).map((b) => b.querySelector('.btnLabel').innerText)`),
         ['Apps', 'Microphone', 'Mission Control', 'Switch apps', 'Desktop on the left', 'Desktop on the right', 'Spotlight', 'Edit shortcuts…', 'Arrange buttons']);
       await mouse.click(item('Spotlight'));
       await cdp.wait('window.keys.length === 4');

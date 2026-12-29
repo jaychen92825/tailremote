@@ -893,7 +893,7 @@ export function installMobileUI({
     const groups = [
       { label: 'toolbar.group.view', ids: ['qualityButton', 'sound', 'pipButton'] },
       { label: 'toolbar.group.input', ids: ['shortcutsButton', 'dockArrange', 'keyBarToggle', 'micButton', 'uploadButton', 'gestureButton'] },
-      { label: 'toolbar.group.mac', ids: ['widenButton', 'unlockButton'] },
+      { label: 'toolbar.group.mac', ids: ['widenButton', 'unlockButton', 'diskButton'] },
       { label: '', ids: ['disconnectButton'], className: 'moreDanger' },
     ];
     const sections = [];

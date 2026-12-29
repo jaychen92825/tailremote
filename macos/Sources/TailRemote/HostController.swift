@@ -281,6 +281,10 @@ final class HostController {
         guard let self else { return false }
         return await self.dropProbe.pasteAt(normX: normX, normY: normY, displayID: displayID)
     }
+    /// Helps another Mac past its disk password.
+    var diskUnlock = DiskUnlock()
+    var unlockingDisk = false
+
     /// The Mac's name, looked up at most once a minute: every status request
     /// asks for it, and `Host.current()` also collects the Mac's addresses.
     var deviceName: String {
@@ -543,6 +547,9 @@ final class HostController {
             }
             if let unlockResponse = try await handleUnlockRoute(req) {
                 return unlockResponse
+            }
+            if let diskResponse = try await handleDiskUnlockRoute(req) {
+                return diskResponse
             }
             if let micResponse = try await handleMicRoute(req) {
                 return micResponse
