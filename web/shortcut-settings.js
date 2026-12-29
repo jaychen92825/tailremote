@@ -17,8 +17,9 @@ const ICONS = {
   // The app switcher: a strip of apps with the chosen one marked.
   appSwitcher: '<rect x="1" y="4.25" width="14" height="7.5" rx="2.2"/><path d="M4.1 7.1v1.8M11.9 7.1v1.8" stroke-width="2.2"/><rect x="6.5" y="6.5" width="3" height="3" rx=".7" fill="currentColor"/>',
   spotlight: '<circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3.5 3.5"/>',
-  // In More: any other keys, and changing the list.
+  // In More: any other keys, arranging the buttons, and changing the list.
   key: '<rect x="2" y="2" width="12" height="12" rx="3"/><path d="M5.5 10.75h5"/>',
+  arrange: '<path d="M8 1.75v12.5M1.75 8h12.5M6 3.75 8 1.75l2 2M6 12.25l2 2 2-2M3.75 6 1.75 8l2 2M12.25 6l2 2-2 2"/>',
   edit: '<path d="M10.75 2.75 13.25 5.25 5.75 12.75 2.75 13.25 3.25 10.25z"/>',
 };
 

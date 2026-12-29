@@ -1153,6 +1153,15 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.18: the computer's toolbar in your own order
+
+- Request (Jay): arranging the buttons, as on the phone, in the viewer on a
+  computer too. See Arrange buttons (on a computer) in DEVELOPMENT.md.
+- A toolbar too wide for its window used to stick out of its frame; it now
+  drops its words, then moves buttons into More.
+- Only `web/` changed: the Mac serves it, so there is nothing to deploy.
+- Not tried yet: Safari and Firefox, and a real Mac on the other end.
+
 ### 2.5.17: Files both ways, also over P2P and the relay
 
 - Wish (Jay): files in both directions, and sending from the Mac's menu bar.

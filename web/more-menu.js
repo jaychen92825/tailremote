@@ -1,12 +1,17 @@
 // The More menu in the toolbar. Phones and tablets move their less used
 // buttons into it (mobile-ui.js); on a computer it holds what the toolbar has
-// no room for: the Mac's apps and windows, the microphone, and shortcuts.
+// no room for: the Mac's apps and windows, the microphone, and shortcuts. Its
+// user can arrange that (toolbar-layout.js), so any of them may stand in the
+// toolbar instead.
 
 import { noteDismissTap } from './dismiss-tap.js';
 import { installHoldKey } from './hold-key.js';
-import { t } from './i18n.js';
+import { onLanguageChange, t } from './i18n.js';
 import { shortcutIconSvg } from './shortcut-settings.js';
-import { readShortcuts, shortcutIcon, shortcutLabel, shortcutName, shortcutRepeats, shortcutSlides } from './shortcuts.js';
+import {
+  readShortcuts, shortcutIcon, shortcutLabel, shortcutName, shortcutRepeats, shortcutSlides, writeShortcuts,
+} from './shortcuts.js';
+import { installToolbarLayout } from './toolbar-layout.js';
 
 // How far the pointer moves on the held app switcher item for the next app.
 const SLIDE_STEP = 34;
@@ -14,9 +19,9 @@ const SLIDE_STEP = 34;
 /**
  * Opens and closes the menu under its button: a choice, a tap elsewhere,
  * Escape or a panel that opens closes it. `onOpen` runs just before it shows,
- * `onClose` after it is gone.
+ * `onClose` after it is gone. A tap on what `holds` says yes to keeps it open.
  */
-export function installMorePopup({ wrap, button, menu, closePanel, onOpen = () => {}, onClose = () => {} }) {
+export function installMorePopup({ wrap, button, menu, closePanel, onOpen = () => {}, onClose = () => {}, holds = () => false }) {
   const setOpen = (open) => {
     if (open === !menu.hidden) return;
     if (open) onOpen();
@@ -40,7 +45,7 @@ export function installMorePopup({ wrap, button, menu, closePanel, onOpen = () =
   // tap elsewhere.
   menu.addEventListener('click', () => setTimeout(() => setOpen(false), 0));
   document.addEventListener('pointerdown', (e) => {
-    if (menu.hidden || wrap.contains(e.target)) return;
+    if (menu.hidden || wrap.contains(e.target) || holds(e.target)) return;
     noteDismissTap(e);
     setOpen(false);
   }, true);
@@ -64,18 +69,16 @@ export function installMorePopup({ wrap, button, menu, closePanel, onOpen = () =
 }
 
 /** The menu on a computer. `refresh` when it is known what is on the other end. */
-export function installComputerMore({ input, getHost, openApps, closePanel, restoreStageFocus }) {
+export function installComputerMore({ input, getHost, openApps, closePanel, restoreStageFocus, showToast = () => {} }) {
   const $ = (id) => document.getElementById(id);
+  const toolbar = $('toolbar');
   const wrap = $('moreWrap');
   const button = $('moreButton');
   const menu = $('moreMenu');
+  const appsButton = $('appsButton');
+  for (const node of [wrap, appsButton, $('micButton')]) node.classList.remove('touch-only');
   // The menu as a whole is hidden while there is no Mac on the other end.
-  const shown = (node) => {
-    node.classList.remove('touch-only');
-    node.hidden = false;
-    return node;
-  };
-  shown(wrap).hidden = true;
+  wrap.hidden = true;
   const group = () => {
     const section = document.createElement('div');
     section.className = 'moreGroup';
@@ -84,91 +87,152 @@ export function installComputerMore({ input, getHost, openApps, closePanel, rest
     return section;
   };
 
+  const hint = document.createElement('p');
+  hint.className = 'moreHint';
+  hint.hidden = true;
+  menu.append(hint);
   const main = group();
-  for (const id of ['appsButton', 'micButton']) {
-    const item = shown($(id));
-    item.setAttribute('role', 'menuitem');
-    main.append(item);
-  }
-  // From here on More is the button the panel belongs to: the item itself is
+  // From More, that is the button the panel belongs to: the item itself is
   // gone by the time the panel shows.
-  $('appsButton').onclick = () => openApps(button);
+  appsButton.onclick = () => openApps(menu.contains(appsButton) ? button : appsButton);
 
   const keys = group();
   const heading = document.createElement('div');
   heading.className = 'moreGroupLabel';
   const rows = document.createElement('div');
   rows.className = 'moreGroup';
-  const edit = item('edit', '');
-  edit.onclick = () => openApps(button, 'shortcuts');
-  keys.append(heading, rows, edit);
+  keys.append(heading, rows);
 
-  function item(icon, name, detail = '') {
+  const setup = group();
+  const edit = item('edit');
+  edit.onclick = () => openApps(button, 'shortcuts');
+  const arrange = item('arrange');
+  arrange.onclick = (e) => {
+    e.stopPropagation(); // the menu stays: it is where buttons come from
+    setArranging(true);
+  };
+  setup.append(edit, arrange);
+  const done = document.createElement('button');
+  done.id = 'arrangeDone';
+  done.type = 'button';
+  done.hidden = true;
+  done.onclick = () => popup.close();
+  button.after(done);
+
+  function item(icon) {
     const b = document.createElement('button');
     b.type = 'button';
     b.setAttribute('role', 'menuitem');
     b.innerHTML = shortcutIconSvg(icon);
     const label = document.createElement('span');
     label.className = 'btnLabel';
-    label.textContent = name;
     b.append(label);
-    if (detail) {
-      const side = document.createElement('span');
-      side.className = 'moreKeys';
-      side.textContent = detail;
-      b.append(side);
-    }
     return b;
   }
+  const say = (node, text) => { node.querySelector('.btnLabel').textContent = text; };
 
   const popup = installMorePopup({
     wrap, button, menu, closePanel,
-    onOpen: syncShortcuts,
-    // Back to the picture, so what is typed next goes to the Mac.
-    onClose: () => restoreStageFocus(wrap),
+    holds: (target) => layout.arranging && toolbar.contains(target),
+    onClose: () => {
+      setArranging(false);
+      // Back to the picture, so what is typed next goes to the Mac.
+      restoreStageFocus(wrap);
+    },
   });
 
-  let shownRows = '';
-  function syncShortcuts() {
-    const list = readShortcuts({ platform: getHost()?.platform, touch: false })
-      .map(({ keys: codes }) => ({ codes, name: shortcutName(codes, t), label: shortcutLabel(codes) }));
-    // Drawn again only when something changed (or the language did).
-    const now = JSON.stringify([list, t('shortcut.title')]);
-    if (now === shownRows) return;
-    shownRows = now;
-    heading.textContent = t('shortcut.title');
-    keys.setAttribute('aria-label', t('shortcut.title'));
-    edit.querySelector('.btnLabel').textContent = t('shortcut.edit');
-    rows.replaceChildren(...list.map(({ codes, name, label }) => {
-      const row = item(shortcutIcon(codes) || 'key', name, name === label ? '' : label);
-      let slid = 0;
-      // Down for as long as the mouse button is, like the buttons on a phone.
-      installHoldKey(row, {
-        press: () => {
-          slid = 0;
-          const release = input.chordPress(codes, { repeat: shortcutRepeats(codes) });
-          return () => {
-            release();
-            popup.close();
-          };
-        },
-        onSlide: (dx) => {
-          if (!shortcutSlides(codes)) return;
-          const step = Math.trunc(dx / SLIDE_STEP);
-          for (; slid < step; slid++) input.keyTap('ArrowRight');
-          for (; slid > step; slid--) input.keyTap('ArrowLeft');
-        },
-      });
-      return row;
-    }));
+  const layout = installToolbarLayout({
+    toolbar, before: $('unlockButton'), menu, main, rows,
+    inBar: ['qualityButton', 'sound', 'uploadButton', 'pipButton'],
+    inMenu: ['appsButton', 'micButton'],
+    onOrder: (ids) => {
+      const list = shortcuts();
+      writeShortcuts(ids.map((id) => list.find((s) => s.id === id)));
+    },
+    onFull: () => showToast(t('toolbar.arrangeFull'), 4000),
+    onDone: () => popup.close(),
+  });
+
+  function setArranging(on) {
+    if (on === layout.arranging) return;
+    layout.setArranging(on);
+    hint.hidden = !on;
+    setup.hidden = on;
+    button.hidden = on;
+    done.hidden = !on;
+    if (on) done.focus({ preventScroll: true });
   }
 
-  return {
+  const isMac = () => getHost()?.platform === 'macos';
+  const shortcuts = () => readShortcuts({ platform: getHost()?.platform, touch: false });
+
+  // A shortcut's button: a row in the menu with its keys at the end, or its
+  // icon (its keys, if it has none) in the toolbar.
+  function shortcutButton(id, codes) {
+    const icon = shortcutIcon(codes);
+    const name = shortcutName(codes, t);
+    const label = shortcutLabel(codes);
+    const b = item(icon || 'key');
+    b.dataset.shortcut = id;
+    b.dataset.tip = name === label ? name : `${name} (${label})`;
+    b.classList.add('toolKey');
+    b.classList.toggle('asKeys', !icon);
+    say(b, name);
+    const side = document.createElement('span');
+    side.className = 'moreKeys';
+    side.textContent = label;
+    side.classList.toggle('same', name === label);
+    b.append(side);
+    let slid = 0;
+    // Down for as long as the mouse button is, like the buttons on a phone.
+    installHoldKey(b, {
+      press: () => {
+        slid = 0;
+        const release = input.chordPress(codes, { repeat: shortcutRepeats(codes) });
+        return () => {
+          release();
+          if (menu.contains(b)) popup.close();
+          else restoreStageFocus(b);
+        };
+      },
+      onSlide: (dx) => {
+        if (!shortcutSlides(codes)) return;
+        const step = Math.trunc(dx / SLIDE_STEP);
+        for (; slid < step; slid++) input.keyTap('ArrowRight');
+        for (; slid > step; slid--) input.keyTap('ArrowLeft');
+      },
+    });
+    return b;
+  }
+
+  // Made again only when its keys changed, or the language did.
+  let made = new Map();
+  function syncShortcuts() {
+    const next = new Map();
+    for (const { id, keys: codes } of isMac() ? shortcuts() : []) {
+      const now = JSON.stringify([codes, shortcutName(codes, t)]);
+      const old = made.get(id);
+      next.set(id, old?.now === now ? old : { now, button: shortcutButton(id, codes) });
+    }
+    made = next;
+    layout.setShortcuts(new Map([...made].map(([id, { button: b }]) => [id, b])));
+  }
+
+  function refresh() {
+    heading.textContent = t('shortcut.title');
+    keys.setAttribute('aria-label', t('shortcut.title'));
+    hint.textContent = t('toolbar.arrangeHint');
+    done.textContent = t('dock.done');
+    say(edit, t('shortcut.edit'));
+    say(arrange, t('dock.arrange'));
     // Everything in it is a Mac's.
-    refresh() {
-      const mac = getHost()?.platform === 'macos';
-      wrap.hidden = !mac;
-      if (!mac) popup.close();
-    },
-  };
+    wrap.hidden = !isMac();
+    if (wrap.hidden) popup.close();
+    layout.setPlatform(getHost()?.platform);
+    syncShortcuts();
+  }
+  globalThis.addEventListener?.('tailremote:shortcuts', syncShortcuts);
+  onLanguageChange(refresh);
+
+  return { refresh };
 }

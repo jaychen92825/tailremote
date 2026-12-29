@@ -889,6 +889,7 @@ function startViewer() {
       openApps: panels.openApps,
       closePanel: panels.closePanel,
       restoreStageFocus,
+      showToast: (msg, ms) => transfer?.showToast(msg, ms),
     });
     computerMore.refresh();
   }

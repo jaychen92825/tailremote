@@ -2797,8 +2797,109 @@ body:not(.touch-mode) #toolbar #moreButton.mic-live::after {
   top: 3px;
   right: 3px;
 }
-#toolbar #moreMenu button.held {
+#toolbar #moreMenu button.held,
+#toolbar > .toolKey.held {
   background: rgba(59, 130, 246, 0.42);
+}
+/* A computer's toolbar as its user arranged it (toolbar-layout.js). A shortcut
+   in it is its icon, or its keys when it has none; in More it has its name. */
+#toolbar > .toolKey .btnLabel,
+#toolbar > .toolKey:not(.asKeys) .moreKeys,
+#toolbar > .toolKey.asKeys .icon,
+#toolbar #moreMenu .moreKeys.same {
+  display: none;
+}
+#toolbar > .toolKey {
+  min-width: 34px;
+  justify-content: center;
+  padding: 0 9px;
+}
+#toolbar > .toolKey .moreKeys {
+  letter-spacing: 1px;
+}
+#toolbar > #micButton[aria-pressed='true'] {
+  background: rgba(59, 130, 246, 0.28);
+  color: #93c5fd;
+}
+/* The microphone says itself that it is on. */
+#toolbar:has(> #micButton) #moreButton.mic-live::after {
+  display: none;
+}
+/* Too narrow for the words. */
+#toolbar.tight > button:not(#qualityButton) .btnLabel,
+#toolbar.tight #moreButton .btnLabel,
+#toolbar.tight > #qualityButton .icon {
+  display: none;
+}
+#toolbar.tight > button,
+#toolbar.tight #moreButton {
+  padding: 0 9px;
+}
+/* Arranging: what can be moved has a dashed line, as in a phone's bar. */
+#toolbar.arranging > :is(#qualityButton, #sound, #uploadButton, #pipButton, #appsButton, #micButton, .toolKey),
+#toolbar.arranging #moreMenu button {
+  outline: 1.5px dashed rgba(96, 165, 250, 0.85);
+  outline-offset: -1.5px;
+  cursor: grab;
+  touch-action: none;
+}
+#toolbar.arranging.dragging,
+#toolbar.arranging.dragging button {
+  cursor: grabbing;
+}
+#toolbar.arranging .landing {
+  background: rgba(96, 165, 250, 0.2) !important;
+}
+#toolbar.arranging .landing > * {
+  opacity: 0.25;
+}
+#toolbar #moreMenu .moreHint {
+  max-width: 224px;
+  margin: 0;
+  padding: 4px 10px 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  color: rgba(255, 255, 255, 0.66);
+}
+#toolbar.arranging #moreMenu .moreGroup {
+  gap: 4px;
+}
+#toolbar #arrangeDone:not([hidden]) {
+  background: #2563eb;
+  color: #fff;
+}
+#toolbar #arrangeDone:hover {
+  background: #1d4ed8;
+}
+.toolbarGhost {
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  color: #fff;
+  background: rgba(37, 99, 235, 0.92);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  font-size: 13px;
+  font-weight: 530;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.toolbarGhost .icon {
+  width: 15px;
+  height: 15px;
+}
+.toolbarGhost [data-off],
+.toolbarGhost .btnLabel:not([data-off]) ~ .moreKeys {
+  display: none;
 }
 body.touch-mode #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transferStack {
   left: 50%;
