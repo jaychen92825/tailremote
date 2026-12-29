@@ -1153,6 +1153,39 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.20: a new connection before the old one is gone
+
+- Report (Jay): the remote desktop on a computer kept dropping and coming
+  back. The Mac's log had twelve drops of a relay connection within 80
+  minutes, 1 to 18 minutes apart; the picture was back after 8 to 17 s, once
+  after 51 s. Both sides stopped hearing each other at the same moment, while
+  the Mac's own way to the relay lost none of 1,440 pings. So the cause is
+  outside this app, on the viewer's network or its way to the relay. This
+  version makes such a gap shorter; it doesn't remove it.
+- **Early:** the remote page looks every 1.5 s, while in front, whether
+  anything arrives from the Mac (`web-remote/_tr/link.js`). After 3 s of
+  silence it makes a new connection next to the old one (`watchConnection` in
+  `app.js`). If the old one is heard again first, the new one is dropped.
+  Otherwise the running viewer page is moved over to it (`createTunnelSwitch`)
+  and told so (`tr-new-link`), and makes a new picture connection at once when
+  its own has stalled. The page isn't loaded again. Only when no new
+  connection comes up within 10 s of the old one's end does "Connection lost"
+  take over, as before.
+- **Relay at once:** when the last path was the relay, an automatic reconnect
+  asks for it along with the direct path (`relayNow` in `connect`), instead of
+  about 3 s later. Connect pressed by hand still gives the direct path its
+  head start.
+- **Log:** see Why a connection ended in DEVELOPMENT.md. A direct attempt that
+  the relay has overtaken is closed, so it no longer logs "no connection
+  within 30 s".
+- Measured in Chrome with a local TURN server that falls silent
+  (`tests/helpers/relay-mac.mjs`), three runs each: moving picture again after
+  14.5 to 15.0 s before, 5.8 to 5.9 s now. An older Mac with the new page:
+  7.5 s (one run).
+- `web-remote/` changed, so the page has to be deployed; an older Mac and an
+  older page each work with the new other half.
+- Not tried yet: the network that drops, Safari and Firefox, a phone.
+
 ### 2.5.19: buttons on the picture, on a computer too
 
 - Report (Jay): 2.5.18 could only arrange the toolbar; a button couldn't be

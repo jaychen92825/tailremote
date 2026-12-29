@@ -2,6 +2,7 @@ import { $, askTailscalePage, connect, DIRECT_FIRST_MS, deviceKeyNotice, pair, p
 import { closeOnOutsideTap, closeSheet, el, fillSteps, hidePath, macNote, menuItem, openSheet, sheetButtons, show, showMacs, showPath } from './home.js';
 import { DiagLog, copyText, label } from './diag.js';
 import { StaticCache } from './static-cache.js';
+import { createQuietWatch, createTunnelSwitch, packetsReceived, PING_MS, QUIET_MS } from './link.js';
 
 let live = null;
 let starting = null; // AbortController of the attempt under way
@@ -17,6 +18,12 @@ let diag = new DiagLog((d) => d.render($('diag')));
 const RETRY_WAITS_MS = [1000, 2000, 4000, 8000, 15000, 30000, 30000, 30000];
 let auto = null; // { mac, attempt, timer }
 let lastPath = ''; // the kind of path the last connection used
+// Where a direct path most likely isn't there, or the old connection has just
+// gone: one that is there opens well within this.
+const QUICK_DIRECT_MS = 1500;
+// The connection is gone for good: how long a new one may take to come up
+// under the viewer, before this page's own screen says what is going on.
+const RENEW_LIMIT_MS = 10_000;
 
 function nextRetryWait(attempt) {
   return attempt < RETRY_WAITS_MS.length ? RETRY_WAITS_MS[attempt] : null;
@@ -344,10 +351,12 @@ async function start(mac, { auto: automatic = false, link = null } = {}) {
     // Back to a network where only Tailscale or the relay worked: don't wait
     // as long again. A direct path that is there opens well within this.
     const slowWay = (automatic && lastPath === 'Tailscale') || (lastPath || mac.lastPath) === 'Relay';
-    const directMs = slowWay ? 1500 : DIRECT_FIRST_MS;
-    conn = await connect(mac, progress, log, { signal: attempt.signal, directMs });
+    const directMs = slowWay ? QUICK_DIRECT_MS : DIRECT_FIRST_MS;
+    // Moments after the relay was the only way, it most likely still is.
+    conn = await connect(mac, progress, log, { signal: attempt.signal, directMs, relayNow: automatic && lastPath === 'Relay' });
     attempt.signal.throwIfAborted();
-    stopBridge = await startBridge(conn.tunnel, log, { macId: mac.macId });
+    const link = createTunnelSwitch(conn.tunnel);
+    stopBridge = await startBridge(link, log, { macId: mac.macId });
     const info = await pathInfo(conn.pc, conn.relayed);
     lastPath = info?.kind || '';
     attempt.signal.throwIfAborted();
@@ -356,7 +365,7 @@ async function start(mac, { auto: automatic = false, link = null } = {}) {
     // the frame.
     await loadViewer(attempt.signal);
     attempt.signal.throwIfAborted();
-    live = { ...conn, stopBridge, mac };
+    live = { ...conn, link, stopBridge, mac };
     starting = null;
     stopAuto();
     show({ face: 'awake', lit: 1, title: mac.name });
@@ -398,27 +407,128 @@ async function remember(session) {
   if (live === session && page !== null && page !== (session.mac.tailscale || '')) await save({ tailscale: page });
 }
 
-// Drops: "failed" or "closed" right away; "disconnected" may come back by
-// itself (a short gap), so give it a few seconds. A network change (VPN off,
-// Wi-Fi to mobile data) while the link looks unwell: reconnect at once.
+/**
+ * Keeps the session connected. When nothing arrives any more, a new connection
+ * is made next to the old one; whichever works first goes on, and the viewer
+ * page stays as it is, with its last picture. Only when that doesn't work out
+ * does this page's own screen come back and keep trying from there.
+ *
+ * "failed" counts as gone right away; "disconnected" may come back by itself
+ * (a short gap), so it gets a few seconds. A network change (VPN off, Wi-Fi to
+ * mobile data) while the link looks unwell: gone at once.
+ */
 function watchConnection(session) {
-  const pc = session.pc;
   let graceTimer = 0;
-  const lost = () => {
-    clearTimeout(graceTimer);
+  let limitTimer = 0;
+  let watch = createQuietWatch();
+  let silentMs = 0;
+  let spare = null; // AbortController of a new connection under way
+
+  const giveUp = (error = null) => {
     if (live !== session) return;
-    // Disconnect was pressed and the link died before the Mac answered.
-    if (session.leaving) return left(false);
     const mac = session.mac;
     disconnected();
-    scheduleReconnect(mac);
+    scheduleReconnect(mac, error);
   };
-  pc.addEventListener('connectionstatechange', () => {
-    const st = pc.connectionState;
-    if (st === 'failed' || st === 'closed') lost();
-    else if (st === 'disconnected') { clearTimeout(graceTimer); graceTimer = setTimeout(() => { if (pc.connectionState !== 'connected') lost(); }, 4000); }
-    else if (st === 'connected') clearTimeout(graceTimer);
-  });
+
+  /** Reads what has arrived; false when the session ended or moved on meanwhile. */
+  const listen = async () => {
+    const { pc, tunnel } = session;
+    const heard = await packetsReceived(pc) ?? tunnel.heard;
+    if (live !== session || session.pc !== pc) return false;
+    silentMs = watch.sample(heard, performance.now());
+    return true;
+  };
+
+  const renew = async (why) => {
+    if (spare || live !== session) return;
+    const attempt = spare = new AbortController();
+    const t0 = performance.now();
+    const silent = silentMs;
+    diag.log('link-quiet', 'info', { ms: Math.round(silent), reason: why });
+    let next = null;
+    let failure = null;
+    try {
+      next = await connect(session.mac, () => {}, (step, st, detail) => { if (!attempt.signal.aborted) diag.log(step, st, detail); },
+        { signal: attempt.signal, directMs: QUICK_DIRECT_MS, relayNow: lastPath === 'Relay' });
+    } catch (error) {
+      failure = error;
+    }
+    // As it is now, not at the last look.
+    if (next && !session.gone) await listen();
+    if (attempt.signal.aborted || live !== session) { next?.pc.close(); return; }
+    spare = null;
+    if (failure) {
+      diag.log('link-renew', 'failed', { error: failure.message || String(failure) });
+      if (session.gone) giveUp(failure);
+      return;
+    }
+    if (!session.gone && silentMs < QUIET_MS) {
+      next.pc.close();
+      diag.log('link-renew', 'info', { value: 'the old connection came back' });
+      return;
+    }
+    takeOver(next, `after ${why === 'silent' ? `${(silent / 1000).toFixed(1)} s of silence` : why}, new link in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+  };
+
+  const takeOver = (next, note) => {
+    const old = session.pc;
+    clearTimeout(graceTimer);
+    clearTimeout(limitTimer);
+    session.gone = false;
+    watch = createQuietWatch();
+    silentMs = 0;
+    Object.assign(session, next);
+    session.link.use(next.tunnel);
+    old.close();
+    follow(note);
+    // The picture has a connection of its own, which most likely went the
+    // same way. An older viewer finds that out by itself.
+    $('viewer').contentWindow.postMessage({ type: 'tr-new-link' }, location.origin);
+  };
+
+  const lost = (why) => {
+    clearTimeout(graceTimer);
+    if (live !== session || session.gone) return;
+    // Disconnect was pressed and the link died before the Mac answered.
+    if (session.leaving) { left(false); return; }
+    session.gone = true;
+    limitTimer = setTimeout(giveUp, RENEW_LIMIT_MS);
+    renew(why);
+  };
+
+  /** Listens to the connection in use now, and tells the Mac's log about it. */
+  const follow = (note = '') => {
+    const { pc, ping, relayed } = session;
+    pc.addEventListener('connectionstatechange', () => {
+      if (session.pc !== pc) return;
+      const st = pc.connectionState;
+      if (st === 'failed' || st === 'closed') lost(st);
+      else if (st === 'disconnected') { clearTimeout(graceTimer); graceTimer = setTimeout(() => { if (session.pc === pc && pc.connectionState !== 'connected') lost('disconnected'); }, 4000); }
+      else if (st === 'connected') clearTimeout(graceTimer);
+    });
+    // A moment later: right after it opens the browser doesn't know the path.
+    setTimeout(async () => {
+      const info = await pathInfo(pc, relayed).catch(() => null);
+      if (live !== session || session.pc !== pc || !info) return;
+      ping([`path ${info.kind}${info.over ? ` ${info.over}` : ''}`, info.rttMs == null ? '' : `${info.rttMs} ms`, note].filter(Boolean).join(', '));
+      if (!note) return;
+      lastPath = info.kind;
+      diag.log('link-renew', 'ok', { value: [info.kind, info.over, note].filter(Boolean).join(', ') });
+      remember(session);
+    }, 2000);
+  };
+  follow();
+
+  const look = setInterval(async () => {
+    if (document.visibilityState === 'hidden') return;
+    if (!await listen()) return;
+    const { dc, ping } = session;
+    // Behind an upload a ping only waits; the upload itself gets answers.
+    if (dc.readyState === 'open' && !dc.bufferedAmount) ping();
+    if (silentMs >= QUIET_MS) renew('silent');
+  }, PING_MS);
+
   // Back from the background: the Mac drops a link it hasn't heard from for
   // a few seconds, while this page may still think it's up until the
   // browser's own checks give out (up to half a minute). After a longer
@@ -429,7 +539,7 @@ function watchConnection(session) {
     const away = hiddenAt ? performance.now() - hiddenAt : 0;
     hiddenAt = 0;
     if (live !== session || away < 3000) return;
-    const alive = pc.connectionState === 'connected' && await session.probe?.(1500);
+    const alive = session.pc.connectionState === 'connected' && await session.probe?.(1500);
     diag.log('resume-check', alive ? 'ok' : 'info', { ms: Math.round(away), value: alive ? 'still connected' : 'reconnecting' });
     if (!alive && live === session) {
       const mac = session.mac;
@@ -443,13 +553,16 @@ function watchConnection(session) {
   const onNetwork = () => {
     if (live !== session) return;
     setTimeout(() => {
-      if (live === session && pc.connectionState !== 'connected') lost();
+      if (live === session && session.pc.connectionState !== 'connected') lost('network change');
     }, 1500);
   };
   window.addEventListener('online', onNetwork);
   navigator.connection?.addEventListener?.('change', onNetwork);
   session.unwatch = () => {
     clearTimeout(graceTimer);
+    clearTimeout(limitTimer);
+    clearInterval(look);
+    spare?.abort(new Error('not needed any more'));
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('online', onNetwork);
     navigator.connection?.removeEventListener?.('change', onNetwork);
@@ -577,7 +690,11 @@ function disconnected() {
 // direct link and go back to the list of Macs.
 window.addEventListener('message', (event) => {
   if (event.origin !== location.origin || event.source !== $('viewer').contentWindow) return;
-  if (event.data?.type === 'tr-disconnecting' && live) live.leaving = true;
+  if (event.data?.type === 'tr-disconnecting' && live) {
+    live.leaving = true;
+    // Nothing left to tell the Mac through.
+    if (live.gone) left(false);
+  }
   if (event.data?.type === 'tr-disconnect') left(event.data.told !== false);
 });
 

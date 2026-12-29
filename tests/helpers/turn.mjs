@@ -57,8 +57,12 @@ function readAddress(value) {
 
 const seconds = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
 
-/** Resolves with { host, servers, stats, close }; `servers` is what a browser takes. */
-export async function startTurn({ username = 'phone', credential = randomBytes(12).toString('hex') } = {}) {
+/**
+ * Resolves with { host, servers, stats, silence, close }; `servers` is what a
+ * browser takes. `alias`: an address that means this computer to the relay and
+ * leads nowhere without it, so that a test can be sure of the path.
+ */
+export async function startTurn({ username = 'phone', credential = randomBytes(12).toString('hex'), alias = '' } = {}) {
   const host = lanAddress();
   const key = createHash('md5').update(`${username}:${REALM}:${credential}`).digest();
   const nonce = Buffer.from(randomBytes(8).toString('hex'));
@@ -78,8 +82,9 @@ export async function startTurn({ username = 'phone', credential = randomBytes(1
     const relay = dgram.createSocket('udp4');
     const client = { relay, allowed: new Set(), channels: new Map(), peers: new Map() };
     clients.set(name, client);
-    relay.on('message', (data, peer) => {
-      if (!client.allowed.has(peer.address)) return;
+    relay.on('message', (data, { address: ip, port }) => {
+      const peer = { address: alias && ip === host ? alias : ip, port };
+      if (client.silent || !client.allowed.has(peer.address)) return;
       stats.fromPeer += 1;
       const channel = client.peers.get(`${peer.address}:${peer.port}`);
       if (channel) {
@@ -99,7 +104,8 @@ export async function startTurn({ username = 'phone', credential = randomBytes(1
   server.on('message', async (buf, from) => {
     const name = `${from.address}:${from.port}`;
     let client = clients.get(name);
-    const toPeer = (data, peer) => { stats.toPeer += 1; client.relay.send(data, peer.port, peer.address); };
+    if (client?.silent) return;
+    const toPeer = (data, peer) => { stats.toPeer += 1; client.relay.send(data, peer.port, peer.address === alias ? host : peer.address); };
     if (buf[0] >= 0x40 && buf[0] < 0x80) {
       const peer = client?.channels.get(buf.readUInt16BE(0));
       if (peer) toPeer(buf.subarray(4, 4 + buf.readUInt16BE(2)), peer);
@@ -144,6 +150,10 @@ export async function startTurn({ username = 'phone', credential = randomBytes(1
     host,
     servers: [{ urls: [`turn:${host}:${server.address().port}?transport=udp`], username, credential }],
     stats,
+    /** From now on nothing passes on the connections there are, and nobody is told; new ones work. */
+    silence: () => { for (const c of clients.values()) c.silent = true; },
+    /** They work again. */
+    resume: () => { for (const c of clients.values()) c.silent = false; },
     close: () => { for (const c of clients.values()) c.relay.close(); clients.clear(); server.close(); },
   };
 }

@@ -83,6 +83,8 @@ final class TailRTCSession: @unchecked Sendable {
     @MainActor private var negotiatedHostIPs: [String] = []
     @MainActor private var livenessTask: Task<Void, Never>?
     @MainActor private var lastInboundActivityNs: UInt64 = 0
+    /// Why the connection ended, for the log; nil while it hasn't.
+    @MainActor private(set) var ending: String?
     @MainActor var systemAudioOutput: TailRTCSystemAudioOutput?
     @MainActor var systemAudioCaptureTask: Task<SCStream, Error>?
 
@@ -331,6 +333,9 @@ final class TailRTCSession: @unchecked Sendable {
         if availableBps > 0 { stateLock.withLock { $0.availableBps = availableBps } }
     }
 
+    /// Round trip to the viewer as last measured, in ms; 0 when unknown.
+    var lastRttMs: Double { stateLock.withLock { $0.cachedRttMs } }
+
     @MainActor
     func noteInboundActivity() {
         let now = DispatchTime.now().uptimeNanoseconds
@@ -376,8 +381,11 @@ final class TailRTCSession: @unchecked Sendable {
     }
 
     @MainActor
-    private func handleDisconnectedFromC() {
+    private func handleDisconnectedFromC(_ why: String? = nil) {
         guard !closed else { return }
+        let silent = Double(DispatchTime.now().uptimeNanoseconds &- lastInboundActivityNs) / 1_000_000_000
+        ending = why ?? (!connected ? "never connected" : silent < 5 ? "closed by the viewer"
+            : String(format: "nothing heard from the viewer for %.1f s", silent))
         livenessTask?.cancel()
         livenessTask = nil
         connected = false
@@ -423,7 +431,7 @@ final class TailRTCSession: @unchecked Sendable {
 
                 if st.connected == 0 {
                     if !self.connected && nowNs >= startedNs && (nowNs - startedNs) >= Self.handshakeTimeoutNs {
-                        self.handleDisconnectedFromC()
+                        self.handleDisconnectedFromC("no connection within \(Self.handshakeTimeoutNs / 1_000_000_000) s")
                         return
                     }
                     if self.connected {

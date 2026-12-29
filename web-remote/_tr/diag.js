@@ -45,6 +45,8 @@ const LABELS = {
   'sw-register': ['Page helper registered', '页面组件已注册'],
   'storage-persist': ['Storage kept on this device', '这台设备上的存储保留'],
   reconnect: ['Reconnect try', '重连尝试'],
+  'link-quiet': ['Nothing arrives from the Mac: making a new connection', '收不到 Mac 的数据：准备新的连接'],
+  'link-renew': ['New connection took over', '换到新的连接'],
   'sw-ready': ['Page helper (service worker) ready', '页面组件（Service Worker）就绪'],
   'viewer-load': ['Loading the remote desktop page', '加载远程桌面页面'],
   'viewer-request': ['Remote desktop page from the Mac', 'Mac 返回的远程桌面页面'],
@@ -75,13 +77,20 @@ export class DiagLog {
   }
 
   log(step, status, detail) {
+    // A page left open for days, on a network that drops often.
+    if (this.entries.length >= 400) this.entries.splice(0, 100);
     this.entries.push({ at: new Date().toISOString(), ms: Date.now() - this.start, step, status, detail: clean(detail) });
     this.onChange(this);
   }
 
   /** Last failed entry, for a short message to the user. */
   failure() {
-    for (let i = this.entries.length - 1; i >= 0; i--) if (this.entries[i].status === 'failed') return this.entries[i];
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      const { step, status } = this.entries[i];
+      if (status === 'failed') return this.entries[i];
+      // Whatever failed before has been overcome.
+      if (step === 'link-renew' && status === 'ok') return null;
+    }
     return null;
   }
 

@@ -40,6 +40,8 @@ export class TunnelClient {
     this.nextId = 1;
     this.pending = new Map();
     this.closed = null;
+    /** Frames received so far. */
+    this.heard = 0;
   }
 
   async request({ method = 'GET', path, headers = {}, body }) {
@@ -62,6 +64,7 @@ export class TunnelClient {
   handle(data) {
     const f = parseFrame(data);
     if (!f) return;
+    this.heard += 1;
     if (f.type === T.PONG) { this.onPong?.(); return; }
     const p = this.pending.get(f.id);
     if (!p) return;

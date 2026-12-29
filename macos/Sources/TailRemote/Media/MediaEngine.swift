@@ -498,6 +498,14 @@ final class MediaEngine {
     @discardableResult
     func close(sessionID: String, as kind: CloseKind = .lost) -> Bool {
         let removed = sessions.removeValue(forKey: sessionID)
+        if let removed {
+            let why = switch kind {
+            case .lost, .background: removed.transport.ending ?? "ended by this Mac"
+            case .replaced: "the viewer makes a new connection"
+            case .finished: "ended on purpose"
+            }
+            remoteLog.notice("picture session: ended after \(Int(Date().timeIntervalSince(removed.startedAt)), privacy: .public) s, round trip \(Int(removed.transport.lastRttMs), privacy: .public) ms: \(why, privacy: .public)")
+        }
         removed?.shutdown()
         let lastOne = removed != nil && sessions.isEmpty
         if lastOne {
@@ -519,6 +527,7 @@ private final class ActiveSession {
     private static let videoSleep = "video-sleep".data(using: .utf8)!
     private static let videoWake = "video-wake".data(using: .utf8)!
 
+    let startedAt = Date()
     let transport: TailRTCSession
     let capture: MediaCapture
     private(set) var displayID: CGDirectDisplayID

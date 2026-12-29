@@ -418,8 +418,11 @@ async function openRelayPath({ sig, mac, key, log, signal, onUse }) {
  * right after, so a signaling outage doesn't touch the live connection.
  * onStatus(text, step) gets the stage, 1 to 3. `signal` (an AbortSignal)
  * gives up: everything opened so far is closed and the call fails.
+ * `relayNow`: the relay is asked for along with the direct path instead of
+ * after it. A direct path that is there still opens first, the relay takes a
+ * few round trips more.
  */
-export async function connect(mac, onStatus = () => {}, log = () => {}, { signal, directMs = DIRECT_FIRST_MS } = {}) {
+export async function connect(mac, onStatus = () => {}, log = () => {}, { signal, directMs = DIRECT_FIRST_MS, relayNow = false } = {}) {
   const t0 = performance.now();
   await preflight(log);
   const key = await phoneKey(log);
@@ -465,11 +468,13 @@ export async function connect(mac, onStatus = () => {}, log = () => {}, { signal
       onStatus(tr('No direct path here. Trying Tailscale…', '这个网络直连不通，正在改走 Tailscale…'), 3);
     } }).then(() => first);
     const overRelay = async () => {
-      log('path-checks', 'info', { value: await pathChecks(first.pc) });
+      if (!relayNow) log('path-checks', 'info', { value: await pathChecks(first.pc) });
       return openRelayPath({ sig, mac, key, log, signal: trying.signal,
-        onUse: () => onStatus(tr('No direct path here. Trying the relay…', '这个网络直连不通，正在改走中转…'), 3) });
+        onUse: () => onStatus(relayNow ? tr('Connecting over the relay…', '正在通过中转连接…')
+          : tr('No direct path here. Trying the relay…', '这个网络直连不通，正在改走中转…'), 3) });
     };
-    const { pc, dc, relay = [] } = await firstPath(direct, overRelay, directMs + (later.length ? TAILSCALE_HEAD_START_MS : 0), trying.signal);
+    const relayAfterMs = relayNow ? 0 : directMs + (later.length ? TAILSCALE_HEAD_START_MS : 0);
+    const { pc, dc, relay = [] } = await firstPath(direct, overRelay, relayAfterMs, trying.signal);
     if (pc !== first.pc) first.pc.close();
     trying.abort(new Error('another way was quicker'));
     // The picture's own connection starts where this one ended up.
@@ -485,17 +490,18 @@ export async function connect(mac, onStatus = () => {}, log = () => {}, { signal
     const tunnel = new TunnelClient(send);
     dc.onmessage = (e) => tunnel.handle(e.data);
     dc.onclose = () => tunnel.close();
-    const keepalive = setInterval(() => { if (dc.readyState === 'open') dc.send(frame(T.PING, 0)); }, 15_000);
-    pc.addEventListener('connectionstatechange', () => { if (pc.connectionState === 'closed' || pc.connectionState === 'failed') clearInterval(keepalive); });
+    // A note goes along with a ping, for the Mac's log; an older Mac ignores it.
+    const ping = (note = '') => { if (dc.readyState === 'open') dc.send(frame(T.PING, 0, new TextEncoder().encode(note))); };
+    const keepalive = setInterval(() => { if (dc.readyState === 'open') ping(); else clearInterval(keepalive); }, 15_000);
     // Is the Mac still there? A ping it answers within `ms` (after the page
     // was in the background, where the link may have been dropped).
     const probe = (ms = 1500) => new Promise((ok) => {
       if (dc.readyState !== 'open') { ok(false); return; }
       const timer = setTimeout(() => { tunnel.onPong = null; ok(false); }, ms);
       tunnel.onPong = () => { clearTimeout(timer); tunnel.onPong = null; ok(true); };
-      try { dc.send(frame(T.PING, 0)); } catch { clearTimeout(timer); ok(false); }
+      try { ping(); } catch { clearTimeout(timer); ok(false); }
     });
-    return { pc, dc, tunnel, probe, relayed: relay.length > 0, setupMs: Math.round(performance.now() - t0) };
+    return { pc, dc, tunnel, probe, ping, relayed: relay.length > 0, setupMs: Math.round(performance.now() - t0) };
   } catch (error) {
     signal?.removeEventListener('abort', giveUp);
     if (!signal?.aborted) log('dc-open', 'failed', { error: error.message, wsState: sig.state() });
@@ -528,7 +534,8 @@ export async function askTailscalePage(tunnel) {
 /**
  * Which path the selected candidate pair uses: LAN, Direct P2P, Relay or
  * Tailscale. `relayed`: the connection was made over the relay only, which the
- * browser's numbers don't show yet right after it opens.
+ * browser's numbers don't show yet right after it opens. `over`: how this
+ * device reaches the relay (udp, tcp or tls), where the browser tells it.
  */
 export async function pathInfo(pc, relayed = false) {
   const stats = await pc.getStats();
@@ -544,7 +551,7 @@ export async function pathInfo(pc, relayed = false) {
   if (relayed || l.candidateType === 'relay' || r.candidateType === 'relay') kind = 'Relay';
   else if (isTs(l.address) || isTs(r.address)) kind = 'Tailscale';
   else if (isPrivate(l.address) && isPrivate(r.address)) kind = 'LAN';
-  return { kind, local: `${l.candidateType} ${l.address || ''}:${l.port || ''}`, remote: `${r.candidateType} ${r.address || ''}:${r.port || ''}`,
+  return { kind, over: kind === 'Relay' ? l.relayProtocol || '' : '', local: `${l.candidateType} ${l.address || ''}:${l.port || ''}`, remote: `${r.candidateType} ${r.address || ''}:${r.port || ''}`,
     rttMs: pair.currentRoundTripTime != null ? Math.round(pair.currentRoundTripTime * 1000) : null };
 }
 

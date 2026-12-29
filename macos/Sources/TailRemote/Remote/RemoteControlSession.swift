@@ -28,7 +28,7 @@ struct RemoteTunnelRequest: Sendable {
 ///   0x11 response head JSON {"s": status, "h": {headers}}
 ///   0x12 response body bytes (repeat, <= 16 KB each; answers may interleave)
 ///   0x13 response end
-///   0x20 ping / 0x21 pong (id 0)
+///   0x20 ping / 0x21 pong (id 0); a ping may carry a note for this Mac's log
 @MainActor
 final class RemoteControlSession {
     let phoneId: String
@@ -40,6 +40,7 @@ final class RemoteControlSession {
     private(set) var selectedPeer = ""
 
     var onClosed: ((RemoteControlSession) -> Void)?
+    var onConnected: ((RemoteControlSession) -> Void)?
 
     private var rtc: OpaquePointer?
     private var box: Unmanaged<Box>?
@@ -49,6 +50,8 @@ final class RemoteControlSession {
     private var window = RemoteSendWindow()
     private var flushScheduled = false
     private var closed = false
+    private var connectedAt: TimeInterval = 0
+    private var lastHeard: TimeInterval = 0
     private var connectTimeout: DispatchWorkItem?
 
     private struct Incoming {
@@ -87,7 +90,7 @@ final class RemoteControlSession {
         }
         cfg.on_disconnected = { user in
             guard let user, let owner = Unmanaged<Box>.fromOpaque(user).takeUnretainedValue().owner else { return }
-            Task { @MainActor in owner.close() }
+            Task { @MainActor in owner.close(RemoteControlSession.ending(silentFor: ProcessInfo.processInfo.systemUptime - owner.lastHeard)) }
         }
         cfg.on_datachannel_message = { user, ptr, len in
             guard let user, let owner = Unmanaged<Box>.fromOpaque(user).takeUnretainedValue().owner,
@@ -130,9 +133,14 @@ final class RemoteControlSession {
         return RemoteConnect.holdBackTailscale(RemoteConnect.rankIPv6Last(sdp))
     }
 
-    func close() {
+    /// `why` is for the log, which has only connections that were up.
+    func close(_ why: String = "closed by this Mac") {
         guard !closed else { return }
         closed = true
+        if connected {
+            let lasted = Int(ProcessInfo.processInfo.systemUptime - connectedAt)
+            remoteLog.notice("control session \(shortID(self.phoneId), privacy: .public): ended after \(lasted, privacy: .public) s over \(self.path, privacy: .public): \(why, privacy: .public)")
+        }
         connectTimeout?.cancel()
         box?.takeUnretainedValue().detach()
         if let rtc { tailrtc_destroy(rtc) }
@@ -144,8 +152,23 @@ final class RemoteControlSession {
         onClosed?(self)
     }
 
+    /// The engine doesn't say why a connection ended. The phone is heard at
+    /// least every 15 s, and one that goes silent is given up after 30.
+    nonisolated static func ending(silentFor seconds: TimeInterval) -> String {
+        seconds < 20 ? "closed by the phone" : "nothing heard from the phone for \(Int(seconds)) s"
+    }
+
+    /// What a phone may write into the log: one short line of plain text.
+    nonisolated static func note(_ payload: Data) -> String? {
+        let text = String(decoding: payload.prefix(160), as: UTF8.self).filter { $0.isASCII && ($0.isLetter || $0.isNumber || " .,-".contains($0)) }
+        return text.isEmpty ? nil : text
+    }
+
     private func handleConnected() {
+        guard !closed else { return }
         connected = true
+        connectedAt = ProcessInfo.processInfo.systemUptime
+        lastHeard = connectedAt
         connectTimeout?.cancel()
         if let rtc {
             let capacity = 80
@@ -153,13 +176,15 @@ final class RemoteControlSession {
             tailrtc_get_selected_peer(rtc, &buf, capacity)
             selectedPeer = String(cString: buf)
         }
-        remoteLog.info("control session \(shortID(self.phoneId), privacy: .public): connected via \(self.path, privacy: .public) \(self.selectedPeer, privacy: .private)")
+        remoteLog.notice("control session \(shortID(self.phoneId), privacy: .public): connected via \(self.path, privacy: .public) \(self.selectedPeer, privacy: .private)")
+        onConnected?(self)
     }
 
     // MARK: - Tunnel
 
     private func handleFrame(_ data: Data) {
         guard !closed, data.count >= 5 else { return }
+        lastHeard = ProcessInfo.processInfo.systemUptime
         let bytes = [UInt8](data)
         let type = bytes[0]
         let id = UInt32(bytes[1]) << 24 | UInt32(bytes[2]) << 16 | UInt32(bytes[3]) << 8 | UInt32(bytes[4])
@@ -186,6 +211,9 @@ final class RemoteControlSession {
             guard let req = incoming.removeValue(forKey: id) else { return }
             run(id: id, req)
         case 0x20:
+            if let note = Self.note(payload) {
+                remoteLog.notice("control session \(shortID(self.phoneId), privacy: .public): the phone says: \(note, privacy: .public)")
+            }
             outgoing.addUrgent(RemoteSendQueue.frame(0x21, 0, Data()))
             flush()
         default:

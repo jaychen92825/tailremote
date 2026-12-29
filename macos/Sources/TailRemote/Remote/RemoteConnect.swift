@@ -83,7 +83,7 @@ final class RemoteConnect {
     func stop() {
         signaling?.stop()
         signaling = nil
-        for session in sessions.values { session.close() }
+        for session in sessions.values { session.close("P2P access stopped on this Mac") }
         sessions.removeAll()
         peerKeys.removeAll()
         // The code on show names this server, which may be about to change.
@@ -126,7 +126,7 @@ final class RemoteConnect {
     func removeDevice(id: String) {
         devices.remove(id: id)
         for (peer, session) in sessions where session.phoneId == id {
-            session.close()
+            session.close("the phone was removed from the list")
             sessions[peer] = nil
         }
         onRevoked?(id)
@@ -275,6 +275,12 @@ final class RemoteConnect {
             guard let self, self.sessions[closed.peer] === closed else { return }
             self.sessions[closed.peer] = nil
             self.onChange?()
+        }
+        // The phone goes on with the first way that opens and drops the others
+        // without a word: once the relay is up, the direct try isn't needed.
+        session.onConnected = { [weak self] opened in
+            guard let self, opened.relayed, let direct = self.sessions[peer], !direct.connected else { return }
+            direct.close()
         }
         sessions[slot] = session
         devices.touch(id: phoneId)

@@ -924,6 +924,18 @@ export function initSession({
     if (!session || session.pc?.connectionState !== 'connected') return;
     session.sendRaw(document.visibilityState === 'hidden' ? 'viewer-paused' : 'viewer-resumed');
   };
+  // Inside the remote page: it noticed that nothing came through any more and
+  // has made a new connection to the Mac. The picture's own one most likely
+  // went silent with it: make a new one now, seconds before the browser gives
+  // the old one up. One that still works stays.
+  window.addEventListener('message', (event) => {
+    if (event.source !== window.parent || window.parent === window || event.origin !== location.origin || event.data?.type !== 'tr-new-link') return;
+    if (current?.pc?.connectionState === 'connected' && !ov()?.isStalled()) return;
+    if (ov()?.hostUpdating || suppressAutoReconnect || !getDisplay()) return;
+    if (document.visibilityState !== 'visible') { pendingReconnect = true; return; }
+    clearAutoReconnect(true);
+    connect();
+  });
   document.addEventListener('visibilitychange', notifyVisibility);
   document.addEventListener('visibilitychange', recoverConnection);
   window.addEventListener('online', recoverConnection);
