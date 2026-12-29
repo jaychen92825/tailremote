@@ -169,12 +169,13 @@ test('the toolbar on a computer can be arranged', { timeout: 45000 }, async (t) 
       assert.equal(await cdp.evaluate('document.activeElement.id'), 'stage');
     });
 
-    await t.test('a button dragged out of it goes into More, and works there', async () => {
+    await t.test('a button dragged from it into More works there', async () => {
       await arrange();
-      await drag(byId('sound'), { x: 300, y: 500 });
-      await mouse.release({ x: 300, y: 500 });
+      const to = await place(byId('micButton'));
+      await drag(byId('sound'), to);
+      await mouse.release(to);
       assert.equal(await bar(), 'qualityButton dockKey-5 uploadButton pipButton');
-      assert.equal(await more(), 'appsButton micButton sound dockKey-1 dockKey-2 dockKey-3 dockKey-4');
+      assert.match(await more(), /^(?=.*\bsound\b)(?=.*micButton).* dockKey-1 dockKey-2 dockKey-3 dockKey-4$/);
       await quiet();
       await mouse.click(byId('arrangeDone'));
       await mouse.click(byId('moreButton'));
@@ -214,11 +215,72 @@ test('the toolbar on a computer can be arranged', { timeout: 45000 }, async (t) 
       await cdp.wait(`!${byId('panel')}.open`);
     });
 
+    await t.test('a button dropped on the picture stays there, also when the toolbar hides', async () => {
+      const screen = `[...document.querySelectorAll('.screenButton')].filter((b) => b.offsetWidth).map((b) => b.id || b.dataset.shortcut).join(' ')`;
+      const box = (expression) => cdp.evaluate(`(() => { const r = ${expression}.getBoundingClientRect(); return [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom].map(Math.round); })()`);
+      await arrange();
+      // Near the right edge, then one that is nearly in line under it, and one out of the toolbar.
+      for (const [from, to] of [[shortcut(1), { x: 1245, y: 300 }], [shortcut(3), { x: 1242, y: 360 }], [byId('appsButton'), { x: 300, y: 505 }]]) {
+        await drag(from, to);
+        await mouse.release(to);
+      }
+      assert.equal(await cdp.evaluate(screen), 'dockKey-1 dockKey-3 appsButton');
+      assert.equal(await cdp.evaluate(`document.querySelectorAll('.toolbarGhost, .landing').length`), 0);
+      assert.equal((await box(shortcut(1)))[2], 12);
+      assert.equal((await box(shortcut(3)))[2], 12);
+      const [left, top] = await box(byId('appsButton'));
+      assert.ok(Math.abs(left + 20 - 300) <= 1 && Math.abs(top + 20 - 505) <= 1, `${left} ${top}`);
+      // Taken again it stays under the pointer, and a click alone does nothing.
+      await mouse.click(byId('appsButton'));
+      const start = await place(byId('appsButton'), 0.3);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 });
+      await mouse.move({ x: start.x + 60, y: start.y + 40 });
+      await mouse.release({ x: start.x + 60, y: start.y + 40 });
+      assert.deepEqual((await box(byId('appsButton'))).slice(0, 2), [left + 60, top + 40]);
+      await quiet();
+      await mouse.click(byId('arrangeDone'));
+      await cdp.wait(`!(${isOpen})`);
+
+      // Unpinned, a click on the picture hides the toolbar.
+      await mouse.click(byId('pinBarButton'));
+      await cdp.evaluate(`(${byId('stage')}.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), true)`);
+      await cdp.wait(`${byId('toolbar')}.classList.contains('collapsed')`);
+      await mouse.click(shortcut(1));
+      await cdp.wait('window.keys.length === 4');
+      assert.equal(await cdp.evaluate(takeKeys), '+ControlLeft +ArrowUp -ArrowUp -ControlLeft');
+      assert.deepEqual(await cdp.evaluate('window.clicks.splice(0)'), []);
+      await cdp.wait(`document.activeElement.id === 'stage'`);
+      await mouse.click(byId('appsButton'));
+      await cdp.wait(`${byId('panel')}.open`);
+      await mouse.click(byId('appsButton'));
+      await cdp.wait(`!${byId('panel')}.open && document.activeElement.id === 'stage'`);
+
+      // At the edge in a window of any size.
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 600, deviceScaleFactor: 1, mobile: false });
+      assert.equal((await box(shortcut(1)))[2], 12);
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await cdp.evaluate(`(${byId('revealBar')}.click(), true)`);
+      await cdp.wait(`!${byId('toolbar')}.getAnimations({ subtree: true }).length`);
+      await mouse.click(byId('pinBarButton'));
+      await cdp.wait(`${byId('pinBarButton')}.getAttribute('aria-pressed') === 'true'`);
+
+      // And back into the toolbar.
+      await arrange();
+      const to = await place(byId('uploadButton'), -0.3);
+      await drag(byId('appsButton'), to);
+      await mouse.release(to);
+      assert.match(await bar(), /appsButton uploadButton/);
+      await mouse.click(byId('arrangeDone'));
+      assert.equal(await cdp.evaluate(screen), 'dockKey-1 dockKey-3');
+    });
+
     await t.test('it is the same after a reload', async () => {
       const before = await bar();
+      const kept = await ids('.screenButton');
       await cdp.send('Page.reload');
       await cdp.wait(`window.peer?.connectionState === 'connected' && document.getElementById('connection').hidden && Boolean(${shortcut(5)})`);
       assert.equal(await bar(), before);
+      assert.equal(await ids('.screenButton'), kept);
     });
 
     await t.test('in a narrow window words go first, then buttons, until there is room', async () => {

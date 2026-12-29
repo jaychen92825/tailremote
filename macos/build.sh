@@ -84,8 +84,8 @@ if [[ "$touch_experiment" == "1" ]]; then
     /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.jaychen92825.tailremote.touch' "$plist"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleName TailRemote Touch' "$plist"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName TailRemote Touch' "$plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TOUCH_EXPERIMENT_VERSION:-2.5.18}" "$plist"
-    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TOUCH_EXPERIMENT_VERSION:-2.5.18}" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${TOUCH_EXPERIMENT_VERSION:-2.5.19}" "$plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${TOUCH_EXPERIMENT_VERSION:-2.5.19}" "$plist"
     # Texts macOS adds itself (errors, dialog buttons) follow the Mac's
     # language only for the languages named here.
     /usr/libexec/PlistBuddy -c 'Add :CFBundleAllowMixedLocalizations bool true' -c 'Add :CFBundleLocalizations array' "$plist"

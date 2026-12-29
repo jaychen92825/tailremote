@@ -1,8 +1,9 @@
 // The toolbar on a computer, arranged by its user: which buttons stand in it,
-// in what order, and which wait in the More menu. Buttons are dragged between
-// the two, or clicked to move across; a shortcut can stand in the toolbar this
-// way. The ends stay: the pin and the displays on the left, More, Disconnect
-// and Full screen on the right. (Phones and tablets: dock-layout.js.)
+// in what order, which wait in the More menu, and which are kept on the
+// picture, where they stay when the toolbar hides. Buttons are dragged between
+// the three, or clicked to move between toolbar and menu. The toolbar's ends
+// stay: the pin and the displays on the left, More, Disconnect and Full screen
+// on the right. (Phones and tablets: dock-layout.js.)
 //
 // Arranging lasts as long as the menu is open for it. What the window has no
 // room for goes without its words first, then into More until there is room.
@@ -13,58 +14,96 @@ import { dropIndex } from './dock-layout.js';
 const STORAGE_KEY = 'tailremote.toolbarLayout';
 // Less than this is a click, not a drag.
 const DRAG_PX = 5;
+// On the picture: how far from the window's edges a button stays, and how near
+// to an edge, or to the line another button is on, it is drawn to it.
+const EDGE = 12;
+const SNAP = 8;
 
+const clamp01 = (n) => Math.max(0, Math.min(1, n));
 const names = (list) => (Array.isArray(list) ? [...new Set(list.filter((id) => typeof id === 'string' && id))] : []);
 
 export function readToolbarLayout(storage = localStore()) {
   let saved = null;
   try { saved = JSON.parse(storage?.getItem?.(STORAGE_KEY) || 'null'); } catch {}
-  return { bar: names(saved?.bar), menu: names(saved?.menu) };
+  const screen = {};
+  for (const [id, at] of Object.entries(saved?.screen || {})) {
+    if (Number.isFinite(at?.x) && Number.isFinite(at?.y)) screen[id] = { x: clamp01(at.x), y: clamp01(at.y) };
+  }
+  return { bar: names(saved?.bar), menu: names(saved?.menu), screen };
 }
 
-export function writeToolbarLayout({ bar, menu }, storage = localStore()) {
-  try { storage?.setItem?.(STORAGE_KEY, JSON.stringify({ bar, menu })); } catch {}
+export function writeToolbarLayout({ bar, menu, screen }, storage = localStore()) {
+  try { storage?.setItem?.(STORAGE_KEY, JSON.stringify({ bar, menu, screen })); } catch {}
 }
 
 /**
- * Where everything goes: `bar` and `menu` (its buttons) in order, and `keys`,
- * the shortcuts in the menu. `inBar` and `inMenu` say where a button is that
+ * Where everything goes: `bar` and `menu` (its buttons) in order, `keys`, the
+ * shortcuts in the menu, and `screen`, the places on the picture. `inBar` and `inMenu` say where a button is that
  * was never moved. Shortcuts always keep the order of their own list, which
  * Settings can change too; `saved.bar` says where among the others they are.
  */
 export function placeButtons(saved, { inBar, inMenu, shortcuts }) {
   const buttons = [...inBar, ...inMenu];
-  const places = saved.bar.filter((id) => buttons.includes(id) || shortcuts.includes(id));
+  const screen = Object.fromEntries(Object.entries(saved.screen).filter(([id]) => buttons.includes(id) || shortcuts.includes(id)));
+  const places = saved.bar.filter((id) => !screen[id] && (buttons.includes(id) || shortcuts.includes(id)));
   const queue = shortcuts.filter((id) => places.includes(id));
   const bar = places.map((id) => (shortcuts.includes(id) ? queue.shift() : id));
-  const menu = saved.menu.filter((id) => buttons.includes(id) && !bar.includes(id));
-  for (const id of inBar) if (!bar.includes(id) && !menu.includes(id)) bar.push(id);
-  for (const id of inMenu) if (!bar.includes(id) && !menu.includes(id)) menu.push(id);
-  return { bar, menu, keys: shortcuts.filter((id) => !bar.includes(id)) };
+  const menu = saved.menu.filter((id) => !screen[id] && buttons.includes(id) && !bar.includes(id));
+  const placed = (id) => screen[id] || bar.includes(id) || menu.includes(id);
+  for (const id of inBar) if (!placed(id)) bar.push(id);
+  for (const id of inMenu) if (!placed(id)) menu.push(id);
+  return { bar, menu, keys: shortcuts.filter((id) => !screen[id] && !bar.includes(id)), screen };
 }
 
-/** `id` taken from where it is and put at `index` in the toolbar or in its part of the menu. */
-export function moveButton({ bar, menu, keys }, id, to, index, isShortcut) {
-  const next = { bar: bar.filter((b) => b !== id), menu: menu.filter((b) => b !== id), keys: keys.filter((b) => b !== id) };
-  next[to === 'bar' ? 'bar' : isShortcut ? 'keys' : 'menu'].splice(index, 0, id);
+/**
+ * `id` taken from where it is and put `at` this index in the toolbar ('bar') or
+ * in its part of the menu ('menu'), or `at` this place on the picture ('screen').
+ */
+export function moveButton({ bar, menu, keys, screen }, id, to, at, isShortcut) {
+  const without = (list) => list.filter((b) => b !== id);
+  const next = { bar: without(bar), menu: without(menu), keys: without(keys), screen: { ...screen } };
+  delete next.screen[id];
+  if (to === 'screen') next.screen[id] = at;
+  else next[to === 'bar' ? 'bar' : isShortcut ? 'keys' : 'menu'].splice(at, 0, id);
   return next;
 }
 
 /** The shortcut list in the order they now stand in, toolbar and menu each on their own. */
 export function shortcutOrder(shortcuts, { bar, keys }) {
   const inBar = bar.filter((id) => shortcuts.includes(id));
-  const has = new Set(inBar);
-  const rest = [...keys];
-  return shortcuts.map((id) => (has.has(id) ? inBar : rest).shift());
+  const inMenu = [...keys];
+  // Which of the two it was taken from, before any is.
+  const queues = shortcuts.map((id) => (bar.includes(id) ? inBar : keys.includes(id) ? inMenu : [id]));
+  return queues.map((queue) => queue.shift());
+}
+
+/**
+ * A button's place on the picture for its middle at `x`, `y`: 0 to 1 of the way
+ * from the left to the right edge and from top to bottom, so one at an edge or
+ * in a corner is there in a window of any size. `others`: the places taken.
+ */
+export function screenPlace({ x, y }, view, size, others = []) {
+  const along = (middle, whole, own, taken) => {
+    const room = whole - own - 2 * EDGE;
+    if (room <= 0) return 0;
+    const at = clamp01((middle - own / 2 - EDGE) / room);
+    return [0, 1, ...taken].find((line) => Math.abs(line - at) * room <= SNAP) ?? at;
+  };
+  return {
+    x: along(x, view.width, size.width, others.map((other) => other.x)),
+    y: along(y, view.height, size.height, others.map((other) => other.y)),
+  };
 }
 
 /**
  * `before`: the toolbar's node that the buttons stand in front of. `main` and
  * `rows`: the menu's parts for buttons and for shortcuts. `inBar`, `inMenu`:
- * the ids of the buttons, as they stand at first.
+ * the ids of the buttons, as they stand at first. `onUse`: a button on the
+ * picture was clicked.
  */
 export function installToolbarLayout({
-  toolbar, before, menu, main, rows, inBar, inMenu, onOrder = () => {}, onFull = () => {}, onDone = () => {}, storage,
+  toolbar, before, menu, main, rows, inBar, inMenu, onOrder = () => {}, onFull = () => {}, onDone = () => {},
+  onUse = () => {}, storage,
 }) {
   const viewer = toolbar.parentElement;
   const buttons = new Map([...inBar, ...inMenu].map((id) => [id, document.getElementById(id)]));
@@ -83,6 +122,7 @@ export function installToolbarLayout({
     return null;
   };
   const inToolbar = (button) => button.parentNode === toolbar;
+  const onScreen = (button) => button.parentNode === viewer;
   const seen = (ids) => ids.filter((id) => node(id)?.offsetWidth > 0);
   const places = () => placeButtons(saved, { inBar, inMenu, shortcuts: [...shortcuts.keys()] });
 
@@ -95,15 +135,27 @@ export function installToolbarLayout({
     }
   }
 
-  function place({ bar, menu: items, keys }) {
+  // Puts a button at its place on the picture; without one, back in line.
+  function float(button, at) {
+    const side = (f) => (at ? `calc(${EDGE}px + (100% - ${2 * EDGE}px) * ${f})` : '');
+    button.classList.toggle('screenButton', Boolean(at));
+    button.style.left = side(at?.x);
+    button.style.top = side(at?.y);
+    button.style.transform = at ? `translate(${-100 * at.x}%, ${-100 * at.y}%)` : '';
+  }
+
+  function place({ bar, menu: items, keys, screen }) {
     line(toolbar, nodes(bar.filter((id) => !spilled.includes(id))), before);
     line(main, nodes([...items, ...spilled.filter((id) => buttons.has(id))]));
     line(rows, nodes([...keys, ...spilled.filter((id) => shortcuts.has(id))]));
-    for (const button of [...buttons.values(), ...shortcuts.values()]) {
-      if (inToolbar(button)) button.removeAttribute('role');
-      else button.setAttribute('role', 'menuitem');
+    // Below the toolbar and its menu, where they meet.
+    line(viewer, nodes(Object.keys(screen)), toolbar);
+    for (const [id, button] of [...buttons, ...shortcuts]) {
+      float(button, screen[id]);
+      if (menu.contains(button)) button.setAttribute('role', 'menuitem');
+      else button.removeAttribute('role');
     }
-    for (const button of shortcuts.values()) button.title = inToolbar(button) ? button.dataset.tip : '';
+    for (const button of shortcuts.values()) button.title = menu.contains(button) ? '' : button.dataset.tip;
     main.hidden = !main.children.length;
     rows.parentElement.hidden = !rows.children.length;
   }
@@ -141,7 +193,7 @@ export function installToolbarLayout({
   }
 
   function settle(next) {
-    saved = { bar: next.bar, menu: next.menu };
+    saved = { bar: next.bar, menu: next.menu, screen: next.screen };
     writeToolbarLayout(saved, storage);
     const list = [...shortcuts.keys()];
     const order = shortcutOrder(list, next);
@@ -153,7 +205,8 @@ export function installToolbarLayout({
     if (spilled.length) onFull();
   }
 
-  // To the other side: the end of the toolbar, or of its part of the menu.
+  // To the end of its part of the menu, or from there or the picture to the
+  // end of the toolbar.
   function moveAcross(id) {
     const now = places();
     const to = inToolbar(node(id)) ? 'menu' : 'bar';
@@ -167,7 +220,7 @@ export function installToolbarLayout({
     change();
     if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     for (const [button, [parent, old]] of from) {
-      if (button.parentNode !== parent || button.classList.contains('landing')) continue;
+      if (button.parentNode !== parent || onScreen(button) || button.classList.contains('landing')) continue;
       const now = button.getBoundingClientRect();
       const dx = old.left - now.left, dy = old.top - now.top;
       if (Math.hypot(dx, dy) > 1) button.animate?.([{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], { duration: 160, easing: 'ease-out' });
@@ -185,19 +238,52 @@ export function installToolbarLayout({
     viewer.append(ghost);
     button.classList.add('landing');
     toolbar.classList.add('dragging');
-    Object.assign(drag, { ghost, start: places(), at: '', next: null });
+    // One that is on the picture stays under the pointer where it was taken.
+    const box = button.getBoundingClientRect();
+    const held = onScreen(button) ? { x: drag.x - box.left - box.width / 2, y: drag.y - box.top - box.height / 2 } : { x: 0, y: 0 };
+    Object.assign(drag, { ghost, held, start: places(), at: '', next: null, zone: null });
+  }
+
+  // What the pointer is over. The toolbar gets narrower when its words go to
+  // make room: it counts as wide as it has been since the pointer came.
+  function zoneAt(x, y) {
+    const over = (r) => r && x > r.left - 6 && x < r.right + 6 && y < r.bottom + 6;
+    const bar = toolbar.getBoundingClientRect();
+    if (over(bar) || over(drag.zone)) {
+      const { left, right, bottom } = drag.zone || bar;
+      drag.zone = { left: Math.min(left, bar.left), right: Math.max(right, bar.right), bottom };
+      return 'bar';
+    }
+    drag.zone = null;
+    const box = menu.getBoundingClientRect();
+    return over(box) && y > box.top - 6 ? 'menu' : 'screen';
   }
 
   function follow(x, y) {
     const view = viewer.getBoundingClientRect();
-    const { ghost, id, start } = drag;
+    const { ghost, id, start, held } = drag;
+    const isShortcut = shortcuts.has(id);
+    const to = zoneAt(x, y);
+    ghost.hidden = to === 'screen';
+    if (to === 'screen') {
+      // Here the button itself is what moves.
+      const button = node(id);
+      const put = (at) => { drag.next = moveButton(start, id, 'screen', at, isShortcut); };
+      if (drag.at !== to) {
+        drag.at = to;
+        put({ x: 0, y: 0 });
+        slide(() => render(drag.next));
+      }
+      const others = Object.entries(start.screen).filter(([other]) => other !== id).map(([, at]) => at);
+      put(screenPlace({ x: x - view.left - held.x, y: y - view.top - held.y }, view,
+        { width: button.offsetWidth, height: button.offsetHeight }, others));
+      float(button, drag.next.screen[id]);
+      return;
+    }
     // Under the pointer's tip, so the place it would land in stays in sight.
     ghost.style.translate = `${Math.round(x - view.left - ghost.offsetWidth / 2)}px ${Math.round(y - view.top + 16)}px`;
-    // The toolbar and everything beside it, or the menu and everything below:
-    // where they are laid out, not where they are sliding from.
+    // Where the others are laid out, not where they are sliding from.
     const bar = toolbar.getBoundingClientRect();
-    const isShortcut = shortcuts.has(id);
-    const to = y < bar.bottom + 6 ? 'bar' : 'menu';
     const list = start[to === 'bar' ? 'bar' : isShortcut ? 'keys' : 'menu'].filter((other) => other !== id);
     const others = seen(list).filter((other) => inToolbar(node(other)) === (to === 'bar'));
     const top = menu.getBoundingClientRect().top - menu.scrollTop;
@@ -217,7 +303,7 @@ export function installToolbarLayout({
     drag = null;
     try { toolbar.releasePointerCapture(pointer); } catch {}
     if (!ghost) {
-      if (keep) moveAcross(id);
+      if (keep && !onScreen(node(id))) moveAcross(id);
       return;
     }
     ghost.remove();
@@ -229,7 +315,7 @@ export function installToolbarLayout({
 
   // While arranging, the buttons are moved, not used: these run before the
   // buttons' own handlers.
-  toolbar.addEventListener('pointerdown', (e) => {
+  viewer.addEventListener('pointerdown', (e) => {
     if (!arranging) return;
     const id = idOf(e.target);
     if (!id) return;
@@ -253,8 +339,12 @@ export function installToolbarLayout({
       if (e.pointerId === drag?.pointer) drop(type === 'pointerup');
     });
   }
-  toolbar.addEventListener('click', (e) => {
-    if (!arranging) return;
+  viewer.addEventListener('click', (e) => {
+    if (!arranging) {
+      const used = node(idOf(e.target));
+      if (used && onScreen(used)) setTimeout(() => onUse(used), 0);
+      return;
+    }
     const id = idOf(e.target);
     if (!id && !menu.contains(e.target)) return;
     e.preventDefault();
@@ -284,6 +374,8 @@ export function installToolbarLayout({
 
   return {
     get arranging() { return arranging; },
+    /** Whether a press on this is part of arranging. */
+    holds: (target) => arranging && (toolbar.contains(target) || Boolean(idOf(target))),
     /** The shortcuts, id to button, in the order of their list. */
     setShortcuts(list) {
       const same = (a, b) => a.length === b.length && a.every((item, i) => item === b[i]);
@@ -291,8 +383,12 @@ export function installToolbarLayout({
       for (const [id, button] of shortcuts) if (list.get(id) !== button) button.remove();
       // Its place goes with it: a new one may get the same id.
       if (mac) {
-        const bar = saved.bar.filter((id) => buttons.has(id) || list.has(id));
-        if (bar.length < saved.bar.length) writeToolbarLayout(saved = { ...saved, bar }, storage);
+        const there = (id) => buttons.has(id) || list.has(id);
+        const bar = saved.bar.filter(there);
+        const screen = Object.fromEntries(Object.entries(saved.screen).filter(([id]) => there(id)));
+        if (bar.length < saved.bar.length || Object.keys(screen).length < Object.keys(saved.screen).length) {
+          writeToolbarLayout(saved = { ...saved, bar, screen }, storage);
+        }
       }
       shortcuts = list;
       render();
@@ -302,7 +398,7 @@ export function installToolbarLayout({
       if (platform === known) return;
       known = platform;
       mac = platform === 'macos';
-      saved = platform && !mac ? { bar: [], menu: [] } : readToolbarLayout(storage);
+      saved = platform && !mac ? { bar: [], menu: [], screen: {} } : readToolbarLayout(storage);
       for (const id of inMenu) buttons.get(id).hidden = !mac;
       render();
     },

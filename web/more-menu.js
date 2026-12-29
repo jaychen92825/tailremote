@@ -2,7 +2,7 @@
 // buttons into it (mobile-ui.js); on a computer it holds what the toolbar has
 // no room for: the Mac's apps and windows, the microphone, and shortcuts. Its
 // user can arrange that (toolbar-layout.js), so any of them may stand in the
-// toolbar instead.
+// toolbar or on the picture instead.
 
 import { noteDismissTap } from './dismiss-tap.js';
 import { installHoldKey } from './hold-key.js';
@@ -133,7 +133,7 @@ export function installComputerMore({ input, getHost, openApps, closePanel, rest
 
   const popup = installMorePopup({
     wrap, button, menu, closePanel,
-    holds: (target) => layout.arranging && toolbar.contains(target),
+    holds: (target) => layout.holds(target),
     onClose: () => {
       setArranging(false);
       // Back to the picture, so what is typed next goes to the Mac.
@@ -151,6 +151,7 @@ export function installComputerMore({ input, getHost, openApps, closePanel, rest
     },
     onFull: () => showToast(t('toolbar.arrangeFull'), 4000),
     onDone: () => popup.close(),
+    onUse: restoreStageFocus,
   });
 
   function setArranging(on) {
@@ -167,7 +168,7 @@ export function installComputerMore({ input, getHost, openApps, closePanel, rest
   const shortcuts = () => readShortcuts({ platform: getHost()?.platform, touch: false });
 
   // A shortcut's button: a row in the menu with its keys at the end, or its
-  // icon (its keys, if it has none) in the toolbar.
+  // icon (its keys, if it has none) in the toolbar and on the picture.
   function shortcutButton(id, codes) {
     const icon = shortcutIcon(codes);
     const name = shortcutName(codes, t);

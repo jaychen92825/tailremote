@@ -226,8 +226,8 @@ export function installPanels({
   document.addEventListener('pointerdown', (e) => {
     if (!panel.open) return;
     if (panel.contains(e.target) || toolbar.contains(e.target)) return;
-    // The Apps button at the bottom opens and closes the panel itself.
-    if (e.target.closest?.('#dockApps')) return;
+    // A button at the bottom or on the picture opens and closes the panel itself.
+    if (e.target.closest?.('#dockApps, .screenButton')) return;
     // Showing the toolbar over an open panel keeps the panel (the app
     // manager moves down to make room).
     if (e.target.closest?.('#revealBar')) return;

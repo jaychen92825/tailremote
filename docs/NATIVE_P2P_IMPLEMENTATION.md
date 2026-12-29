@@ -1153,6 +1153,14 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.19: buttons on the picture, on a computer too
+
+- Report (Jay): 2.5.18 could only arrange the toolbar; a button couldn't be
+  kept on the picture as on the phone. It was left out because it covers part
+  of the picture; that is for the user to decide. See Arrange buttons (on a
+  computer) in DEVELOPMENT.md.
+- Not tried yet: Safari and Firefox.
+
 ### 2.5.18: the computer's toolbar in your own order
 
 - Request (Jay): arranging the buttons, as on the phone, in the viewer on a
@@ -1160,7 +1168,6 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
 - A toolbar too wide for its window used to stick out of its frame; it now
   drops its words, then moves buttons into More.
 - Only `web/` changed: the Mac serves it, so there is nothing to deploy.
-- Not tried yet: Safari and Firefox, and a real Mac on the other end.
 
 ### 2.5.17: Files both ways, also over P2P and the relay
 
