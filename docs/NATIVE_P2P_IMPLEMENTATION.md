@@ -1153,6 +1153,16 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.26: the virtual display after a start with the screens asleep
+
+- Found while updating the other Mac over SSH with its screen asleep: twice
+  the new version reported that macOS could not activate the virtual
+  display's mode, and left it at another size. With the screen awake the same
+  size was taken at once. It is now tried again when the screens wake. See The
+  virtual display after a start with the screens asleep in DEVELOPMENT.md.
+- Tests: `VirtualDisplayRestoreTests.swift`, with a stand-in for macOS. Not
+  tried yet: a real start with the screen asleep.
+
 ### 2.5.25: Tailscale before the direct path
 
 - Wish (Jay): local network, then Tailscale, then P2P. Until now the local
@@ -1175,10 +1185,10 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   the browser ranks the local network over Tailscale over the direct path.
 - The path is called LAN also where the browser hides the device's own
   address.
-- The keyboard light of 2.5.24: macOS drops a level that is set while the
-  screen sleeps (seen on a Mac with macOS 26.6: accepted, and still 0 two
-  seconds later; that its screen slept is an assumption). It is now set again
-  until the light is seen on.
+- The keyboard light of 2.5.24: while the screen sleeps it reads 0 (seen on a
+  Mac with macOS 26.6: 0 while asleep, also after a level was set; that level
+  was there four seconds after waking it). That is how 0 got to be put back: a
+  viewer that wakes the Mac. It is now set again until the light is seen on.
 - Tests: `tests/remote-path-order.test.mjs`,
   `tests/e2e/remote-fallback.test.mjs` (real browser, the Mac's side
   simulated), `KeyboardBacklightTests.swift`. Not tried yet: a real phone with

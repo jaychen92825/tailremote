@@ -286,7 +286,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.host.displays.loadSettings()
                     if self.host.media.sessionCount == 0 { self.host.displays.restorePhysicalModes() }
                     do { try await self.host.displays.restoreVirtual() }
-                    catch { self.host.displayError = error.localizedDescription }
+                    catch {
+                        self.host.displayError = error.localizedDescription
+                        self.host.displays.retryVirtualOnWake { [weak self] in
+                            self?.host.displayError = nil
+                            self?.mainWindow?.model.refreshLocal()
+                        }
+                    }
                     // Windows it had moved go back too, unless the phone is
                     // here again before the usual wait is over.
                     self.host.windows.pruneQuitApps()

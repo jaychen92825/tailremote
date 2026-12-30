@@ -14,8 +14,9 @@ import Foundation
 /// is off is left alone, automatic brightness included, and one that comes on
 /// while the cover is up is turned off then, with its level noted.
 ///
-/// While the screen sleeps macOS takes a new level without a word and drops
-/// it. So the light counts as back only once it is seen on, like the screen.
+/// While the screen sleeps the light is off and its level reads 0, which is
+/// how a viewer that woke the Mac met it. A level set then shows only once the
+/// screen is awake, so the light counts as back when it is seen on.
 @MainActor
 final class KeyboardBacklight {
     struct State: Equatable {

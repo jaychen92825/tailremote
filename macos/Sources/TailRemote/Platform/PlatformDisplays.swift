@@ -67,6 +67,8 @@ final class PlatformDisplays {
     private let file: URL
     private var monitor: TVVirtualMonitor?
     private var configuringVirtual = false
+    private var wakeObserver: NSObjectProtocol?
+    private var retryTask: Task<Void, Never>?
     private var settings = Settings()
     var virtualDisplayIDProvider: (() -> CGDirectDisplayID?)?
     var displayModeProvider: ((CGDirectDisplayID) -> PlatformDisplayMode?)?
@@ -168,6 +170,40 @@ final class PlatformDisplays {
                 VirtualSpec(width: $0.width, height: $0.height, hiDPI: saved.hiDPI, refreshRate: saved.refreshRate)
             } ?? saved
             _ = try await applyVirtual(spec)
+        }
+    }
+
+    /// `restoreVirtual` failed. While the screens sleep macOS gives the virtual
+    /// display no mode, and TailRemote is often started then: updated from
+    /// afar, or opened again after a crash. Tries once more each time they wake
+    /// (now, if they are awake) until there is one; `done` is called then.
+    func retryVirtualOnWake(center: NotificationCenter = NSWorkspace.shared.notificationCenter,
+                            waits: [Double] = [0.5, 1.5, 3],
+                            awake: () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) == 0 },
+                            done: @escaping @MainActor () -> Void) {
+        guard wakeObserver == nil else { return }
+        wakeObserver = center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.retryVirtual(center, waits, done) }
+        }
+        if awake() { retryVirtual(center, waits, done) }
+    }
+
+    private func retryVirtual(_ center: NotificationCenter, _ waits: [Double], _ done: @escaping @MainActor () -> Void) {
+        guard retryTask == nil, wakeObserver != nil else { return }
+        retryTask = Task { @MainActor [weak self] in
+            defer { self?.retryTask = nil }
+            for wait in waits {
+                try? await Task.sleep(for: .seconds(wait))
+                guard let self else { return }
+                // A viewer may have made one meanwhile, or taken it away.
+                var settled = self.activeVirtualDisplayID != nil || self.settings.virtualDisplay == nil
+                if !settled { settled = (try? await self.restoreVirtual()) != nil }
+                guard settled else { continue }
+                if let observer = self.wakeObserver { center.removeObserver(observer) }
+                self.wakeObserver = nil
+                done()
+                return
+            }
         }
     }
 

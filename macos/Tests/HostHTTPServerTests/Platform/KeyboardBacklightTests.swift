@@ -6,7 +6,7 @@ import XCTest
 private final class FakeKeyboardClient: NSObject {
     var level: Float
     var auto: Bool
-    /// The screen sleeps: a new level is taken without a word and dropped.
+    /// The screen sleeps: the light is off and reads 0, whatever its level is.
     var asleep = false
     private(set) var levelsSet: [Float] = []
 
@@ -16,10 +16,10 @@ private final class FakeKeyboardClient: NSObject {
     }
 
     @objc(copyKeyboardBacklightIDs) func ids() -> NSArray { [NSNumber(value: UInt64(7))] }
-    @objc(brightnessForKeyboard:) func brightness(_ id: UInt64) -> Float { level }
+    @objc(brightnessForKeyboard:) func brightness(_ id: UInt64) -> Float { asleep ? 0 : level }
     @objc(isAutoBrightnessEnabledForKeyboard:) func isAuto(_ id: UInt64) -> Bool { auto }
     @objc(setBrightness:forKeyboard:) func setBrightness(_ value: Float, id: UInt64) -> Bool {
-        if !asleep { level = value }
+        level = value
         levelsSet.append(value)
         return true
     }
@@ -110,9 +110,24 @@ final class KeyboardBacklightTests: XCTestCase {
         XCTAssertEqual(mac.level, 0.8)
     }
 
-    /// Locked right after the viewer left, or the lid closed: the level is
-    /// dropped, and set again once the screen is awake.
-    func testALightPutBackWhileTheScreenSleepsIsSetAgain() {
+    /// How it went wrong: the viewer wakes the Mac, and the light still reads 0.
+    func testAViewerThatWakesTheMac() {
+        let mac = FakeKeyboardClient(level: 0.5, auto: true)
+        mac.asleep = true
+        let light = KeyboardBacklight(client: mac)
+        look(light, 0)
+        XCTAssertNil(light.original)
+        mac.asleep = false
+        look(light, 2)
+        look(light, 3.2)
+        XCTAssertEqual(mac.level, 0)
+        light.putBack()
+        XCTAssertEqual(mac.level, 0.5)
+        XCTAssertTrue(mac.auto)
+    }
+
+    /// Locked right after the viewer left, or the lid closed.
+    func testALightPutBackWhileTheScreenSleepsIsWatchedUntilItIsOn() {
         let mac = FakeKeyboardClient(level: 0.5, auto: true)
         let light = KeyboardBacklight(client: mac)
         look(light, 0)
@@ -120,7 +135,6 @@ final class KeyboardBacklightTests: XCTestCase {
         mac.asleep = true
         light.putBack()
         XCTAssertFalse(light.isBack(last: true))
-        XCTAssertEqual(mac.level, 0)
         XCTAssertNotNil(light.returning)
         mac.asleep = false
         XCTAssertTrue(light.isBack(last: false))
