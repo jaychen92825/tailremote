@@ -43,6 +43,12 @@ final class MediaEngine {
     private var captureRestartTask: Task<Void, Never>?
     var onAllSessionsClosed: (() -> Void)?
     var onSessionCountChanged: ((Int) -> Void)?
+    /// Another device operates the Mac now, or none.
+    var onOperatorChanged: (() -> Void)?
+    /// The name a paired phone has in the Mac's list; its id in small letters.
+    var phoneName: ((_ phoneID: String) -> String?)?
+    let desk = ControlDesk()
+    private var lastOperator: String?
 
     deinit {
         if let observer = screenWakeObserver {
@@ -166,6 +172,95 @@ final class MediaEngine {
 
     init(backend: TailRTCBackend = TailRTCBackend(useSystemAudioCapture: true)) {
         self.backend = backend
+        desk.isIdle = { [weak self] key in
+            self?.sessions.values.contains { $0.deviceKey == key && !$0.asleep && !$0.inBackground } != true
+        }
+        desk.onReply = { [weak self] key, reply in
+            for session in self?.sessions.values.filter({ $0.deviceKey == key }) ?? [] {
+                session.sendMessage("control:" + reply.rawValue)
+            }
+        }
+        desk.onChange = { [weak self] in self?.controlChanged() }
+    }
+
+    // MARK: Who operates the Mac (see ControlDesk)
+
+    /// What is the same device: this browser on this phone or computer. With
+    /// where it connects from, so that knowing another's client id is no use.
+    private static func deviceKey(viewer: TSAccess.Node?, owner: String?, clientID: String?) -> String {
+        (viewer?.ID ?? owner ?? "") + "|" + (clientID ?? "")
+    }
+
+    private func controlChanged() {
+        for session in sessions.values {
+            // One that isn't at the desk yet still negotiates.
+            guard desk.devices[session.deviceKey] != nil else { continue }
+            session.setWatching(desk.operating != session.deviceKey)
+            tellControl(session)
+        }
+        guard desk.operating != lastOperator else { return }
+        lastOperator = desk.operating
+        PlatformRemoteMic.shared.stop()
+        onOperatorChanged?()
+    }
+
+    /// `control:{…}`: whether this device operates the Mac, who does otherwise,
+    /// who else is here, and who is asking.
+    private func tellControl(_ session: ActiveSession) {
+        let key = session.deviceKey
+        let operates = desk.operating == key
+        var state: [String: Any] = ["operates": operates]
+        if operates {
+            state["others"] = desk.devices.filter { $0.key != key }.map { ["id": $0.value.id, "name": $0.value.name ?? ""] }
+        } else if let name = desk.operating.map({ desk.devices[$0]?.name ?? "" }) {
+            state["by"] = name
+        }
+        if let asking = desk.asking, operates || asking.key == key {
+            let left = (asking.until - .now).components
+            state["asking"] = ["name": desk.devices[asking.key]?.name ?? "",
+                               "ms": max(0, Int(left.seconds) * 1000 + Int(left.attoseconds / 1_000_000_000_000_000))] as [String: Any]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: state), let text = String(data: data, encoding: .utf8) else { return }
+        session.sendMessage("control:" + text)
+    }
+
+    private func controlMessage(_ word: String, from session: ActiveSession) {
+        let key = session.deviceKey
+        switch word {
+        case "hello": if desk.devices[key] != nil { tellControl(session) }
+        case "ask": desk.ask(key)
+        case "cancel": desk.withdraw(key)
+        case "yes": desk.answer(key, handOver: true)
+        case "no": desk.answer(key, handOver: false)
+        default: if word.hasPrefix("give:") { desk.give(key, to: String(word.dropFirst(5))) }
+        }
+    }
+
+    /// Whether a request from this address may change something on the Mac: not
+    /// while another device operates it.
+    func mayOperate(callerIP: String?, direct: Bool) -> Bool {
+        let keys = sessions.filter { sessionAccess(sessionID: $0.key, callerIP: callerIP, direct: direct) == .allowed }.values.map(\.deviceKey)
+        return desk.mayOperate(address: callerIP, keys: Set(keys))
+    }
+
+    private func makeRoom(for key: String) throws {
+        guard desk.isFull(for: key) else { return }
+        guard let spare = desk.spare else { throw TooManyDevices() }
+        for (id, session) in Array(sessions) where session.deviceKey == spare {
+            session.sendMessage("control:full")
+            close(sessionID: id, as: .finished)
+        }
+    }
+
+    /// Several devices may be connected, each with more than one session.
+    var deviceCount: Int { max(desk.devices.count, sessions.isEmpty ? 0 : 1) }
+    /// The device that operates the Mac, when others watch.
+    var operatorName: String? { desk.devices.count > 1 ? desk.operating.flatMap { desk.devices[$0]?.name } : nil }
+
+    /// Displays the operating device looks at; without one, what anybody does.
+    func operatedDisplayIDs() -> Set<CGDirectDisplayID> {
+        let own = sessions.values.filter { $0.deviceKey == desk.operating }
+        return Set((own.isEmpty ? Array(sessions.values) : own).map(\.displayID))
     }
 
     var supportedCodecs: [String] { backend.supportedCodecs }
@@ -187,6 +282,7 @@ final class MediaEngine {
             if let width = snap.width { summary["width"] = width }
             if let height = snap.height { summary["height"] = height }
             if let framesEncoded = snap.framesEncoded { summary["framesEncoded"] = framesEncoded }
+            if desk.devices.count > 1 { summary["watching"] = desk.operating != session.deviceKey }
             if session.asleep { summary["asleep"] = true } else if let fps = snap.fps { summary["fps"] = fps }
             if !session.direct, let viewerID = session.viewer?.ID,
                let path = TSAccess.connectionPath(for: viewerID, fallback: session.viewer?.networkPath) {
@@ -255,6 +351,8 @@ final class MediaEngine {
     func answer(sdp: String, displayID: CGDirectDisplayID, fps: Int, maxBitrateMbps: Int? = nil, showCursor: Bool = false, codec: String?,
                 preferredCodec: String? = nil, hdr: Bool = false, hevcLevel: Int? = nil, maxCaptureSize: (width: Int, height: Int)? = nil, audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, publicCandidate: Bool = false, ownerClientIP: String? = nil, switchDirection: Bool, clientID: String? = nil, trace: Bool = false) async throws -> (sessionID: String, sdp: String) {
         let id = UUID().uuidString
+        let deviceKey = Self.deviceKey(viewer: viewer, owner: ownerClientIP, clientID: clientID)
+        guard !desk.isFull(for: deviceKey) || desk.spare != nil else { throw TooManyDevices() }
         let transport = try backend.makeSession()
         let capture = MediaCapture(transport: transport)
         #if !TAILREMOTE_RELEASE_APP
@@ -269,12 +367,15 @@ final class MediaEngine {
             viewer: viewer,
             direct: direct,
             ownerClientIP: ownerClientIP,
-            clientID: clientID
+            deviceKey: deviceKey
         )
         session.didFinish = { [weak self] in Task { @MainActor in self?.close(sessionID: id) } }
         session.didCaptureStop = { [weak self] in self?.scheduleCaptureRestart() }
         session.didStart = { [weak self] in self?.lastSessionError = nil }
         session.didFail = { [weak self] error in self?.lastSessionError = error.localizedDescription }
+        session.onControl = { [weak self, weak session] word in
+            if let self, let session { self.controlMessage(word, from: session) }
+        }
         session.wireCallbacks()
 
         sessions[id] = session
@@ -314,9 +415,10 @@ final class MediaEngine {
                 session.startPreparing(displayID: displayID, fps: fps, limits: limits, maxSize: maxCaptureSize, showCursor: showCursor)
             }
             guard sessions[id] != nil else { throw MediaError("Session closed.") }
-            if let clientID, !clientID.isEmpty {
-                closeOtherClients(keeping: clientID, excluding: id)
-            }
+            try makeRoom(for: deviceKey)
+            let addresses = session.addresses
+            let phone = ownerClientIP.flatMap { $0.hasPrefix(Self.remoteOwner) ? String($0.dropFirst(Self.remoteOwner.count)) : nil }
+            desk.arrive(deviceKey, name: phone.flatMap { phoneName?($0) } ?? viewer?.HostName, addresses: addresses)
             return (id, result.sdp)
         } catch {
             close(sessionID: id)
@@ -335,7 +437,7 @@ final class MediaEngine {
                 }
                 try await session.waitUntilPrepared()
                 guard self.sessions[sessionID] === session else { return false }
-                try await session.capture.update(fps: fps, showCursor: showCursor, updateMaxSize: updateMaxSize, maxSize: maxSize)
+                try await session.capture.update(fps: fps, showCursor: session.watching ? true : showCursor, updateMaxSize: updateMaxSize, maxSize: maxSize)
                 return true
             }
         }
@@ -347,6 +449,7 @@ final class MediaEngine {
         guard let session = sessions[sessionID] else { return false }
         return try await session.serializedSwitch { [weak self] in
             guard let self, self.sessions[sessionID] === session else { return false }
+            let showCursor = session.watching ? true : showCursor
             try await session.waitUntilPrepared()
             guard self.sessions[sessionID] === session else { return false }
             if session.asleep {
@@ -401,17 +504,15 @@ final class MediaEngine {
         }
     }
 
-    /// The viewer that is connected (one at a time, see closeOtherClients):
-    /// the addresses its requests come from, and what is known of its name.
-    /// A phone's id is in small letters here.
+    /// The viewer that is connected (the one that operates the Mac, of
+    /// several): the addresses its requests come from, and what is known of its
+    /// name. A phone's id is in small letters here.
     var currentViewer: (addresses: Set<String>, phoneID: String?, name: String?)? {
-        for session in sessions.values {
-            guard let owner = session.ownerClientIP else { continue }
-            let addresses = Set([owner] + (session.viewer?.TailscaleIPs ?? []).map { $0.lowercased() })
-            let phone = owner.hasPrefix(Self.remoteOwner) ? String(owner.dropFirst(Self.remoteOwner.count)) : nil
-            return (addresses, phone, session.viewer?.HostName)
-        }
-        return nil
+        let known = sessions.values.filter { $0.ownerClientIP != nil }
+        guard let session = known.first(where: { $0.deviceKey == desk.operating }) ?? known.first,
+              let owner = session.ownerClientIP else { return nil }
+        let phone = owner.hasPrefix(Self.remoteOwner) ? String(owner.dropFirst(Self.remoteOwner.count)) : nil
+        return (session.addresses, phone, session.viewer?.HostName)
     }
 
     /// Sends a word to the viewer with one of these addresses.
@@ -428,6 +529,13 @@ final class MediaEngine {
 
     func broadcastBinary(_ data: Data) {
         for session in sessions.values {
+            session.sendBinary(data)
+        }
+    }
+
+    /// To the device that operates the Mac only: what is copied here, say.
+    func tellOperator(_ data: Data) {
+        for session in sessions.values where session.deviceKey == desk.operating {
             session.sendBinary(data)
         }
     }
@@ -456,17 +564,6 @@ final class MediaEngine {
         }
         #endif
         return result
-    }
-
-    private func closeOtherClients(keeping clientID: String, excluding currentID: String) {
-        let displaced = sessions.compactMap { (sessionID, session) -> (String, ActiveSession)? in
-            guard sessionID != currentID, session.clientID != clientID else { return nil }
-            return (sessionID, session)
-        }
-        for (sessionID, session) in displaced {
-            session.sendMessage("session-replaced")
-            close(sessionID: sessionID)
-        }
     }
 
     /// Displays that at least one session is streaming.
@@ -508,15 +605,19 @@ final class MediaEngine {
         }
         removed?.shutdown()
         let lastOne = removed != nil && sessions.isEmpty
-        if lastOne {
-            let backgrounded = kind == .lost && (removed?.recentlyBackgrounded ?? false)
-            lastClose = (sessionID, backgrounded ? .background : kind)
-        }
+        let backgrounded = kind == .lost && (removed?.recentlyBackgrounded ?? false)
+        if lastOne { lastClose = (sessionID, backgrounded ? .background : kind) }
         updateActivity()
+        if let key = removed?.deviceKey, !sessions.values.contains(where: { $0.deviceKey == key }) {
+            desk.leave(key, kind == .finished ? .finished : backgrounded ? .background : .lost)
+        }
         if lastOne { onAllSessionsClosed?() }
         return removed != nil
     }
 }
+
+/// As many devices are connected as may be at a time.
+struct TooManyDevices: Error {}
 
 @MainActor
 private final class ActiveSession {
@@ -526,6 +627,7 @@ private final class ActiveSession {
     private static let viewerResumed = "viewer-resumed".data(using: .utf8)!
     private static let videoSleep = "video-sleep".data(using: .utf8)!
     private static let videoWake = "video-wake".data(using: .utf8)!
+    private static let control = "control-".data(using: .utf8)!
 
     let startedAt = Date()
     let transport: TailRTCSession
@@ -534,17 +636,20 @@ private final class ActiveSession {
     let viewer: TSAccess.Node?
     let direct: Bool
     let ownerClientIP: String?
-    let clientID: String?
+    let deviceKey: String
     private let controls: PlatformInputSession
 
     var didFinish: (() -> Void)?
     var didCaptureStop: (() -> Void)?
     var didStart: (() -> Void)?
     var didFail: ((Error) -> Void)?
+    var onControl: ((String) -> Void)?
+    private(set) var watching = false
 
     private var connected = false
     /// The viewer's page said it went to the background (and not back yet).
     private var backgrounded = false
+    var inBackground: Bool { backgrounded }
     /// When the page last said it was back.
     private var resumedAt: ContinuousClock.Instant?
     /// A phone that comes back often finds its connection dead only after it
@@ -568,15 +673,36 @@ private final class ActiveSession {
     private var cursorTask: Task<Void, Never>?
     private var lastCursorShape: String = "default"
 
-    init(transport: TailRTCSession, capture: MediaCapture, displayID: CGDirectDisplayID, viewer: TSAccess.Node?, direct: Bool, ownerClientIP: String? = nil, clientID: String? = nil) {
+    init(transport: TailRTCSession, capture: MediaCapture, displayID: CGDirectDisplayID, viewer: TSAccess.Node?, direct: Bool, ownerClientIP: String? = nil, deviceKey: String) {
         self.transport = transport
         self.capture = capture
         self.displayID = displayID
         self.viewer = viewer
         self.direct = direct
         self.ownerClientIP = ownerClientIP
-        self.clientID = clientID
+        self.deviceKey = deviceKey
         self.controls = PlatformInputSession(display: displayID)
+    }
+
+    /// The addresses its requests come from.
+    var addresses: Set<String> {
+        Set([ownerClientIP].compactMap { $0 } + (viewer?.TailscaleIPs ?? []).map { $0.lowercased() })
+    }
+
+    func setWatching(_ watching: Bool) {
+        guard watching != self.watching else { return }
+        self.watching = watching
+        controls.setWatching(watching)
+        // A viewer draws its own pointer where it is; the other device's can
+        // only be seen in the picture.
+        Task { @MainActor in
+            _ = try? await serializedSwitch { [weak self] in
+                guard let self, !self.closed, self.prepareTask != nil else { return }
+                try await self.waitUntilPrepared()
+                guard !self.closed, self.watching == watching else { return }
+                try await self.capture.update(showCursor: watching)
+            }
+        }
     }
 
     func setDisplay(_ newDisplayID: CGDirectDisplayID) {
@@ -807,7 +933,9 @@ private final class ActiveSession {
         transport.inputSession = controls
         transport.onDataChannelMessage = { [weak self] data in
             guard let self, !self.closed else { return }
-            if PlatformRemoteMic.shared.handle(data) {
+            if self.watching, PlatformRemoteMic.isMessage(data) {
+                return
+            } else if PlatformRemoteMic.shared.handle(data) {
                 // Remote microphone block, played into the loopback device.
             } else if data == Self.pictureReady {
                 self.capture.viewerHasPicture()
@@ -823,6 +951,8 @@ private final class ActiveSession {
                 self.wakePicture()
             } else if let delay = Self.sleepDelay(data) {
                 self.sleepPicture(after: delay)
+            } else if data.starts(with: Self.control), data.count < 80, let word = String(data: data.dropFirst(Self.control.count), encoding: .utf8) {
+                self.onControl?(word)
             }
         }
     }

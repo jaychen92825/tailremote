@@ -1153,6 +1153,37 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.27: several devices, several Macs
+
+- Wish (Jay): several devices on one Mac with only one operating it and
+  control changing hands on request; several Macs from one device; no display
+  opened twice.
+- Several devices on one Mac: until now a new device ended the one before it.
+  Now they stay, one operates, the others watch and can ask (see "Several
+  devices on one Mac" in DEVELOPMENT.md). For the remote page a device is the
+  paired phone together with the browser's own id.
+- Several Macs from one device: all tabs of the remote page share one service
+  worker, and it sent every request to the page that had connected last. A
+  second tab with another Mac answered for the first one: its files, status
+  and clicks on buttons went to the wrong Mac. The frame's address now names
+  its page (`/?tr=<client id>&mac=<Mac id>`), the worker (sw-4) goes by it and
+  takes it out before the request goes to the Mac, and the viewer keeps it
+  when it changes its address. A request whose page is closed gets 503, not
+  another Mac's answer.
+- A display opened in a second tab still ends the first one, but only when it
+  is the same Mac's: two Macs often have displays of the same name.
+- **Switch Mac** in the viewer's More menu, when more than one Mac is paired
+  (`&more=1` tells the viewer): the page shows the other Macs over the
+  picture, leaves the current one as Disconnect does, and connects the chosen
+  one.
+- Needs both: this page for several Macs, and this version on the Mac for
+  several devices. Either works with an older other half as before.
+- Tests: `tests/remote-sw.test.mjs`, `tests/e2e/two-macs.test.mjs` (real
+  browser, the Macs simulated), `tests/e2e/control.test.mjs`,
+  `ControlDeskTests.swift`. The Mac's own connection code was tried with four
+  simulated devices, without a picture. Not tried yet: two real devices on one
+  Mac, with input, the pointer in the picture and refitting the display.
+
 ### 2.5.26: the virtual display after a start with the screens asleep
 
 - Found while updating the other Mac over SSH with its screen asleep: twice

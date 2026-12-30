@@ -15,7 +15,7 @@ const TYPES = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/cs
 const ALIAS = '192.0.2.1';
 
 /** Runs in the page. */
-async function installMac({ alias, servers, files }) {
+async function installMac({ alias, servers, files, name = 'Studio' }) {
   const { b64url, sha256B64, sign } = await import('/_tr/crypto.js');
   const { msg } = await import('/_tr/protocol.js');
   const { T, frame, parseFrame } = await import('/_tr/tunnel.js');
@@ -25,8 +25,8 @@ async function installMac({ alias, servers, files }) {
   const id = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', raw))).slice(0, 22);
   const enc = new TextEncoder();
   const dec = new TextDecoder();
-  const mac = window.mac = { links: [], pictures: [], offers: [], requests: [], notes: [], pings: 0, relayAsked: 0, away: false, held: null };
-  const status = { name: 'Studio', platform: 'macos', screenRecording: true, sameDevice: false, virtualDisplays: false, codecs: ['H264'], update: null,
+  const mac = (window.macs ??= {})[name] = window.mac = { links: [], pictures: [], offers: [], requests: [], notes: [], pings: 0, relayAsked: 0, away: false, held: null };
+  const status = { name, platform: 'macos', screenRecording: true, sameDevice: false, virtualDisplays: false, codecs: ['H264'], update: null,
     displays: [{ id: 'display-1', name: 'Display', primary: true, width: 640, height: 360, pixelWidth: 640, pixelHeight: 360, refreshRate: 60, isVirtual: false, cursorBaked: false }] };
 
   const accept = async (pc, sdp, ready = () => {}) => {
@@ -107,7 +107,7 @@ async function installMac({ alias, servers, files }) {
       send({ k: 'answer', nonce: m.body.nonce, sdp, sig: await sign(pair.privateKey, msg.answer(id, phones.get(m.from).phoneId, m.body.nonce, await sha256B64(sdp))) });
     };
   });
-  await store.putMac({ macId: id, pub: b64url(raw), name: 'Studio', paired: Date.now() });
+  await store.putMac({ macId: id, pub: b64url(raw), name, paired: Date.now() });
 }
 
 /** Everything the remote page needs; `page` is its folder (the current one, or an older one to compare with). */
@@ -131,17 +131,19 @@ export async function startRelayMac({ page = path.join(root, 'web-remote'), web 
     url: `http://127.0.0.1:${signaling.port}/_tr/`,
     turn,
     install: `(${installMac.toString()})(${JSON.stringify(settings)})`,
+    /** One more, with another name; `window.macs` has them all. */
+    installAs: (name) => `(${installMac.toString()})(${JSON.stringify({ ...settings, name })})`,
     close() { files.close(); turn.close(); return signaling.close(); },
   };
 }
 
 /** Opens the remote page and connects; resolves once there is a picture. */
-export async function openRelayViewer(cdp, mac) {
+export async function openRelayViewer(cdp, mac, install = mac.install) {
   await cdp.send('Page.enable');
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 760, deviceScaleFactor: 1, mobile: false });
   await cdp.send('Page.navigate', { url: mac.url });
   await cdp.wait(`document.readyState === 'complete' && document.getElementById('title').textContent !== ''`);
-  await cdp.evaluate(mac.install);
+  await cdp.evaluate(install);
   // The page was drawn before it had a Mac.
   await cdp.evaluate(`window.dispatchEvent(new MessageEvent('message', { origin: location.origin, source: document.getElementById('viewer').contentWindow, data: { type: 'tr-disconnect' } }))`);
   await cdp.wait(`document.getElementById('primary').textContent === 'Connect'`);

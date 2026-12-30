@@ -18,6 +18,7 @@
     <link rel="modulepreload" href="/app.js" />
     <link rel="modulepreload" href="/api.js" />
     <link rel="modulepreload" href="/codec.js" />
+    <link rel="modulepreload" href="/control.js" />
     <link rel="modulepreload" href="/dismiss-tap.js" />
     <link rel="modulepreload" href="/display-mode.js" />
     <link rel="modulepreload" href="/display-switcher.js" />
@@ -351,6 +352,19 @@
             <path d="M3.5 3h9l1.75 6.5v2A1.5 1.5 0 0 1 12.75 13h-9.5a1.5 1.5 0 0 1-1.5-1.5v-2L3.5 3ZM1.75 9.5h12.5M11 11.25h.75" />
           </svg>
           <span class="btnLabel" data-i18n="disk.button">Unlock another Mac's disk</span>
+        </button>
+        <button id="giveControlButton" type="button" hidden aria-label="Hand over control" title="Let another connected device operate the Mac" data-i18n-title="control.giveTitle">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="1.5" y="4" width="5" height="8" rx="1.25" />
+            <path d="M9 8h5.5M12 5.5 14.5 8 12 10.5" />
+          </svg>
+          <span class="btnLabel">Hand over control</span>
+        </button>
+        <button id="switchMacButton" type="button" hidden aria-label="Switch Mac" data-i18n-aria="toolbar.switchMac" title="Go on with another of your Macs" data-i18n-title="toolbar.switchMacTitle">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 5.5h11M10.5 3 13 5.5 10.5 8M14 10.5H3M5.5 8 3 10.5 5.5 13" />
+          </svg>
+          <span class="btnLabel" data-i18n="toolbar.switchMac">Switch Mac</span>
         </button>
         <button id="widenButton" class="touch-only" type="button" hidden aria-label="Widen for this app" data-i18n-aria="widen.button" title="More room for the app in front, until you switch to another one" data-i18n-title="widen.title">
           <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

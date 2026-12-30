@@ -16,27 +16,39 @@ const SW = new URL('../web-remote/sw.js', import.meta.url);
 function loadWorker(source, reply) {
   const handlers = {};
   const sent = [];
-  const bridge = {
-    id: 'bridge', url: ORIGIN + '/_tr/',
+  const page = (id, log, answer) => ({
+    id, url: ORIGIN + '/_tr/',
     postMessage(msg, ports) {
-      sent.push(msg);
-      if (msg.type === 'tr-request') { ports[0].postMessage(reply(msg)); ports[0].close(); }
+      log.push(msg);
+      if (msg.type === 'tr-request') { ports[0].postMessage(answer(msg)); ports[0].close(); }
     },
-  };
+  });
+  const bridge = page('bridge', sent, reply);
+  const clients = new Map([['bridge', bridge]]);
   const self = {
     location: { origin: ORIGIN },
     addEventListener: (type, fn) => { handlers[type] = fn; },
     skipWaiting: () => {},
-    clients: { claim: async () => {}, get: async (id) => (id === bridge.id ? bridge : null), matchAll: async () => [bridge] },
+    clients: { claim: async () => {}, get: async (id) => clients.get(id) || null, matchAll: async () => [...clients.values()] },
   };
   vm.runInNewContext(source, { self, URL, Headers, Response, MessageChannel, setTimeout, clearTimeout, Uint8Array });
   // The bootstrap page registers itself as the bridge.
   handlers.message({ data: { type: 'tr-bridge' }, source: bridge });
   return {
     sent,
-    fetch(url, { mode = 'no-cors', destination = '', method = 'GET' } = {}) {
+    /** Another tab with another Mac; what it was asked. */
+    open(id, answer) {
+      const log = [];
+      clients.set(id, page(id, log, answer));
+      handlers.message({ data: { type: 'tr-bridge' }, source: clients.get(id) });
+      return log;
+    },
+    close: (id) => clients.delete(id),
+    /** The viewer frame of a page, once it is loaded from `url`. */
+    frame: (id, url) => clients.set(id, { id, url: ORIGIN + url }),
+    fetch(url, { mode = 'no-cors', destination = '', method = 'GET', from = '' } = {}) {
       let responded = null;
-      handlers.fetch({ request: { url: ORIGIN + url, mode, destination, method, headers: new Headers() }, respondWith: (p) => { responded = p; } });
+      handlers.fetch({ clientId: from, request: { url: ORIGIN + url, mode, destination, method, headers: new Headers() }, respondWith: (p) => { responded = p; } });
       return responded;
     },
   };
@@ -66,6 +78,31 @@ test('the viewer page from the Mac is allowed in a same-origin frame', async () 
 test('the worker answers the bridge with its version', () => {
   const sw = loadWorker(fs.readFileSync(SW, 'utf8'), macPage);
   assert.match(sw.sent.find((m) => m.type === 'tr-bridge-ok')?.version || '', /^sw-/);
+});
+
+test('each tab gets its answers from its own Mac', async () => {
+  const says = (name) => () => ({ status: 200, headers: { 'content-type': 'text/plain' }, body: new TextEncoder().encode(name) });
+  const sw = loadWorker(fs.readFileSync(SW, 'utf8'), says('first'));
+  const second = sw.open('second', says('second'));
+  assert.equal(sw.sent.find((m) => m.type === 'tr-bridge-ok').page, 'bridge');
+  assert.equal(second.find((m) => m.type === 'tr-bridge-ok').page, 'second');
+  const text = async (url, options) => (await sw.fetch(url, options)).text();
+  const load = { mode: 'navigate', destination: 'iframe' };
+  assert.equal(await text('/?tr=bridge&mac=a&more=1', load), 'first');
+  assert.equal(await text('/?tr=second&mac=b', load), 'second');
+  // What names the page is this server's, not the Mac's.
+  assert.equal(sw.sent.at(-1).path, '/');
+  sw.frame('frame-1', '/?tr=bridge&mac=a');
+  sw.frame('frame-2', '/display/7?tr=second&mac=b');
+  assert.equal(await text('/api/status?x=1', { from: 'frame-1' }), 'first');
+  assert.equal(await text('/app.js', { from: 'frame-2' }), 'second');
+  assert.equal(sw.sent.at(-1).path, '/api/status?x=1');
+  // A closed tab is not answered for by another one.
+  sw.close('second');
+  assert.equal((await sw.fetch('/api/status', { from: 'frame-2' })).status, 503);
+  // A page from before this doesn't say whose frame it is: the last one to ask.
+  sw.frame('old', '/');
+  assert.equal(await text('/api/status', { from: 'old' }), 'first');
 });
 
 test('top-level pages and the bootstrap\'s own paths are not sent to the Mac', () => {

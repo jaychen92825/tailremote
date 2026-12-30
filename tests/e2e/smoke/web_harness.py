@@ -272,7 +272,7 @@ class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
                 return
             self._send_json(self.status_state)
             return
-        if path == "/api/config":
+        if path in ("/api/config", "/api/disk-unlock"):
             self._send_json({})
             return
         if path.startswith("/api/displays/") and path.endswith("/modes"):

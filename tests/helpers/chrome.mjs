@@ -31,9 +31,20 @@ async function connectCdp(proc) {
       if (match) { clearTimeout(timer); resolve(match[1]); }
     });
   });
-  const browserPort = new URL(address).port;
-  const targets = await (await fetch(`http://127.0.0.1:${browserPort}/json/list`)).json();
-  const ws = new WebSocket(targets.find((target) => target.type === 'page').webSocketDebuggerUrl);
+  const api = `http://127.0.0.1:${new URL(address).port}/json`;
+  const targets = await (await fetch(api + '/list')).json();
+  const tabs = [];
+  const newTab = async () => {
+    const target = await (await fetch(api + '/new?about:blank', { method: 'PUT' })).json();
+    const tab = await drive(target.webSocketDebuggerUrl);
+    tabs.push(tab);
+    return tab;
+  };
+  return { ...await drive(targets.find((target) => target.type === 'page').webSocketDebuggerUrl), tabs, newTab };
+}
+
+async function drive(url) {
+  const ws = new WebSocket(url);
   await once(ws, 'open');
   let id = 0;
   const pending = new Map();
@@ -69,7 +80,7 @@ async function connectCdp(proc) {
   return { ws, send, evaluate, wait };
 }
 
-/** Starts Chrome with a fresh profile; close() ends it and removes the profile. */
+/** Starts Chrome with a fresh profile; close() ends it and removes the profile. `newTab()`: one more page of it. */
 export async function startChrome() {
   const profile = await mkdtemp(path.join(tmpdir(), 'tailremote-chrome-'));
   const proc = spawn(findChrome(), ['--headless=new', '--disable-gpu', '--no-first-run',
@@ -77,7 +88,7 @@ export async function startChrome() {
     '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   let page = null;
   const close = async () => {
-    page?.ws.close();
+    for (const tab of page ? [page, ...page.tabs] : []) tab.ws.close();
     if (proc.exitCode === null) {
       proc.kill('SIGTERM');
       await Promise.race([once(proc, 'exit'), delay(3000)]);

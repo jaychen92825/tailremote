@@ -304,7 +304,7 @@ export function installPanels({
                 const fallback = refreshed.displays.find((item) => item.primary) || refreshed.displays[0];
                 if (fallback) await selectDisplay(fallback, true);
                 else {
-                  history.replaceState(null, '', '/');
+                  history.replaceState(null, '', '/' + location.search);
                   await load();
                 }
               }

@@ -20,6 +20,7 @@ import { createWakeLock } from './wake-lock.js';
 import { installDiskUnlock } from './disk-unlock.js';
 import { installUnlock } from './unlock.js';
 import { installPwaViewport } from './pwa-viewport.js';
+import { createControl } from './control.js';
 import { createRemoteMic } from './mic.js';
 import { BACK_AGAIN_MS, createBackGuard, needsBackGuard } from './back-guard.js';
 
@@ -88,6 +89,7 @@ function startViewer() {
   let unlockUi = null;
   let computerMore = null; // More on a computer
   let pictureSleep = null;
+  let control = null; // who operates, of several devices
   let hideTimer;
   let viewerHz = 60;
   let viewerHzPending = true;
@@ -412,7 +414,7 @@ function startViewer() {
         return;
       }
       if (fellBackFromRoute) {
-        history.replaceState(history.state, '', '/display/' + encodeURIComponent(next.id));
+        history.replaceState(history.state, '', '/display/' + encodeURIComponent(next.id) + location.search);
       }
       await selectDisplay(next, false, generation);
     } catch (error) {
@@ -444,22 +446,26 @@ function startViewer() {
     if (status && !status.loginWindow && host?.loginWindow) load();
   }
 
+  // A virtual display takes the size of this screen (on phones: applyTouchFit).
+  async function matchViewerSize(shown) {
+    if (!shown.isVirtual || phoneViewer) return shown;
+    const isWin = host.platform === 'windows';
+    const target = viewerMatchTarget(host.platform, { virtual: true });
+    const curW = isWin ? (shown.pixelWidth || shown.width) : shown.width;
+    const curH = isWin ? (shown.pixelHeight || shown.height) : shown.height;
+    const curHiDPI = !isWin && (shown.pixelWidth || shown.width) > shown.width;
+    if (curW === target.width && curH === target.height && curHiDPI === target.hiDPI) return shown;
+    try {
+      return await api('/api/displays/' + encodeURIComponent(shown.id) + '/mode', 'POST', target, { timeoutMs: MODE_TIMEOUT_MS });
+    } catch {
+      // Keep current virtual mode if the host cannot apply this geometry.
+      return shown;
+    }
+  }
+
   async function selectDisplay(next, push, generation = beginSelection(), matchViewer = true) {
     if (!isSelectionCurrent(generation)) return;
-    if (next.isVirtual && matchViewer && !phoneViewer) {
-      const isWin = host.platform === 'windows';
-      const target = viewerMatchTarget(host.platform, { virtual: true });
-      const curW = isWin ? (next.pixelWidth || next.width) : next.width;
-      const curH = isWin ? (next.pixelHeight || next.height) : next.height;
-      const curHiDPI = !isWin && (next.pixelWidth || next.width) > next.width;
-      if (curW !== target.width || curH !== target.height || curHiDPI !== target.hiDPI) {
-        try {
-          next = await api('/api/displays/' + encodeURIComponent(next.id) + '/mode', 'POST', target, { timeoutMs: MODE_TIMEOUT_MS });
-        } catch {
-          // Keep current virtual mode if the host cannot apply this geometry.
-        }
-      }
-    }
+    if (matchViewer) next = await matchViewerSize(next);
     if (!isSelectionCurrent(generation)) return;
     if (display && display.id !== next.id) input?.releaseAll?.();
     const prevSession = getCurrent();
@@ -576,7 +582,7 @@ function startViewer() {
         } else {
           const fallback = status.displays.find((d) => d.primary) || status.displays[0];
           if (fallback) {
-            history.replaceState(history.state, '', '/display/' + encodeURIComponent(fallback.id));
+            history.replaceState(history.state, '', '/display/' + encodeURIComponent(fallback.id) + location.search);
             await selectDisplay(fallback, false, beginSelection(), false);
           } else {
             panels?.closePanel();
@@ -645,6 +651,7 @@ function startViewer() {
     },
     getInput: () => input,
     getTransfer: () => transfer,
+    getControl: () => control,
     getOverlay: () => overlay,
     isPictureAsleep: () => pictureSleep?.state === 'asleep',
   });
@@ -737,6 +744,25 @@ function startViewer() {
       $('moreButton')?.classList.toggle('mic-live', on);
     },
   });
+  // Several devices on one Mac: only one of them operates it.
+  control = createControl({
+    parent: $('viewer'),
+    before: $('connection'),
+    giveButton: $('giveControlButton'),
+    getSession: getCurrent,
+    showToast: (msg, ms) => transfer?.showToast(msg, ms),
+    restoreFocus: () => restoreStageFocus(),
+    onChange: (watching) => {
+      input?.releaseAll?.();
+      panels?.closePanel();
+      computerMore?.refresh();
+      if (watching) {
+        remoteMic.stop();
+        if (document.activeElement === $('softKeyboard')) $('softKeyboard').blur();
+      } else void operateAgain();
+    },
+  });
+  onLanguageChange(control.refresh);
   if ($('micButton')) $('micButton').onclick = () => remoteMic.toggle();
   window.addEventListener('pagehide', () => remoteMic.stop());
   // Toolbar upload: pick files on this device and send them to the Mac.
@@ -801,6 +827,9 @@ function startViewer() {
     remoteMic.stop();
     void session.disconnect();
   };
+  // Only on the remote page, which knows the other paired Macs and shows them.
+  $('switchMacButton').hidden = window.parent === window || !new URLSearchParams(location.search).has('more');
+  $('switchMacButton').onclick = () => window.parent.postMessage({ type: 'tr-switch-mac' }, location.origin);
   $('uploadButton').onclick = () => {
     if (!getCurrent()) return;
     $('uploadInput').click();
@@ -852,9 +881,9 @@ function startViewer() {
     getHost,
     getDisplay,
     getSwapCtrlCmd,
-    send: (data) => (pictureSleep.allow(data) && pressGate.allow(data) ? getCurrent()?.sendInput(data) ?? false : false),
+    send: (data) => (pictureSleep.allow(data) && control.allow(data) && pressGate.allow(data) ? getCurrent()?.sendInput(data) ?? false : false),
     cancelPending: () => getCurrent()?.sendInput.cancelPending?.(),
-    onBeforePaste: transfer.syncClipboardBeforePaste,
+    onBeforePaste: (...args) => (control.watching ? false : transfer.syncClipboardBeforePaste(...args)),
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,
   });
   panels = installPanels({
@@ -911,6 +940,7 @@ function startViewer() {
     computerMore = installComputerMore({
       input,
       getHost,
+      isWatching: () => control.watching,
       openApps: panels.openApps,
       closePanel: panels.closePanel,
       restoreStageFocus,
@@ -1051,10 +1081,35 @@ function startViewer() {
     }
   }
 
+  // The device that operated before this one fitted the Mac to itself.
+  async function operateAgain() {
+    const activeSession = getCurrent();
+    const generation = selectionGeneration;
+    const still = () => getCurrent() === activeSession && isSelectionCurrent(generation) && !control.watching;
+    try {
+      const status = await api('/api/status');
+      const shown = status.displays.find((d) => d.id === display?.id);
+      if (!still() || !shown) return;
+      host = status;
+      setDisplay(shown);
+      autoFitSent = lockedFit = null;
+      syncAutoFit();
+      if (touchFitBody()) return scheduleTouchFit(0);
+      const updated = await matchViewerSize(shown);
+      if (!still() || updated === shown) return;
+      bumpDisplayModeVersion();
+      setDisplay(updated);
+      refreshBadges();
+      if (updated.reconnectRequired) session.connect();
+    } catch {
+      // It stays as the other one left it.
+    }
+  }
+
   const backGuard = needsBackGuard(touchViewer) ? createBackGuard({
     isActive: () => Boolean(getCurrent()),
     onFirstBack: () => {
-      if (display) history.replaceState(null, '', '/display/' + encodeURIComponent(display.id));
+      if (display) history.replaceState(null, '', '/display/' + encodeURIComponent(display.id) + location.search);
       transfer?.showToast(t('nav.backAgain'), BACK_AGAIN_MS);
     },
   }) : null;

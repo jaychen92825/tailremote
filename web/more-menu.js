@@ -69,7 +69,7 @@ export function installMorePopup({ wrap, button, menu, closePanel, onOpen = () =
 }
 
 /** The menu on a computer. `refresh` when it is known what is on the other end. */
-export function installComputerMore({ input, getHost, openApps, closePanel, restoreStageFocus, showToast = () => {} }) {
+export function installComputerMore({ input, getHost, isWatching = () => false, openApps, closePanel, restoreStageFocus, showToast = () => {} }) {
   const $ = (id) => document.getElementById(id);
   const toolbar = $('toolbar');
   const wrap = $('moreWrap');
@@ -112,8 +112,10 @@ export function installComputerMore({ input, getHost, openApps, closePanel, rest
     setArranging(true);
   };
   const disk = $('diskButton');
-  disk.setAttribute('role', 'menuitem');
-  setup.append(edit, arrange, disk);
+  const give = $('giveControlButton');
+  const switchMac = $('switchMacButton');
+  for (const node of [disk, give, switchMac]) node.setAttribute('role', 'menuitem');
+  setup.append(edit, arrange, give, switchMac, disk);
   const done = document.createElement('button');
   done.id = 'arrangeDone';
   done.type = 'button';
@@ -230,6 +232,7 @@ export function installComputerMore({ input, getHost, openApps, closePanel, rest
     say(arrange, t('dock.arrange'));
     // Everything in it is a Mac's.
     wrap.hidden = !isMac();
+    keys.hidden = edit.hidden = arrange.hidden = isWatching();
     if (wrap.hidden) popup.close();
     layout.setPlatform(getHost()?.platform);
     syncShortcuts();

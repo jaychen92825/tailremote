@@ -201,6 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return file
                 }
             },
+            mayUpload: { [host] clientIP, direct in await host.mayOperate(clientIP: clientIP, direct: direct) },
             localKeyURL: localKeyURL
         )
         if !uiTestMode, let server {
@@ -966,7 +967,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// What a phone is doing with this Mac right now, or nil when nothing.
     /// Also without Tailscale, where the first menu line only says "local".
     private func viewerStatus() -> String? {
-        let count = host.media.sessionCount
+        let count = host.media.deviceCount
+        if let name = host.media.operatorName {
+            return Self.tr("\(count) devices are viewing this Mac, \(name) operates it", "\(count) 台设备正在使用这台 Mac，由「\(name)」操作")
+        }
         if count > 0 {
             return Self.tr(count == 1 ? "1 device is viewing this Mac" : "\(count) devices are viewing this Mac",
                            "\(count) 台设备正在使用这台 Mac")

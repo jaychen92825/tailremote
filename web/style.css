@@ -2032,6 +2032,80 @@ body:not(.touch-mode) #diskNote { top: 64px; }
 }
 #diskNote button.primary { background: #0a84ff; }
 
+/* Several devices on one Mac: who operates it, and asking for it. */
+#controlNote {
+  position: absolute;
+  z-index: 11;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(560px, calc(100% - 24px));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 14px;
+  background: #1c1c20;
+  color: #fff;
+  font-size: 14px;
+  line-height: 1.35;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+#controlNote[hidden],
+body.in-pip #controlNote,
+#viewer:has(#connection:not([hidden])) #controlNote {
+  display: none;
+}
+/* Below the toolbar of a computer, and below the note about another Mac's disk. */
+body:not(.touch-mode) #controlNote { top: 64px; }
+#viewer:has(#diskNote) #controlNote { margin-top: 60px; }
+/* On a phone two buttons go below the words. */
+.controlWords { flex: 1 1 200px; }
+.controlCount {
+  margin-left: 6px;
+  color: rgba(244, 244, 245, 0.62);
+  font-variant-numeric: tabular-nums;
+}
+.controlCount:empty { display: none; }
+.controlButtons {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+.controlButtons button {
+  min-height: 34px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.controlButtons button.primary { background: #0a84ff; }
+#controlNote.nudged { animation: control-nudge 0.32s ease; }
+@keyframes control-nudge {
+  30% { transform: translateX(calc(-50% - 6px)); }
+  70% { transform: translateX(calc(-50% + 6px)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #controlNote.nudged { animation: none; }
+}
+/* What would change something on the Mac, while another device operates it. */
+body.watching :is(#mouseDock, #keyBar, #dockKeyboard, #dockApps, .dock-key, .toolKey, #touchCursor, #mouseLens,
+  #unlockOverlay, #appsButton, #uploadButton, #micButton, #shortcutsButton, #dockArrange, #keyBarToggle,
+  #widenButton, #unlockButton) {
+  display: none !important;
+}
+/* The pointer in the picture is the other device's. */
+body.watching #stage { cursor: default !important; }
+
 #unlockOverlay {
   position: absolute;
   z-index: 3;

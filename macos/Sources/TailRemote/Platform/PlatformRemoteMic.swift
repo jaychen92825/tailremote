@@ -29,6 +29,9 @@ final class PlatformRemoteMic {
     /// Whether the plug-in's devices are there (installed and loaded).
     static var deviceReady: Bool { feedDevice() != nil }
 
+    /// A mic block or the word to stop: only from the device that operates the Mac.
+    static func isMessage(_ data: Data) -> Bool { data.first == frameType || (data.first == stopType && data.count == 1) }
+
     /// Handles a data channel message; returns false when it isn't a mic block.
     func handle(_ data: Data) -> Bool {
         guard let first = data.first else { return false }

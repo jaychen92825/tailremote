@@ -116,6 +116,8 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
     var onTextFocus: (@Sendable (Data) -> Void)?
     private let textFocus = TextFocusProbe()
     private var stopped = false
+    /// Another device operates the Mac: nothing from this one gets through.
+    private var watching = false
     private let sessionID = UUID().uuidString
     private var display: CGDirectDisplayID
     private var bounds: CGRect
@@ -182,6 +184,15 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         }
     }
 
+    func setWatching(_ watching: Bool) {
+        Self.perform {
+            guard watching != self.watching else { return }
+            self.watching = watching
+            textFocus.cancel()
+            releaseHeldOnQueue()
+        }
+    }
+
     func releaseHeld() {
         Self.perform { releaseHeldOnQueue() }
     }
@@ -222,7 +233,7 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
 
     func handle(_ bytes: UnsafeRawBufferPointer) {
         Self.perform {
-            guard !stopped else { return }
+            guard !stopped, !watching else { return }
             if !AppIdentity.isTouchExperiment, IsSecureEventInputEnabled(),
                PrivilegedInputClient.shared.forward(sessionID: sessionID, display: display, data: Data(bytes)) {
                 forwardedToDaemon = true
@@ -240,7 +251,7 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
 
     func handleDirect(_ data: Data) {
         Self.perform {
-            guard !stopped, let frame = BinaryInputFrame.decode(data) else { return }
+            guard !stopped, !watching, let frame = BinaryInputFrame.decode(data) else { return }
             handleBinary(frame)
         }
     }

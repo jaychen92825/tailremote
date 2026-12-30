@@ -86,6 +86,7 @@ export function initSession({
   onDisplayGone,
   getInput,
   getTransfer,
+  getControl,
   getOverlay,
   isPictureAsleep = () => false,
   overlay,
@@ -242,6 +243,7 @@ export function initSession({
     clearTimeout(connectOverlayTimer);
     retire(current, { deleteRemote, replace });
     current = null;
+    getControl?.()?.reset();
     resetRemoteCursor();
     video.srcObject = null;
     $('sound').disabled = true;
@@ -255,10 +257,13 @@ export function initSession({
 
   const tabId = Math.random().toString(36).slice(2);
   const tabChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tailremote.sessions') : null;
-  const claimTab = (displayId) => tabChannel?.postMessage({ type: 'claim', tabId, displayId });
+  // On the remote page all Macs share one address, and their displays have the
+  // same names: another tab with another Mac is none of this one's business.
+  const mac = new URLSearchParams(location.search).get('mac') || '';
+  const claimTab = (displayId) => tabChannel?.postMessage({ type: 'claim', tabId, displayId, mac });
   if (tabChannel) {
     tabChannel.onmessage = ({ data }) => {
-      if (!data || data.type !== 'claim' || data.tabId === tabId) return;
+      if (!data || data.type !== 'claim' || data.tabId === tabId || (data.mac || '') !== mac) return;
       const display = getDisplay();
       if (!display || data.displayId !== display.id || !current) return;
       suppressAutoReconnect = true;
@@ -299,6 +304,7 @@ export function initSession({
     suppressAutoReconnect = true;
     clearAutoReconnect(true);
     let told = false;
+    let others = 0;
     // The Mac answers once everything is put back, which takes a moment, and
     // over a dead link not at all: say at once that the button did something,
     // and let the remote page know that a link that ends now stays ended.
@@ -307,13 +313,13 @@ export function initSession({
     tellRemotePage({ type: 'tr-disconnecting' });
     if (sessionID) {
       try {
-        await api('/api/sessions/' + encodeURIComponent(sessionID) + '/disconnect', 'POST', {}, { timeoutMs: DISCONNECT_TIMEOUT_MS });
+        others = (await api('/api/sessions/' + encodeURIComponent(sessionID) + '/disconnect', 'POST', {}, { timeoutMs: DISCONNECT_TIMEOUT_MS })).viewers || 0;
         told = true;
       } catch {}
     }
     // An older Mac without the route still gets the plain session delete.
     stopSession({ deleteRemote: !told });
-    ov()?.showConnection(t(told || !sessionID ? 'conn.disconnected' : 'conn.disconnectedUntold'), true);
+    ov()?.showConnection(t(others ? 'conn.disconnectedOthers' : told || !sessionID ? 'conn.disconnected' : 'conn.disconnectedUntold'), true);
     tellRemotePage({ type: 'tr-disconnect', told });
     return told;
   }
@@ -397,7 +403,9 @@ export function initSession({
       };
       channel.onclose = channel.onerror = recoverInput;
       channel.addEventListener('open', () => {
-        if (current === session) getTransfer?.()?.lookForFiles();
+        if (current !== session) return;
+        getControl?.()?.opened(session);
+        getTransfer?.()?.lookForFiles();
       }, { once: true });
       session.stopInputRecovery = () => { channel.onclose = channel.onerror = null; };
       ov()?.startSlowConnectDiag(session);
@@ -435,6 +443,9 @@ export function initSession({
           await getTransfer().handleRemoteMessage(msg);
           return;
         }
+        // Four were too many, and nobody looked at this one.
+        if (data === 'control:full') { directionSwitched(t('control.dropped')); return; }
+        if (getControl?.()?.receive(data)) return;
         if (data === 'files-offer') {
           getTransfer?.()?.lookForFiles();
           return;
@@ -746,6 +757,10 @@ export function initSession({
         ov()?.showConnection(t('conn.reverseControl', { name: host.name }), true);
         $('reconnect').hidden = $('addVirtualButton').hidden = true;
         $('switchDirection').hidden = $('keepDirection').hidden = false;
+      } else if (error.code === 'too-many-devices') {
+        suppressAutoReconnect = true;
+        clearAutoReconnect(true);
+        ov()?.showConnection(error.message, true);
       } else if (error.status === 404 && onDisplayGone?.()) {
         // The display is gone (lid closed, monitor unplugged): the page goes
         // on with another one.
@@ -929,7 +944,10 @@ export function initSession({
   // went silent with it: make a new one now, seconds before the browser gives
   // the old one up. One that still works stays.
   window.addEventListener('message', (event) => {
-    if (event.source !== window.parent || window.parent === window || event.origin !== location.origin || event.data?.type !== 'tr-new-link') return;
+    if (event.source !== window.parent || window.parent === window || event.origin !== location.origin) return;
+    // Another Mac was chosen there: leave this one as the button here does.
+    if (event.data?.type === 'tr-leave') void disconnect();
+    if (event.data?.type !== 'tr-new-link') return;
     if (current?.pc?.connectionState === 'connected' && !ov()?.isStalled()) return;
     if (ov()?.hostUpdating || suppressAutoReconnect || !getDisplay()) return;
     if (document.visibilityState !== 'visible') { pendingReconnect = true; return; }

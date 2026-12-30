@@ -893,7 +893,7 @@ export function installMobileUI({
     const groups = [
       { label: 'toolbar.group.view', ids: ['qualityButton', 'sound', 'pipButton'] },
       { label: 'toolbar.group.input', ids: ['shortcutsButton', 'dockArrange', 'keyBarToggle', 'micButton', 'uploadButton', 'gestureButton'] },
-      { label: 'toolbar.group.mac', ids: ['widenButton', 'unlockButton', 'diskButton'] },
+      { label: 'toolbar.group.mac', ids: ['giveControlButton', 'widenButton', 'switchMacButton', 'unlockButton', 'diskButton'] },
       { label: '', ids: ['disconnectButton'], className: 'moreDanger' },
     ];
     const sections = [];
@@ -929,7 +929,8 @@ export function installMobileUI({
       // Set in the app manager, which only a Mac has.
       const shortcuts = $('shortcutsButton');
       if (shortcuts) shortcuts.hidden = getHost()?.platform !== 'macos';
-      for (const { section, items } of sections) section.hidden = items.every((item) => item.hidden);
+      // Some are only out of sight, while another device operates the Mac.
+      for (const { section, items } of sections) section.hidden = items.every((item) => item.hidden || getComputedStyle(item).display === 'none');
     };
     if ($('widenButton')) $('widenButton').onclick = () => widenApp?.();
     if ($('shortcutsButton')) $('shortcutsButton').onclick = () => openApps(moreButton, 'shortcuts');

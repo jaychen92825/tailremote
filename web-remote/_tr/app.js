@@ -23,6 +23,8 @@ let lastPath = ''; // the kind of path the last connection used
 // The connection is gone for good: how long a new one may take to come up
 // under the viewer, before this page's own screen says what is going on.
 const RENEW_LIMIT_MS = 10_000;
+// The viewer waits up to 8 s for the Mac to say that everything is put back.
+const LEAVE_MS = 9_000;
 
 function nextRetryWait(attempt) {
   return attempt < RETRY_WAITS_MS.length ? RETRY_WAITS_MS[attempt] : null;
@@ -402,14 +404,14 @@ async function start(mac, { auto: automatic = false, link = null } = {}) {
     conn = await connect(mac, progress, log, { signal: attempt.signal, quick, relayNow: automatic && lastPath === 'Relay' });
     attempt.signal.throwIfAborted();
     const link = createTunnelSwitch(conn.tunnel);
-    stopBridge = await startBridge(link, log, { macId: mac.macId });
+    stopBridge = await startBridge(link, log, { macId: mac.macId, others: (await store.listMacs().catch(() => [])).length > 1 });
     const info = await pathInfo(conn.pc, conn.relayed);
     lastPath = info?.kind || '';
     attempt.signal.throwIfAborted();
     progress(tr('Opening the desktop…', '正在打开桌面…'), 4);
     // The connect screen stays up until the viewer page has really loaded in
     // the frame.
-    await loadViewer(attempt.signal);
+    await loadViewer(attempt.signal, stopBridge.frame);
     attempt.signal.throwIfAborted();
     live = { ...conn, link, stopBridge, mac };
     starting = null;
@@ -623,7 +625,7 @@ function watchConnection(session) {
  * checks that it really rendered: a frame the browser refused, an error page
  * or a page without the viewer counts as a failure, with the reason logged.
  */
-function loadViewer(signal, timeoutMs = 25_000) {
+function loadViewer(signal, address = '/', timeoutMs = 25_000) {
   const frame = $('viewer');
   const started = Date.now();
   diag.log('viewer-load', 'pending', {});
@@ -670,7 +672,7 @@ function loadViewer(signal, timeoutMs = 25_000) {
     // shown or touchable until it has loaded.
     frame.style.visibility = 'hidden';
     frame.style.display = 'block';
-    showInFrame('/');
+    showInFrame(address);
   });
 }
 
@@ -745,12 +747,47 @@ window.addEventListener('message', (event) => {
     if (live.gone) left(false);
   }
   if (event.data?.type === 'tr-disconnect') left(event.data.told !== false);
+  if (event.data?.type === 'tr-switch-mac') void chooseMac();
 });
+
+/**
+ * "Switch Mac" in the viewer: the other paired Macs, over the picture. The one
+ * on show is left as with its Disconnect button, so it gets its screen back,
+ * and the chosen one is connected right after.
+ */
+let switchTo = null;
+async function chooseMac() {
+  const session = live;
+  if (!session) return;
+  const macs = (await store.listMacs().catch(() => [])).filter((m) => m.macId !== session.mac.macId);
+  if (live !== session) return;
+  macs.sort((a, b) => (b.lastConnected || 0) - (a.lastConnected || 0));
+  const go = (mac) => {
+    closeSheet();
+    if (live !== session) return;
+    switchTo = mac;
+    // The viewer answers with tr-disconnect; one that doesn't isn't waited for.
+    $('viewer').contentWindow.postMessage({ type: 'tr-leave' }, location.origin);
+    setTimeout(() => {
+      if (switchTo !== mac) return;
+      if (live === session) left(false);
+      else switchTo = null;
+    }, LEAVE_MS);
+  };
+  openSheet(tr(`Connected to ${session.mac.name}`, `正在使用 ${session.mac.name}`),
+    ...macs.map((mac) => menuItem(tr(`Switch to ${mac.name}`, `切换到 ${mac.name}`), () => go(mac))),
+    // An app on the home screen has no tabs.
+    ...(standalone() ? [] : [menuItem(tr('Open another one in a new tab', '在新标签页打开另一台'), () => { closeSheet(); window.open('/_tr/', '_blank', 'noopener'); })]),
+    menuItem(tr('Cancel', '取消'), closeSheet));
+}
 
 /** After the viewer's Disconnect: the list again, and whether the Mac knows. */
 function left(told) {
   stopAuto();
   disconnected();
+  const next = switchTo;
+  switchTo = null;
+  if (next) { openMac(next); return; }
   render(told
     ? tr('Disconnected. The Mac has its screen back.', '已断开，Mac 的屏幕已恢复。')
     : tr('Disconnected. The Mac couldn\'t be told, so its screen comes back by itself in a moment.', '已断开。没能通知到 Mac，它的屏幕稍后会自己恢复。'));

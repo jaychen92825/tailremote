@@ -599,9 +599,12 @@ export async function pathInfo(pc, relayed = false) {
  * Lets the service worker hand the viewer frame's requests to the tunnel.
  * log(step, status, detail) gets the worker check and, for the frame's page
  * load and any failed request, what the Mac answered (path without query).
+ * Returns what to call at the end; its `frame` is the address for the frame,
+ * which tells the worker whose requests these are (another tab may show
+ * another Mac) and the viewer which Mac it shows. `others`: more are paired.
  */
 let bridge = null; // the attempt whose tunnel the worker uses now
-export async function startBridge(tunnel, log = () => {}, { macId } = {}) {
+export async function startBridge(tunnel, log = () => {}, { macId, others = false } = {}) {
   if (!('serviceWorker' in navigator)) throw new Error(tr('This browser can\'t run the remote viewer (no service workers)', '这个浏览器不支持远程查看（没有 Service Worker）'));
   const t0 = Date.now();
   const sw = navigator.serviceWorker;
@@ -664,29 +667,35 @@ export async function startBridge(tunnel, log = () => {}, { macId } = {}) {
       if (event.data?.type !== 'tr-bridge-ok') return;
       clearTimeout(timer);
       sw.removeEventListener('message', on);
-      ok(event.data.version || 'unknown');
+      ok({ version: event.data.version || 'unknown', page: event.data.page });
     };
     sw.addEventListener('message', on);
     sw.controller?.postMessage({ type: 'tr-bridge' });
   });
-  let version = await hello(3000);
-  if (!version) {
+  let answer = await hello(3000);
+  if (!answer) {
     const before = sw.controller;
     await reg.update().catch(() => {});
     if (sw.controller === before) await waitController(8000);
-    version = await hello(3000);
+    answer = await hello(3000);
   }
-  if (!version) {
+  if (!answer) {
     sw.removeEventListener('message', onMessage);
     log('sw-ready', 'failed', { ms: Date.now() - t0, value: sw.controller ? 'no answer from the page helper' : 'page helper not active' });
     throw new Error(tr('The remote viewer helper did not start. Close this tab, open it again and retry.', '远程查看的页面组件没有启动。请关闭这个标签页，重新打开后再试。'));
   }
-  log('sw-ready', 'ok', { version, ms: Date.now() - t0 });
-  return () => {
+  log('sw-ready', 'ok', { version: answer.version, ms: Date.now() - t0 });
+  const stop = () => {
     sw.removeEventListener('message', onMessage);
     // A cancelled attempt cleaning up late must not cut off the next one.
     if (bridge === mine) sw.controller?.postMessage({ type: 'tr-bridge-off' });
   };
+  const about = new URLSearchParams();
+  if (answer.page) about.set('tr', answer.page);
+  if (macId) about.set('mac', macId);
+  if (others) about.set('more', '1');
+  stop.frame = '/' + (about.size ? '?' + about : '');
+  return stop;
 }
 
 function header(headers, name) {

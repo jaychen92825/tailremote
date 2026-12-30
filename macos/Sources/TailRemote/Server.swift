@@ -115,6 +115,8 @@ actor HostHTTPServer {
     private let downloadLookup: DownloadLookup
     private let pieceLookup: PieceLookup
     private let partialUploads: PartialUploads
+    /// Whether a viewer may put files on this Mac: not while another one operates it.
+    private let mayUpload: @Sendable (_ clientIP: String?, _ direct: Bool) async -> Bool
     private let appleTouchIconProvider: (@Sendable () -> Data?)?
     private let tailscaleProxyVerifier: TailscaleProxyVerifier
     nonisolated let localKey: String
@@ -169,6 +171,7 @@ actor HostHTTPServer {
         downloadLookup: @escaping DownloadLookup,
         pieceLookup: @escaping PieceLookup = { _, _ in nil },
         partialUploads: PartialUploads = PartialUploads(),
+        mayUpload: @escaping @Sendable (_ clientIP: String?, _ direct: Bool) async -> Bool = { _, _ in true },
         appleTouchIconProvider: (@Sendable () -> Data?)? = nil,
         pacer: HTTPTransferPacer = .shared,
         tailscaleProxyVerifier: @escaping TailscaleProxyVerifier = {
@@ -185,6 +188,7 @@ actor HostHTTPServer {
         self.downloadLookup = downloadLookup
         self.pieceLookup = pieceLookup
         self.partialUploads = partialUploads
+        self.mayUpload = mayUpload
         self.appleTouchIconProvider = appleTouchIconProvider
         self.tailscaleProxyVerifier = tailscaleProxyVerifier
         self.localKey = localKey
@@ -475,6 +479,7 @@ actor HostHTTPServer {
         do {
             switch (request.method, request.path) {
             case ("POST", "/api/files/begin"):
+                guard await mayUpload(owner, true) else { return HostController.watchingOnly }
                 let body = try JSONObject.decode(request.body)
                 var target = PartialUploads.Target(filename: (body["name"] as? String) ?? "file")
                 target.destination = ((body["destination"] as? String) ?? target.destination).lowercased()
@@ -653,6 +658,7 @@ actor HostHTTPServer {
             guard originMatches(request.headers["origin"], expected: origin) else {
                 return .error("Open this action from TailRemote.", status: 403)
             }
+            guard await mayUpload(clientIP, direct) || local else { return HostController.watchingOnly }
             return await handleFileUpload(request)
         }
         if request.path == "/api/files/download" && request.method == "GET" {

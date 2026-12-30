@@ -104,7 +104,9 @@ final class HostController {
             return
         }
         let viewed = media.viewedDisplayIDs()
-        let virtual = displays.resolve("virtual").flatMap { viewed.contains($0) ? $0 : nil }
+        // The Mac follows the device that operates it, not one that watches.
+        let operated = media.operatedDisplayIDs()
+        let virtual = displays.resolve("virtual").flatMap { operated.contains($0) ? $0 : nil }
         mainDisplay.update(viewedVirtual: virtual)
         hostBlank.update(viewers: count, viewed: viewed)
         hostMute.update(viewers: count)
@@ -355,8 +357,13 @@ final class HostController {
             self?.transfer.setWatching(count > 0)
             self?.refreshMainDisplay()
         }
+        engine.onOperatorChanged = { [weak self] in
+            guard let self, self.media.sessionCount > 0 else { return }
+            self.refreshMainDisplay()
+        }
+        engine.phoneName = { [weak self] id in self?.pairedPhoneName?(id) }
         transfer.onClipboardEvent = { [weak engine] frame in
-            engine?.broadcastBinary(frame)
+            engine?.tellOperator(frame)
         }
         AppUpdater.shared.onStateChanged = { [weak engine] update in
             if let frame = BinaryControlFrame.encodeHostUpdate(from: update) {
@@ -537,7 +544,22 @@ final class HostController {
         return req.clientIP.map { access?.addresses.contains($0) == true } == true
     }
 
+    /// What a device that only watches may still ask for: its own picture, and
+    /// what leaves this Mac as it is. Reading is free, but for the clipboard.
+    nonisolated static func needsControl(_ method: String, _ path: String) -> Bool {
+        if method == "GET" { return path == "/api/clipboard" }
+        return !(path.hasPrefix("/api/sessions/") || path.hasPrefix("/api/disk-unlock")
+            || ["/api/offer", "/api/wake", "/api/files/offers"].contains(path))
+    }
+
+    static let watchingOnly = HostResponse.error("Another device is operating this Mac.", status: 409, code: "watching")
+
+    func mayOperate(clientIP: String?, direct: Bool) -> Bool {
+        media.mayOperate(callerIP: Self.normalizeClientIP(clientIP), direct: direct)
+    }
+
     func handle(_ req: HostRequest) async -> HostResponse {
+        if !req.local, Self.needsControl(req.method, req.path), !mayOperate(clientIP: req.clientIP, direct: req.direct) { return Self.watchingOnly }
         do {
             if let syncPayload = try handleSyncRoute(req) {
                 return try .json(syncPayload)
@@ -627,6 +649,8 @@ final class HostController {
             return try .json(response)
         } catch is ReverseControlActive {
             return .error("Another device is already controlling this host.", status: 409, code: "reverse-control")
+        } catch is TooManyDevices {
+            return .error("\(ControlDesk.maxDevices) devices are connected to this Mac already.", status: 409, code: "too-many-devices")
         } catch let error as PlatformError {
             return .error(error.localizedDescription, status: error.status)
         } catch {

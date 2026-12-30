@@ -3,8 +3,14 @@
 // request from the viewer frame (the TailRemote app, "/", "*.js", "/api/...")
 // is answered by the Mac through the page's DataChannel tunnel, so the viewer
 // code and data come from the Mac itself, not from this server.
-const SW_VERSION = 'sw-3'; // bump when the worker changes
+//
+// One worker serves every tab of this address, and each may show another Mac.
+// So the viewer frame's address names the page it belongs to (`/?tr=<client
+// id>`, see startBridge), and its requests go to that page and no other.
+const SW_VERSION = 'sw-4'; // bump when the worker changes
 const OWN = ['/_tr/', '/v1/', '/sw.js', '/healthz'];
+const PAGE = 'tr';
+// The page that asked last, for a frame that doesn't name its own.
 let bridgeClientId = null;
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -15,7 +21,7 @@ self.addEventListener('message', (event) => {
     bridgeClientId = event.source?.id || null;
     // Tells the page which worker version answered, so it can tell an old
     // cached worker from a missing one.
-    event.source?.postMessage({ type: 'tr-bridge-ok', version: SW_VERSION });
+    event.source?.postMessage({ type: 'tr-bridge-ok', version: SW_VERSION, page: event.source.id });
   }
   if (event.data?.type === 'tr-bridge-off' && event.source?.id === bridgeClientId) bridgeClientId = null;
 });
@@ -30,7 +36,14 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(forward(event));
 });
 
-async function bridgeClient() {
+async function bridgeClient(event) {
+  const { request } = event;
+  // The frame's page load names the page itself; for what the frame asks for
+  // after that, the address it was loaded from does.
+  const frame = request.mode === 'navigate' ? request : event.clientId && await self.clients.get(event.clientId);
+  const page = frame && new URL(frame.url).searchParams.get(PAGE);
+  // Closed meanwhile: then nobody answers, least of all another tab's Mac.
+  if (page) return await self.clients.get(page) || null;
   const known = bridgeClientId && await self.clients.get(bridgeClientId);
   if (known) return known;
   // The worker may have been restarted and forgotten the id: the bootstrap
@@ -42,10 +55,11 @@ async function bridgeClient() {
 }
 
 async function forward(event) {
-  const bridge = await bridgeClient();
+  const bridge = await bridgeClient(event);
   if (!bridge) return new Response('Not connected to a Mac', { status: 503, headers: { 'content-type': 'text/plain' } });
   const req = event.request;
   const url = new URL(req.url);
+  if (req.mode === 'navigate') for (const name of [PAGE, 'mac', 'more']) url.searchParams.delete(name);
   const headers = {};
   for (const name of ['content-type', 'accept', 'range']) {
     const v = req.headers.get(name);
