@@ -1153,6 +1153,21 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.24: the keyboard light comes back
+
+- Report (Jay): the keyboard light of this Mac went dark and never came on
+  again. Found with automatic brightness on, a level of 0 and a dark room.
+  The cover put back the level it had read when the viewer connected, also
+  when that was 0, and macOS keeps such a 0 for good. Doing the same by hand
+  gave exactly the state found; which session it was isn't known. See The
+  keyboard light while covered in DEVELOPMENT.md.
+- Tried on this Mac's own keyboard light with the cover's code, leaving the
+  screens alone: on when the viewer connects, off, coming on while covered,
+  gone and back at once, and stopped while covered. `KeyboardBacklightTests`
+  has the same with a stand-in for macOS.
+- Not tried: a light that macOS itself has turned off because the room is
+  bright.
+
 ### 2.5.23: another Mac at home enters the disk password
 
 - Report (Jay): after a restart only an SSH login from the other Mac at home

@@ -21,7 +21,8 @@ import Darwin
 //     off on recent MacBooks (with a picture: down to a low level, so the
 //     picture can still be seen);
 //   - the built-in keyboard's backlight goes to zero, with automatic keyboard
-//     brightness paused so ambient light doesn't turn it back on.
+//     brightness paused so ambient light doesn't turn it back on. A light
+//     that is off already is left alone (see KeyboardBacklight.swift).
 // Displays are never put to sleep (a sleeping display stops being captured),
 // and TailRemote's virtual display is never touched.
 //
@@ -66,7 +67,6 @@ final class PlatformHostBlank {
     private var restoreTask: Task<Void, Never>?
     private var restoreStarted: TimeInterval = 0
     private var restoreObservers: [(NotificationCenter, NSObjectProtocol)] = []
-    private var savedKeyboard: KeyboardBacklight.State?
     private let keyboard = KeyboardBacklight()
     private var screenObserver: NSObjectProtocol?
     /// Holds back the Mac's own keyboard, mouse and trackpad while covered,
@@ -162,9 +162,8 @@ final class PlatformHostBlank {
         // where it was going, not how far it got.
         panels = restoring.mapValues { PanelBrightness(original: $0.target) }
         endRestoring()
-        // Record what to put back before changing anything. The brightness
-        // follows in apply(), once it has held still.
-        if savedKeyboard == nil { savedKeyboard = keyboard.state() }
+        // What to put back is noted in apply(), before anything is changed
+        // and once it has held still.
         writeRestoreRecord()
         apply()
         timer?.invalidate()
@@ -362,7 +361,7 @@ final class PlatformHostBlank {
             }
             if CGDisplayIsBuiltin(id) != 0 { dim(id, to: level) }
         }
-        keyboard.turnOff()
+        darkenKeyboard()
         if !added.isEmpty { reveal(added) }
     }
 
@@ -379,6 +378,18 @@ final class PlatformHostBlank {
         }
         if !known { writeRestoreRecord() }
         if let reading, reading > level + 0.01 { DisplayBrightness.set(id, level) }
+    }
+
+    /// Turns the keyboard light off, once it's known what to put it back to.
+    private func darkenKeyboard() {
+        if keyboard.original == nil {
+            guard keyboard.note(now: Self.uptime) else {
+                if keyboard.settling { lookAgainSoon() }
+                return
+            }
+            writeRestoreRecord()
+        }
+        keyboard.turnOff()
     }
 
     /// The 2 second timer is too slow for a screen that just lit up.
@@ -510,8 +521,7 @@ final class PlatformHostBlank {
             panel.original.map { PanelRestore(target: $0, dimmed: dimmed) }
         }
         panels = [:]
-        if let savedKeyboard { keyboard.restore(savedKeyboard) }
-        savedKeyboard = nil
+        keyboard.putBack()
         picture = nil
         startRestoring(back)
     }
@@ -588,8 +598,8 @@ final class PlatformHostBlank {
         if !known.isEmpty {
             record["brightness"] = Dictionary(uniqueKeysWithValues: known.map { (String($0.key), Double($0.value)) })
         }
-        if let savedKeyboard {
-            record["keyboard"] = ["id": NSNumber(value: savedKeyboard.id), "level": Double(savedKeyboard.level), "auto": savedKeyboard.auto]
+        if let light = keyboard.original {
+            record["keyboard"] = ["id": NSNumber(value: light.id), "level": Double(light.level), "auto": light.auto]
         }
         try? SettingsStore.update { root in
             if record.isEmpty { root.removeValue(forKey: Self.restoreKey) } else { root[Self.restoreKey] = record }
@@ -659,80 +669,6 @@ enum DisplayBrightness {
         _ = setFn?(id, max(0, min(1, level)))
     }
 }
-
-/// The built-in keyboard's backlight through CoreBrightness's
-/// KeyboardBrightnessClient (private, looked up at run time; does nothing on
-/// Macs without a backlit built-in keyboard).
-@MainActor
-final class KeyboardBacklight {
-    struct State {
-        var id: UInt64
-        var level: Float
-        var auto: Bool
-    }
-
-    private typealias GetLevel = @convention(c) (AnyObject, Selector, UInt64) -> Float
-    private typealias SetLevel = @convention(c) (AnyObject, Selector, Float, UInt64) -> Bool
-    private typealias GetAuto = @convention(c) (AnyObject, Selector, UInt64) -> Bool
-    private typealias SetAuto = @convention(c) (AnyObject, Selector, Bool, UInt64) -> Bool
-
-    private let client: NSObject?
-
-    init() {
-        _ = dlopen("/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness", RTLD_LAZY)
-        client = (NSClassFromString("KeyboardBrightnessClient") as? NSObject.Type)?.init()
-    }
-
-    var available: Bool { keyboardID != nil }
-
-    // Asked once: the private method's ownership of the array it returns is
-    // unknown, and taking it as owned on every call (the panel asks every few
-    // seconds) could free it too often and crash. Taking it unowned can at
-    // worst leak one small array.
-    private lazy var keyboardID: UInt64? = {
-        guard let client, client.responds(to: NSSelectorFromString("copyKeyboardBacklightIDs")),
-              let ids = client.perform(NSSelectorFromString("copyKeyboardBacklightIDs"))?.takeUnretainedValue() as? [NSNumber] else { return nil }
-        return ids.first?.uint64Value
-    }()
-
-    private func call<T>(_ name: String, as type: T.Type) -> T? {
-        let sel = NSSelectorFromString(name)
-        guard let client, client.responds(to: sel) else { return nil }
-        return unsafeBitCast(client.method(for: sel), to: type)
-    }
-
-    func state() -> State? {
-        guard let client, let id = keyboardID,
-              let getLevel = call("brightnessForKeyboard:", as: GetLevel.self) else { return nil }
-        let auto = call("isAutoBrightnessEnabledForKeyboard:", as: GetAuto.self)?(client, NSSelectorFromString("isAutoBrightnessEnabledForKeyboard:"), id) ?? false
-        return State(id: id, level: getLevel(client, NSSelectorFromString("brightnessForKeyboard:"), id), auto: auto)
-    }
-
-    func turnOff() {
-        guard let client, let id = keyboardID else { return }
-        if let getAuto = call("isAutoBrightnessEnabledForKeyboard:", as: GetAuto.self),
-           getAuto(client, NSSelectorFromString("isAutoBrightnessEnabledForKeyboard:"), id),
-           let setAuto = call("enableAutoBrightness:forKeyboard:", as: SetAuto.self) {
-            _ = setAuto(client, NSSelectorFromString("enableAutoBrightness:forKeyboard:"), false, id)
-        }
-        if let getLevel = call("brightnessForKeyboard:", as: GetLevel.self),
-           getLevel(client, NSSelectorFromString("brightnessForKeyboard:"), id) > 0,
-           let setLevel = call("setBrightness:forKeyboard:", as: SetLevel.self) {
-            _ = setLevel(client, NSSelectorFromString("setBrightness:forKeyboard:"), 0, id)
-        }
-    }
-
-    func restore(_ state: State) {
-        guard let client else { return }
-        if let setLevel = call("setBrightness:forKeyboard:", as: SetLevel.self) {
-            _ = setLevel(client, NSSelectorFromString("setBrightness:forKeyboard:"), state.level, state.id)
-        }
-        if state.auto, let setAuto = call("enableAutoBrightness:forKeyboard:", as: SetAuto.self) {
-            _ = setAuto(client, NSSelectorFromString("enableAutoBrightness:forKeyboard:"), true, state.id)
-        }
-    }
-}
-
 
 /// Event tap callback for the cover (a plain function: a C callback can't be
 /// actor-isolated). Remote viewers' events pass; the Mac's own go to the
