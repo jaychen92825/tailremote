@@ -1,12 +1,11 @@
 // The order in which the remote page tries the ways to the Mac: the local
-// network and the direct path at once, the Mac's Tailscale address only when
-// those don't work, then the relay, and its Tailscale page when signaling is
-// gone.
+// network, the Mac's Tailscale address, a direct path over the internet, the
+// relay, and its Tailscale page when signaling is gone.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.window ??= globalThis;
-const { firstPath, heldBack, openPath, pathChecks, relayServers, tailscalePage, askTailscalePage } = await import('../web-remote/_tr/remote.js');
+const { firstPath, HEAD_STARTS, heldBack, holdBackDirect, openPath, pathChecks, relayServers, tailscalePage, askTailscalePage } = await import('../web-remote/_tr/remote.js');
 
 const ANSWER = ['v=0', 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'a=mid:0',
   'a=candidate:1 1 udp 2122260223 192.168.1.5 50000 typ host',
@@ -22,7 +21,12 @@ function fakeLink() {
   pc.fail = () => { pc.iceConnectionState = 'failed'; pc.dispatchEvent(new Event('iceconnectionstatechange')); };
   return { pc, dc };
 }
-const later = [{ candidate: 'candidate:2 1 udp 1 100.64.1.2 50000 typ host', sdpMLineIndex: 0 }];
+const tailscale = [{ candidate: 'candidate:2 1 udp 1 100.64.1.2 50000 typ host', sdpMLineIndex: 0 }];
+const internet = [{ candidate: 'candidate:3 1 udp 1 203.0.113.9 50000 typ srflx', sdpMLineIndex: 0 }];
+const steps = (first, second = first, told = []) => [
+  { candidates: tailscale, afterMs: first, onStart: () => told.push('tailscale') },
+  { candidates: internet, afterMs: second, onStart: () => told.push('direct') },
+];
 const after = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 test('the Tailscale addresses are taken out of the answer and kept for later', () => {
@@ -36,40 +40,69 @@ test('an answer without them stays as it is', () => {
   assert.deepEqual(heldBack(plain), { sdp: plain, later: [] });
 });
 
-test('a direct path that opens in time leaves Tailscale alone', async () => {
+test('the Mac\'s addresses on the internet wait too, those of its own network don\'t', () => {
+  const local = ['1 1 udp 9 192.168.1.5 50000 typ host', '1 1 udp 9 10.0.0.5 50000 typ host', '1 1 udp 9 172.20.1.5 50000 typ host',
+    '1 1 udp 9 5f0c2a3e.local 50000 typ host', '1 1 udp 9 fd12:3456::1 50000 typ host', '1 1 udp 9 fe80::1 50000 typ host'];
+  const far = ['2 1 udp 8 203.0.113.9 50000 typ srflx raddr 0.0.0.0 rport 0', '2 1 udp 8 172.32.1.5 50000 typ host',
+    '2 1 udp 8 2001:db8::5 50000 typ host', '2 1 udp 8 192.168.7.2 50000 typ srflx raddr 0.0.0.0 rport 0'];
+  const sdp = ['v=0', 'm=video 9 UDP/TLS/RTP/SAVPF 96', 'a=mid:0', 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'a=mid:1',
+    ...[...local, ...far].map((c) => 'a=candidate:' + c), 'a=end-of-candidates', ''].join('\r\n');
+  const out = holdBackDirect(sdp);
+  assert.deepEqual(out.later, far.map((c) => ({ candidate: 'candidate:' + c, sdpMLineIndex: 1 })));
+  assert.deepEqual(out.sdp.match(/a=candidate:.*/g), local.map((c) => 'a=candidate:' + c));
+  assert.doesNotMatch(out.sdp, /end-of-candidates/);
+});
+
+test('the local network that opens in time leaves the others alone', async () => {
   const { pc, dc } = fakeLink();
-  const opened = openPath(pc, dc, later, { directMs: 60 });
+  const opened = openPath(pc, dc, steps(60));
+  dc.onopen();
+  await opened;
+  await after(150);
+  assert.deepEqual(pc.added, []);
+});
+
+test('Tailscale comes first after it, then the direct path, each once', async () => {
+  const { pc, dc } = fakeLink();
+  const told = [];
+  const opened = openPath(pc, dc, steps(60, 100, told));
+  await after(20);
+  assert.deepEqual(told, []);
+  await after(70);
+  assert.deepEqual(told, ['tailscale']);
+  assert.deepEqual(pc.added, tailscale);
+  await after(110);
+  assert.deepEqual(told, ['tailscale', 'direct']);
+  assert.deepEqual(pc.added, [...tailscale, ...internet]);
+  dc.onopen();
+  await opened;
+});
+
+test('Tailscale that answers in time leaves the direct path alone', async () => {
+  const { pc, dc } = fakeLink();
+  const opened = openPath(pc, dc, steps(20, 80));
+  await after(50);
   dc.onopen();
   await opened;
   await after(100);
-  assert.deepEqual(pc.added, []);
+  assert.deepEqual(pc.added, tailscale);
 });
 
-test('Tailscale is added once, after the wait', async () => {
+test('the next one comes at once when the browser gives up on the ones before', async () => {
   const { pc, dc } = fakeLink();
-  let told = 0;
-  const opened = openPath(pc, dc, later, { directMs: 60, laterMs: 1000, onLater: () => { told += 1; } });
-  await after(20);
-  assert.deepEqual(pc.added, []);
-  await after(80);
-  assert.deepEqual(pc.added, later);
-  dc.onopen();
-  await opened;
-  assert.equal(told, 1);
-});
-
-test('it is added at once when the browser gives up on the direct path', async () => {
-  const { pc, dc } = fakeLink();
-  const opened = openPath(pc, dc, later, { directMs: 5000 });
+  const opened = openPath(pc, dc, steps(5000));
   pc.fail();
-  assert.deepEqual(pc.added, later);
-  dc.onopen();
-  await opened;
+  assert.deepEqual(pc.added, tailscale);
+  pc.fail();
+  assert.deepEqual(pc.added, [...tailscale, ...internet]);
+  pc.fail();
+  await assert.rejects(opened, /Tailscale/);
 });
 
 test('nothing works: the call fails, and says what to do', async () => {
   const a = fakeLink();
-  await assert.rejects(openPath(a.pc, a.dc, later, { directMs: 20, laterMs: 40 }), /Tailscale/);
+  await assert.rejects(openPath(a.pc, a.dc, steps(10), { limitMs: 40 }), /Tailscale/);
+  assert.equal(a.pc.added.length, 2);
   const b = fakeLink();
   await assert.rejects(openPath(b.pc, b.dc, [], { limitMs: 40 }), (e) => !/Tailscale/.test(e.message));
   const c = fakeLink();
@@ -78,14 +111,19 @@ test('nothing works: the call fails, and says what to do', async () => {
   await assert.rejects(failed);
 });
 
-test('Cancel ends the wait, and Tailscale is not tried any more', async () => {
+test('Cancel ends the wait, and nothing more is tried', async () => {
   const { pc, dc } = fakeLink();
   const stop = new AbortController();
-  const opened = openPath(pc, dc, later, { directMs: 50, signal: stop.signal });
+  const opened = openPath(pc, dc, steps(50), { signal: stop.signal });
   stop.abort(new Error('cancelled'));
   await assert.rejects(opened, /cancelled/);
-  await after(80);
+  pc.fail();
+  await after(120);
   assert.deepEqual(pc.added, []);
+});
+
+test('all of them get their turn before the Mac stops waiting for the phone', () => {
+  for (const { lan, tailscale: ts, direct } of Object.values(HEAD_STARTS)) assert.ok(lan + ts + direct + 12_000 < 30_000);
 });
 
 test('only an https address of a tailnet counts as the Tailscale page', () => {

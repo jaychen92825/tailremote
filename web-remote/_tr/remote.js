@@ -214,28 +214,31 @@ export function waitGathering(pc, ms, afterPublicMs = 250, type = 'srflx') {
   });
 }
 
-// How long the local network and the direct path get before Tailscale, and
-// how long each round may take in all.
-export const DIRECT_FIRST_MS = 5000;
+// The order of the ways to the Mac: the local network, Tailscale, a direct
+// path over the internet, the relay. Each gets this head start before the next
+// one is tried along with it; the first that opens is used. `quick` is for
+// when an earlier way most likely isn't there, or a connection has just gone.
+// Without Tailscale the local network and the direct path start together: the
+// browser prefers the local one, and nothing is gained by waiting (`plain`).
+export const HEAD_STARTS = {
+  usual: { lan: 800, tailscale: 2000, direct: 3000, plain: 5000 },
+  quick: { lan: 500, tailscale: 1000, direct: 1500, plain: 1500 },
+};
+// How long the last of them may take.
+const PATH_LIMIT_MS = 12_000;
 const DIRECT_LIMIT_MS = 15_000;
-const TAILSCALE_LIMIT_MS = 12_000;
-// Tailscale goes before the relay: that much longer until the relay is tried.
-const TAILSCALE_HEAD_START_MS = 1500;
 const RELAY_LIMIT_MS = 12_000;
 const HELD_BACK = 'a=x-tr-tailscale:';
 
-/**
- * Splits the Mac's answer into what the browser gets now and the Mac's
- * Tailscale addresses for later (RemoteConnect.holdBackTailscale marks them).
- * A Mac without Tailscale, or from before this, sends none.
- */
-export function heldBack(sdp) {
+/** Takes the lines of the answer that `pick` turns into a candidate out of it, for later. */
+function takeOut(sdp, pick) {
   const later = [];
   let section = -1;
   let lines = sdp.split('\r\n').filter((line) => {
     if (line.startsWith('m=')) section += 1;
-    if (!line.startsWith(HELD_BACK)) return true;
-    later.push({ candidate: 'candidate:' + line.slice(HELD_BACK.length), sdpMLineIndex: Math.max(section, 0) });
+    const candidate = pick(line);
+    if (!candidate) return true;
+    later.push({ candidate, sdpMLineIndex: Math.max(section, 0) });
     return false;
   });
   // Not the end of them: more may follow.
@@ -244,39 +247,62 @@ export function heldBack(sdp) {
 }
 
 /**
- * Waits for the channel to open. The local network and the direct path are
- * tried from the start, at the same time; the addresses in `later` only after
- * `directMs`, or as soon as the browser gives up on the first ones.
+ * Splits the Mac's answer into what the browser gets now and the Mac's
+ * Tailscale addresses for later (RemoteConnect.holdBackTailscale marks them).
+ * A Mac without Tailscale, or from before this, sends none.
  */
-export function openPath(pc, dc, later, { directMs = DIRECT_FIRST_MS, limitMs = DIRECT_LIMIT_MS, laterMs = TAILSCALE_LIMIT_MS, signal, onLater = () => {} } = {}) {
+export function heldBack(sdp) {
+  return takeOut(sdp, (line) => line.startsWith(HELD_BACK) && 'candidate:' + line.slice(HELD_BACK.length));
+}
+
+/** The same for the Mac's addresses on the internet; those of its local network stay. */
+export function holdBackDirect(sdp) {
+  return takeOut(sdp, (line) => {
+    if (!line.startsWith('a=candidate:')) return '';
+    const [, , , , ip, , , type] = line.split(' ');
+    return (type === 'srflx' || !isLocalAddress(ip)) && line.slice(2);
+  });
+}
+
+function isLocalAddress(ip = '') {
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|127\.|0\.0\.0\.0$)/.test(ip)
+    || /\.local$/i.test(ip) || /^(f[cd]|fe[89ab]|::1$)/i.test(ip);
+}
+
+/**
+ * Waits for the channel to open. What the answer still had is tried from the
+ * start; then each of `steps` ({ candidates, afterMs, onStart }) comes along
+ * `afterMs` after the one before it, or as soon as the browser gives up on
+ * what it has.
+ */
+export function openPath(pc, dc, steps = [], { limitMs = steps.length ? PATH_LIMIT_MS : DIRECT_LIMIT_MS, signal } = {}) {
   return new Promise((ok, bad) => {
     if (dc.readyState === 'open') { ok(); return; }
-    let waiting = later.length > 0;
-    let limit = 0;
-    let head = 0;
+    let next = 0;
+    let timer = 0;
+    let over = false;
     const done = (error) => {
-      clearTimeout(limit);
-      clearTimeout(head);
+      over = true;
+      clearTimeout(timer);
       if (error) bad(error); else ok();
     };
-    const noPath = () => done(new Error(later.length
-      ? tr('Neither a direct path nor Tailscale reached the Mac. Check that Tailscale is on on this device, or try another network.', '直连和 Tailscale 都没连上 Mac。请确认这台设备上的 Tailscale 已打开，或者换个网络再试。')
+    const noPath = () => done(new Error(steps.length
+      ? tr('Neither Tailscale nor a direct path reached the Mac. Check that Tailscale is on on this device, or try another network.', 'Tailscale 和直连都没连上 Mac。请确认这台设备上的 Tailscale 已打开，或者换个网络再试。')
       : tr('This network has no direct path to the Mac. Try switching between Wi-Fi and mobile data.', '当前网络到 Mac 没有直连路径。可以在 Wi-Fi 和移动数据之间切换后再试。')));
-    const addLater = () => {
-      waiting = false;
-      clearTimeout(head);
-      clearTimeout(limit);
-      limit = setTimeout(noPath, laterMs);
-      onLater();
-      for (const candidate of later) pc.addIceCandidate(candidate).catch(() => {});
+    const wait = () => { timer = next < steps.length ? setTimeout(start, steps[next].afterMs) : setTimeout(noPath, limitMs); };
+    const start = () => {
+      clearTimeout(timer);
+      const step = steps[next++];
+      step.onStart?.();
+      for (const candidate of step.candidates) pc.addIceCandidate(candidate).catch(() => {});
+      wait();
     };
-    limit = setTimeout(noPath, waiting ? directMs + laterMs : limitMs);
-    if (waiting) head = setTimeout(addLater, directMs);
+    wait();
     signal?.addEventListener('abort', () => done(signal.reason), { once: true });
     dc.onopen = () => done();
     pc.addEventListener('iceconnectionstatechange', () => {
-      if (pc.iceConnectionState !== 'failed') return;
-      if (waiting) addLater(); else noPath();
+      if (over || pc.iceConnectionState !== 'failed') return;
+      if (next < steps.length) start(); else noPath();
     });
   });
 }
@@ -419,11 +445,12 @@ async function openRelayPath({ sig, mac, key, log, signal, onUse }) {
  * right after, so a signaling outage doesn't touch the live connection.
  * onStatus(text, step) gets the stage, 1 to 3. `signal` (an AbortSignal)
  * gives up: everything opened so far is closed and the call fails.
- * `relayNow`: the relay is asked for along with the direct path instead of
- * after it. A direct path that is there still opens first, the relay takes a
- * few round trips more.
+ * `quick`: shorter head starts, see HEAD_STARTS.
+ * `relayNow`: the relay is asked for along with the first of the other ways
+ * instead of after them. One that is there still opens first, the relay takes
+ * a few round trips more.
  */
-export async function connect(mac, onStatus = () => {}, log = () => {}, { signal, directMs = DIRECT_FIRST_MS, relayNow = false } = {}) {
+export async function connect(mac, onStatus = () => {}, log = () => {}, { signal, quick = false, relayNow = false } = {}) {
   const t0 = performance.now();
   await preflight(log);
   const key = await phoneKey(log);
@@ -454,27 +481,38 @@ export async function connect(mac, onStatus = () => {}, log = () => {}, { signal
     const types = (first.pc.localDescription.sdp.match(/ typ (\w+)/g) || []).map((t) => t.slice(5));
     log('ice-gather', 'ok', { ms: Math.round(performance.now() - gatherStart),
       value: gathered.reason + '; ' + ['host', 'srflx', 'relay'].map((k) => `${k} ${types.filter((t) => t === k).length}`).join(', ') });
-    // This phone's Tailscale addresses stay out: the direct paths go first,
-    // and Tailscale starts from the Mac's address (heldBack).
+    // This phone's Tailscale addresses stay out: the local network goes
+    // first, and Tailscale starts from the Mac's address (heldBack). Its
+    // public address stays in, so the Mac's side of the way is open by the
+    // time the direct path is tried.
     const offer = first.pc.localDescription.sdp.split('\r\n')
       .filter((l) => !(l.startsWith('a=candidate:') && isTailscaleIp(l.split(' ')[4])))
       .join('\r\n');
     signal?.throwIfAborted();
     onStatus(tr('Waiting for the Mac to answer…', '正在等 Mac 回应…'), 2);
-    const { sdp, later } = heldBack(await askForAnswer(sig, mac, key, offer, log));
-    await first.pc.setRemoteDescription({ type: 'answer', sdp });
-    onStatus(tr('Opening a direct connection…', '正在建立直连…'), 3);
-    const direct = openPath(first.pc, first.dc, later, { directMs, signal: trying.signal, onLater: () => {
-      log('tailscale-path', 'info');
-      onStatus(tr('No direct path here. Trying Tailscale…', '这个网络直连不通，正在改走 Tailscale…'), 3);
-    } }).then(() => first);
+    const head = quick ? HEAD_STARTS.quick : HEAD_STARTS.usual;
+    const tailscale = heldBack(await askForAnswer(sig, mac, key, offer, log));
+    const internet = tailscale.later.length ? holdBackDirect(tailscale.sdp) : { sdp: tailscale.sdp, later: [] };
+    const steps = !tailscale.later.length ? [] : [
+      { candidates: tailscale.later, afterMs: head.lan, onStart: () => {
+        log('tailscale-path', 'info');
+        onStatus(tr('Not on the same network. Trying Tailscale…', '不在同一个局域网，正在试 Tailscale…'), 3);
+      } },
+      ...(internet.later.length ? [{ candidates: internet.later, afterMs: head.tailscale, onStart: () => {
+        log('direct-path', 'info');
+        onStatus(tr('Tailscale doesn\'t answer. Trying a direct path…', 'Tailscale 没有回应，正在试公网直连…'), 3);
+      } }] : []),
+    ];
+    await first.pc.setRemoteDescription({ type: 'answer', sdp: internet.sdp });
+    onStatus(tr('Opening the connection…', '正在建立连接…'), 3);
+    const direct = openPath(first.pc, first.dc, steps, { signal: trying.signal }).then(() => first);
     const overRelay = async () => {
       if (!relayNow) log('path-checks', 'info', { value: await pathChecks(first.pc) });
       return openRelayPath({ sig, mac, key, log, signal: trying.signal,
         onUse: () => onStatus(relayNow ? tr('Connecting over the relay…', '正在通过中转连接…')
           : tr('No direct path here. Trying the relay…', '这个网络直连不通，正在改走中转…'), 3) });
     };
-    const relayAfterMs = relayNow ? 0 : directMs + (later.length ? TAILSCALE_HEAD_START_MS : 0);
+    const relayAfterMs = relayNow ? 0 : steps.length ? steps.reduce((ms, step) => ms + step.afterMs, 0) + head.direct : head.plain;
     const { pc, dc, relay = [] } = await firstPath(direct, overRelay, relayAfterMs, trying.signal);
     if (pc !== first.pc) first.pc.close();
     trying.abort(new Error('another way was quicker'));
@@ -551,7 +589,8 @@ export async function pathInfo(pc, relayed = false) {
   let kind = 'Direct P2P';
   if (relayed || l.candidateType === 'relay' || r.candidateType === 'relay') kind = 'Relay';
   else if (isTs(l.address) || isTs(r.address)) kind = 'Tailscale';
-  else if (isPrivate(l.address) && isPrivate(r.address)) kind = 'LAN';
+  // Browsers hide this device's own address in the network; the Mac's says it.
+  else if (isPrivate(r.address) && (isPrivate(l.address) || !l.address || l.address.endsWith('.local'))) kind = 'LAN';
   return { kind, over: kind === 'Relay' ? l.relayProtocol || '' : '', local: `${l.candidateType} ${l.address || ''}:${l.port || ''}`, remote: `${r.candidateType} ${r.address || ''}:${r.port || ''}`,
     rttMs: pair.currentRoundTripTime != null ? Math.round(pair.currentRoundTripTime * 1000) : null };
 }

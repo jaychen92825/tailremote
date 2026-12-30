@@ -1,6 +1,6 @@
-// The phone page of remote access in a real browser: it uses a direct path
-// when there is one, falls back to the Mac's Tailscale address and then to a
-// relay when there isn't, and offers the Mac's Tailscale page when the
+// The phone page of remote access in a real browser: it uses the local network
+// when the Mac is there, else the Mac's Tailscale address, a direct path over
+// the internet and a relay, in this order, and offers the Mac's Tailscale page when the
 // signaling server is gone. One code from the Mac connects a paired phone and pairs a new one.
 // The Mac here is a second connection in the same page, which follows
 // RemoteControlSession.swift and RemoteConnect.swift.
@@ -11,7 +11,12 @@ import { startServer } from '../../signaling/server.mjs';
 import { startChrome } from '../helpers/chrome.mjs';
 import { startTurn } from '../helpers/turn.mjs';
 
-/** Runs in the page. `mac.direct` / `mac.tailscale`: which addresses work; `mac.relay`: TURN servers it can give access to. */
+/**
+ * Runs in the page. `mac.direct`: its address in the local network works.
+ * `mac.tailscale`, `mac.internet`: it has such an address too, one that works
+ * (true) or one that doesn't ('dead'). `mac.relay`: TURN servers it can give
+ * access to.
+ */
 async function installMac() {
   const { b64url, sha256B64, sign, verify } = await import('/_tr/crypto.js');
   const { msg } = await import('/_tr/protocol.js');
@@ -20,7 +25,7 @@ async function installMac() {
   const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
   const id = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', raw))).slice(0, 22);
-  const mac = window.mac = { direct: true, tailscale: false, relay: null, paired: true, offers: [], pairings: 0, relayAsked: 0 };
+  const mac = window.mac = { direct: true, tailscale: false, internet: false, relay: null, paired: true, offers: [], pairings: 0, relayAsked: 0 };
   const enc = new TextEncoder();
   const text = [];
   new MutationObserver(() => text.push(document.getElementById('status').textContent))
@@ -50,15 +55,19 @@ async function installMac() {
     await pc.setRemoteDescription({ type: 'offer', sdp: sdp.split('\r\n').filter((l) => !l.startsWith('a=candidate:')).join('\r\n') });
     await pc.setLocalDescription(await pc.createAnswer());
     while (pc.iceGatheringState !== 'complete') await new Promise((r) => setTimeout(r, 20));
-    const own = pc.localDescription.sdp;
-    // A real Mac names its addresses; a browser asked to use only the relay
-    // doesn't look up the .local names another browser gives.
-    if (relayed) return own.replace(/[-\w]+\.local/g, mac.address);
-    if (mac.direct) return own;
+    // A real Mac names its addresses; a browser gives .local names, which
+    // another one asked to use only the relay doesn't look up, and which don't
+    // say what kind of path it is.
+    const own = pc.localDescription.sdp.replace(/[-\w]+\.local/g, mac.address);
+    if (relayed) return own;
     return own.split('\r\n').flatMap((line) => {
       if (!line.startsWith('a=candidate:')) return [line];
-      const nowhere = 'a=candidate:9 1 udp 2122260223 192.0.2.1 50000 typ host generation 0';
-      return mac.tailscale ? [nowhere, line.replace('a=candidate:', 'a=x-tr-tailscale:')] : [nowhere];
+      const nowhere = (ip) => `a=candidate:9 1 udp 2122260223 ${ip} 50000 typ host generation 0`;
+      const lines = [mac.direct ? line : nowhere('10.255.255.1')];
+      if (mac.tailscale) lines.push((mac.tailscale === 'dead' ? nowhere('192.0.2.1') : line).replace('a=candidate:', 'a=x-tr-tailscale:'));
+      // Everything is on one machine here; what makes it the internet is how it is marked.
+      if (mac.internet) lines.push(line.replace(/ typ host/, ' typ srflx raddr 0.0.0.0 rport 0'));
+      return lines;
     }).join('\r\n');
   };
 
@@ -106,7 +115,7 @@ const connected = `document.getElementById('viewer').classList.contains('shown')
 const press = (id) => `document.getElementById('${id}').click()`;
 const label = (id) => `document.getElementById('${id}').hidden ? '' : document.getElementById('${id}').textContent`;
 
-test('direct first, then Tailscale, then the relay, then the Tailscale page', { timeout: 150_000 }, async (t) => {
+test('the local network first, then Tailscale, a direct path, the relay, and the Tailscale page', { timeout: 150_000 }, async (t) => {
   let server = await startServer({ port: 0, log: () => {} });
   const turn = await startTurn();
   let up = true;
@@ -117,7 +126,7 @@ test('direct first, then Tailscale, then the relay, then the Tailscale page', { 
     await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await page.send('Page.navigate', { url: `http://127.0.0.1:${server.port}/_tr/` });
     await page.wait(`document.readyState === 'complete' && document.getElementById('title').textContent !== ''`);
-    await page.evaluate(`(${installMac.toString()})()`);
+    await page.evaluate(`(${installMac.toString()})().then(() => { mac.address = '${turn.host}'; })`);
     const leave = async () => {
       await page.evaluate(`document.getElementById('viewer').contentWindow.eval("parent.postMessage({ type: 'tr-disconnect' }, location.origin)")`);
       await page.wait(`!(${connected}) && ${label('primary')} === 'Connect'`);
@@ -132,13 +141,14 @@ test('direct first, then Tailscale, then the relay, then the Tailscale page', { 
     await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { origin: location.origin, source: document.getElementById('viewer').contentWindow, data: { type: 'tr-disconnect' } }))`);
     await page.wait(`${label('primary')} === 'Connect'`);
 
-    await t.test('a direct path is used without waiting, and Tailscale is left alone', async () => {
+    await t.test('the local network is used without waiting, and the others are left alone', async () => {
+      await page.evaluate('mac.tailscale = true; mac.internet = true');
       const started = Date.now();
       await page.evaluate(press('primary'));
       await page.wait(connected);
       assert.ok(Date.now() - started < 4500, `took ${Date.now() - started} ms`);
       assert.equal(await page.evaluate('mac.offers.at(-1).trusted'), true);
-      assert.equal(await page.evaluate(`mac.said.some((s) => /Tailscale/.test(s))`), false);
+      assert.equal(await page.evaluate(`mac.said.some((s) => /Tailscale|direct path/.test(s))`), false);
     });
 
     await t.test('the phone keeps the address of the Mac\'s Tailscale page', async () => {
@@ -146,15 +156,31 @@ test('direct first, then Tailscale, then the relay, then the Tailscale page', { 
       await leave();
     });
 
-    await t.test('without a direct path the Mac\'s Tailscale address is added after five seconds', async () => {
-      await page.evaluate('mac.direct = false; mac.tailscale = true');
+    await t.test('on another network Tailscale is next, and the direct path is left alone', async () => {
+      await page.evaluate('mac.direct = false');
       const started = Date.now();
       await page.evaluate(press('primary'));
       await page.wait(`mac.said.some((s) => /Trying Tailscale/.test(s))`);
       await shot('phone-trying-tailscale');
       await page.wait(connected);
       const took = Date.now() - started;
-      assert.ok(took >= 5000 && took < 9000, `took ${took} ms`);
+      assert.ok(took >= 800 && took < 2800, `took ${took} ms`);
+      assert.equal(await page.evaluate(`mac.said.some((s) => /direct path/.test(s))`), false);
+      await leave();
+    });
+
+    await t.test('without Tailscale on this device the direct path comes after it', async () => {
+      await page.evaluate(`mac.tailscale = 'dead'`);
+      const started = Date.now();
+      await page.evaluate(press('primary'));
+      await page.wait(`mac.said.some((s) => /Trying a direct path/.test(s))`);
+      await shot('phone-trying-direct');
+      await page.wait(connected);
+      const took = Date.now() - started;
+      assert.ok(took >= 2800 && took < 5800, `took ${took} ms`);
+      const said = await page.evaluate('mac.said');
+      assert.ok(said.findIndex((s) => /Trying Tailscale/.test(s)) < said.findIndex((s) => /direct path/.test(s)));
+      assert.equal(await page.evaluate('mac.relayAsked'), 0);
       await leave();
     });
 
@@ -162,7 +188,7 @@ test('direct first, then Tailscale, then the relay, then the Tailscale page', { 
 
     await t.test('with neither, the relay carries it, and the picture gets it too', async () => {
       assert.equal(turn.stats.allocations, 0);
-      await page.evaluate(`mac.direct = false; mac.tailscale = false; mac.relayAsked = 0; mac.address = '${turn.host}'; mac.relay = ${JSON.stringify(turn.servers)}`);
+      await page.evaluate(`mac.direct = false; mac.tailscale = false; mac.internet = false; mac.relayAsked = 0; mac.relay = ${JSON.stringify(turn.servers)}`);
       const started = Date.now();
       await page.evaluate(press('primary'));
       await page.wait(`mac.said.some((s) => /Trying the relay/.test(s))`);
@@ -180,7 +206,7 @@ test('direct first, then Tailscale, then the relay, then the Tailscale page', { 
       await leave();
     });
 
-    await t.test('the next time it doesn\'t wait as long, and a direct path still goes first', async () => {
+    await t.test('the next time it doesn\'t wait as long, and the local network still goes first', async () => {
       await page.wait(`mac.stored().then((m) => m.lastPath === 'Relay')`);
       let started = Date.now();
       await page.evaluate(press('primary'));

@@ -6,6 +6,8 @@ import XCTest
 private final class FakeKeyboardClient: NSObject {
     var level: Float
     var auto: Bool
+    /// The screen sleeps: a new level is taken without a word and dropped.
+    var asleep = false
     private(set) var levelsSet: [Float] = []
 
     init(level: Float, auto: Bool) {
@@ -17,7 +19,7 @@ private final class FakeKeyboardClient: NSObject {
     @objc(brightnessForKeyboard:) func brightness(_ id: UInt64) -> Float { level }
     @objc(isAutoBrightnessEnabledForKeyboard:) func isAuto(_ id: UInt64) -> Bool { auto }
     @objc(setBrightness:forKeyboard:) func setBrightness(_ value: Float, id: UInt64) -> Bool {
-        level = value
+        if !asleep { level = value }
         levelsSet.append(value)
         return true
     }
@@ -108,11 +110,60 @@ final class KeyboardBacklightTests: XCTestCase {
         XCTAssertEqual(mac.level, 0.8)
     }
 
+    /// Locked right after the viewer left, or the lid closed: the level is
+    /// dropped, and set again once the screen is awake.
+    func testALightPutBackWhileTheScreenSleepsIsSetAgain() {
+        let mac = FakeKeyboardClient(level: 0.5, auto: true)
+        let light = KeyboardBacklight(client: mac)
+        look(light, 0)
+        look(light, 1.2)
+        mac.asleep = true
+        light.putBack()
+        XCTAssertFalse(light.isBack(last: true))
+        XCTAssertEqual(mac.level, 0)
+        XCTAssertNotNil(light.returning)
+        mac.asleep = false
+        XCTAssertTrue(light.isBack(last: false))
+        XCTAssertEqual(mac.level, 0.5)
+        XCTAssertNotNil(light.returning, "watched a little longer")
+        XCTAssertTrue(light.isBack(last: true))
+        XCTAssertNil(light.returning)
+    }
+
+    func testAnotherLevelChosenMeanwhileStays() {
+        let mac = FakeKeyboardClient(level: 0.5, auto: true)
+        let light = KeyboardBacklight(client: mac)
+        look(light, 0)
+        look(light, 1.2)
+        light.putBack()
+        mac.level = 0.2
+        XCTAssertTrue(light.isBack(last: true))
+        XCTAssertEqual(mac.level, 0.2)
+    }
+
+    func testCoveredAgainBeforeTheLightWasBack() {
+        let mac = FakeKeyboardClient(level: 0.5, auto: true)
+        let light = KeyboardBacklight(client: mac)
+        look(light, 0)
+        look(light, 1.2)
+        mac.asleep = true
+        light.putBack()
+        light.coverAgain()
+        XCTAssertEqual(light.original?.level, 0.5)
+        look(light, 5)
+        mac.asleep = false
+        light.putBack()
+        XCTAssertEqual(mac.level, 0.5)
+        XCTAssertTrue(mac.auto)
+    }
+
     /// Written by 2.5.23 or older before it stopped without putting it back.
     func testARecordWithTheLightOffOnlyBringsBackAutomaticBrightness() {
         let mac = FakeKeyboardClient(level: 0.3, auto: false)
-        KeyboardBacklight(client: mac).restore(.init(id: 7, level: 0, auto: true))
+        let light = KeyboardBacklight(client: mac)
+        light.putBack(.init(id: 7, level: 0, auto: true))
         XCTAssertEqual(mac.levelsSet, [])
+        XCTAssertNil(light.returning)
         XCTAssertTrue(mac.auto)
     }
 

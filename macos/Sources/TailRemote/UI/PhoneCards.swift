@@ -255,7 +255,7 @@ final class P2PShareCard: NSObject {
         case .online:
             // What the phone tries, in this order.
             subtitleLabel.stringValue = state.remoteURL != nil && state.networkError == nil
-                ? AppLanguage.tr("Ready: local network, direct, then Tailscale", "已就绪，依次走局域网、公网直连、Tailscale")
+                ? AppLanguage.tr("Ready: local network, Tailscale, then direct", "已就绪，依次走局域网、Tailscale、公网直连")
                 : AppLanguage.tr("Ready: local network or a direct path", "已就绪，自动走局域网或公网直连")
         }
 

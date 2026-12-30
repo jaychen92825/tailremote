@@ -1153,6 +1153,37 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.25: Tailscale before the direct path
+
+- Wish (Jay): local network, then Tailscale, then P2P. Until now the local
+  network and the direct path started together and Tailscale came 5 s later
+  (2.5.11). Now each way gets a head start before the next one joins it
+  (`HEAD_STARTS` in `_tr/remote.js`): the local network 0.8 s, Tailscale 2 s,
+  the direct path 3 s, then the relay, which is a little earlier than before.
+  Shorter ones for automatic reconnects and after the relay. The first way
+  that opens is used.
+- The page takes the Mac's internet addresses out of the answer too
+  (`holdBackDirect`) and adds them when it is their turn, so this works with
+  any Mac from 2.5.11 on. For a Mac without Tailscale nothing changes: the
+  local network and the direct path start together.
+- The price: a phone without Tailscale, away from home, waits about 3 s for
+  the direct path to a Mac that has Tailscale.
+- The phone's public address stays in its offer, so the Mac opens its side of
+  the direct path early. In a network that lets strangers' packets in, the
+  direct path can then be up before its turn.
+- The picture's own connection has all addresses of the way in use at once;
+  the browser ranks the local network over Tailscale over the direct path.
+- The path is called LAN also where the browser hides the device's own
+  address.
+- The keyboard light of 2.5.24: macOS drops a level that is set while the
+  screen sleeps (seen on a Mac with macOS 26.6: accepted, and still 0 two
+  seconds later; that its screen slept is an assumption). It is now set again
+  until the light is seen on.
+- Tests: `tests/remote-path-order.test.mjs`,
+  `tests/e2e/remote-fallback.test.mjs` (real browser, the Mac's side
+  simulated), `KeyboardBacklightTests.swift`. Not tried yet: a real phone with
+  Tailscale away from home.
+
 ### 2.5.24: the keyboard light comes back
 
 - Report (Jay): the keyboard light of this Mac went dark and never came on

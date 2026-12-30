@@ -13,6 +13,9 @@ import Foundation
 /// at that moment stayed off for good. Now 0 is never put back: a light that
 /// is off is left alone, automatic brightness included, and one that comes on
 /// while the cover is up is turned off then, with its level noted.
+///
+/// While the screen sleeps macOS takes a new level without a word and drops
+/// it. So the light counts as back only once it is seen on, like the screen.
 @MainActor
 final class KeyboardBacklight {
     struct State: Equatable {
@@ -29,6 +32,8 @@ final class KeyboardBacklight {
     private let client: NSObject?
     /// What the light goes back to; nil while it hasn't been touched.
     private(set) var original: State?
+    /// On its way back to this, until the light is seen on.
+    private(set) var returning: State?
     /// The light fades, so its level counts once it has held still, like the
     /// screen's.
     private var reading = PanelBrightness()
@@ -94,16 +99,41 @@ final class KeyboardBacklight {
         }
     }
 
+    /// Covered again before the light was back: what counts is where it was
+    /// going, not the 0 it may still show.
+    func coverAgain() {
+        if let returning { original = returning }
+        returning = nil
+    }
+
     /// The cover is gone: back to what `note` found, if the light was touched.
     func putBack() {
-        if let original { restore(original) }
+        if let original { putBack(original) }
         original = nil
         reading = PanelBrightness()
     }
 
     /// Also for a record left by an earlier version, which can hold a level of
     /// 0: then only automatic brightness is turned back on.
-    func restore(_ state: State) {
+    func putBack(_ state: State) {
+        restore(state)
+        returning = state.level > 0 ? state : nil
+    }
+
+    /// Looks whether the light is on again and sets it once more if not. True
+    /// when nothing is left to put back; `last` ends the watching then.
+    func isBack(last: Bool) -> Bool {
+        guard let returning else { return true }
+        if !isLit { restore(returning) }
+        guard isLit else { return false }
+        if last { self.returning = nil }
+        return true
+    }
+
+    /// Without an answer there is nothing to wait for either.
+    private var isLit: Bool { state().map { $0.level > 0 } ?? true }
+
+    private func restore(_ state: State) {
         guard let client else { return }
         if state.level > 0, let setLevel = call("setBrightness:forKeyboard:", as: SetLevel.self) {
             _ = setLevel(client, NSSelectorFromString("setBrightness:forKeyboard:"), state.level, state.id)

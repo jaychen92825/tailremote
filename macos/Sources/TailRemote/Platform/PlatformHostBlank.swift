@@ -161,6 +161,7 @@ final class PlatformHostBlank {
         // A screen still on its way back from the last time: what counts is
         // where it was going, not how far it got.
         panels = restoring.mapValues { PanelBrightness(original: $0.target) }
+        keyboard.coverAgain()
         endRestoring()
         // What to put back is noted in apply(), before anything is changed
         // and once it has held still.
@@ -506,7 +507,7 @@ final class PlatformHostBlank {
         settleTask = nil
         guard active else {
             // Quitting right after a disconnect: one more look.
-            if !restoring.isEmpty { restoreStep() }
+            if isRestoring { restoreStep() }
             return
         }
         active = false
@@ -526,7 +527,9 @@ final class PlatformHostBlank {
         startRestoring(back)
     }
 
-    // MARK: - Putting the brightness back
+    // MARK: - Putting the brightness and the keyboard light back
+
+    private var isRestoring: Bool { !restoring.isEmpty || keyboard.returning != nil }
 
     private func startRestoring(_ screens: [CGDirectDisplayID: PanelRestore]) {
         endRestoring()
@@ -535,7 +538,7 @@ final class PlatformHostBlank {
         // Otherwise it stays in settings.json until the screen is back, so
         // the next launch still finds it if this one ends first.
         restoreStarted = Self.uptime
-        guard !screens.isEmpty else { return clearRestoreRecord() }
+        guard isRestoring else { return clearRestoreRecord() }
         for (center, name) in [
             (NSWorkspace.shared.notificationCenter, NSWorkspace.screensDidWakeNotification),
             (NotificationCenter.default, NSApplication.didChangeScreenParametersNotification),
@@ -552,20 +555,20 @@ final class PlatformHostBlank {
     /// then is asleep or away: waking or a display change starts over.
     private func scheduleRestoreSteps() {
         restoreTask?.cancel()
-        guard !restoring.isEmpty else { return }
+        guard isRestoring else { return }
         restoreTask = Task { @MainActor [weak self] in
             for delay in PanelRestore.retries {
                 try? await Task.sleep(for: .seconds(delay))
                 guard let self, !Task.isCancelled, !self.active else { return }
                 self.restoreStep()
-                if self.restoring.isEmpty { return }
+                if !self.isRestoring { return }
             }
         }
     }
 
     private func restoreStep() {
         let watched = Self.uptime - restoreStarted >= PanelRestore.watch
-        var allBack = true
+        var allBack = keyboard.isBack(last: watched)
         for (id, screen) in restoring {
             let awake = CGDisplayIsOnline(id) != 0 && CGDisplayIsAsleep(id) == 0
             if awake, !screen.isDone(DisplayBrightness.get(id)) { DisplayBrightness.set(id, screen.target) }
@@ -576,7 +579,7 @@ final class PlatformHostBlank {
             }
         }
         if allBack { clearRestoreRecord() }
-        if restoring.isEmpty { endRestoring() }
+        if !isRestoring { endRestoring() }
     }
 
     private func endRestoring() {
@@ -617,7 +620,7 @@ final class PlatformHostBlank {
         if let kb = record["keyboard"] as? [String: Any],
            let id = (kb["id"] as? NSNumber)?.uint64Value,
            let level = (kb["level"] as? NSNumber)?.floatValue {
-            keyboard.restore(.init(id: id, level: level, auto: (kb["auto"] as? Bool) ?? false))
+            keyboard.putBack(.init(id: id, level: level, auto: (kb["auto"] as? Bool) ?? false))
         }
         startRestoring(back)
     }

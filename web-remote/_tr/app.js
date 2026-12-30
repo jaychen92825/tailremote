@@ -1,4 +1,4 @@
-import { $, askTailscalePage, connect, DIRECT_FIRST_MS, deviceKeyNotice, pair, pathInfo, readPairingLink, startBridge, store, tr } from './remote.js';
+import { $, askTailscalePage, connect, deviceKeyNotice, pair, pathInfo, readPairingLink, startBridge, store, tr } from './remote.js';
 import { closeOnOutsideTap, closeSheet, el, fillSteps, hidePath, macNote, menuItem, openSheet, sheetButtons, show, showMacs, showPath } from './home.js';
 import { DiagLog, copyText, label } from './diag.js';
 import { StaticCache } from './static-cache.js';
@@ -12,17 +12,14 @@ let diag = new DiagLog((d) => d.render($('diag')));
 // Automatic reconnect: after the connection to the Mac drops (network
 // change, Tailscale switched off, Wi-Fi to mobile data, the page coming back
 // from the background), connect again on its own with growing waits; a new
-// connection picks whatever path works now (same network, or a direct path
-// across the internet). Not after the Disconnect button, and not for errors
+// connection picks whatever path works now (same network, Tailscale, or a
+// direct path across the internet). Not after the Disconnect button, and not for errors
 // that a retry can't fix (no longer paired, an answer not signed by the Mac).
 const RETRY_WAITS_MS = [1000, 2000, 4000, 8000, 15000, 30000, 30000, 30000];
 // About a quarter of a minute.
 const DISK_AFTER_TRIES = 4;
 let auto = null; // { mac, attempt, timer }
 let lastPath = ''; // the kind of path the last connection used
-// Where a direct path most likely isn't there, or the old connection has just
-// gone: one that is there opens well within this.
-const QUICK_DIRECT_MS = 1500;
 // The connection is gone for good: how long a new one may take to come up
 // under the viewer, before this page's own screen says what is going on.
 const RENEW_LIMIT_MS = 10_000;
@@ -396,12 +393,13 @@ async function start(mac, { auto: automatic = false, link = null } = {}) {
     conn?.pc?.close();
   };
   try {
-    // Back to a network where only Tailscale or the relay worked: don't wait
-    // as long again. A direct path that is there opens well within this.
-    const slowWay = (automatic && lastPath === 'Tailscale') || (lastPath || mac.lastPath) === 'Relay';
-    const directMs = slowWay ? QUICK_DIRECT_MS : DIRECT_FIRST_MS;
+    // The ways before the last one weren't there: don't wait as long for them
+    // again. One that is there now opens well within this. Not after a direct
+    // path when somebody taps Connect: Tailscale goes before it and may only
+    // have been slow to wake up.
+    const quick = (automatic && ['Tailscale', 'Direct P2P'].includes(lastPath)) || (lastPath || mac.lastPath) === 'Relay';
     // Moments after the relay was the only way, it most likely still is.
-    conn = await connect(mac, progress, log, { signal: attempt.signal, directMs, relayNow: automatic && lastPath === 'Relay' });
+    conn = await connect(mac, progress, log, { signal: attempt.signal, quick, relayNow: automatic && lastPath === 'Relay' });
     attempt.signal.throwIfAborted();
     const link = createTunnelSwitch(conn.tunnel);
     stopBridge = await startBridge(link, log, { macId: mac.macId });
@@ -501,7 +499,7 @@ function watchConnection(session) {
     let failure = null;
     try {
       next = await connect(session.mac, () => {}, (step, st, detail) => { if (!attempt.signal.aborted) diag.log(step, st, detail); },
-        { signal: attempt.signal, directMs: QUICK_DIRECT_MS, relayNow: lastPath === 'Relay' });
+        { signal: attempt.signal, quick: true, relayNow: lastPath === 'Relay' });
     } catch (error) {
       failure = error;
     }

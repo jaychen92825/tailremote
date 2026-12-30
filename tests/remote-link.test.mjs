@@ -84,6 +84,18 @@ test('the path says how this device reaches the relay', async () => {
   assert.equal((await pathInfo(stats({ candidateType: 'srflx', address: '198.51.100.4' }))).over, '');
 });
 
+test('the same network, also where the browser hides this device\'s address', async () => {
+  const kind = async (local, remote) => (await pathInfo({ getStats: async () => new Map([
+    ['t', { type: 'transport', selectedCandidatePairId: 'p' }],
+    ['p', { type: 'candidate-pair', localCandidateId: 'l', remoteCandidateId: 'r' }],
+    ['l', { candidateType: 'host', address: local }], ['r', { candidateType: 'host', address: remote }],
+  ]) })).kind;
+  for (const hidden of ['192.168.1.9', undefined, '', '5f0c2a3e.local']) assert.equal(await kind(hidden, '192.168.1.5'), 'LAN');
+  assert.equal(await kind(undefined, '203.0.113.9'), 'Direct P2P');
+  assert.equal(await kind('198.51.100.4', '192.168.1.5'), 'Direct P2P');
+  assert.equal(await kind(undefined, '100.64.1.2'), 'Tailscale');
+});
+
 test('the details name no failure that a new connection has overcome, and don\'t grow forever', () => {
   const diag = new DiagLog();
   diag.log('dc-open', 'failed', {});
