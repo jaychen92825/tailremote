@@ -92,6 +92,18 @@ export async function startMac(platform, status = {}, files = null) {
         answers[pathname] = Object.assign(answers['/api/windows'].away, JSON.parse(body));
       }
       if (req.method === 'POST' && /^\/api\/(windows\/(move|focus)|clipboard)$/.test(pathname)) posts.push([pathname, JSON.parse(body)]);
+      const [, id, mode] = pathname.match(/^\/api\/displays\/([^/]+)(\/mode)?$/) || [];
+      const displays = answers['/api/status'].displays;
+      const shown = displays.find((d) => d.id === id);
+      if (shown && req.method === 'POST' && mode) {
+        const { width, height, hiDPI } = JSON.parse(body);
+        posts.push([pathname, { width, height, hiDPI }]);
+        Object.assign(shown, { width, height, pixelWidth: hiDPI ? width * 2 : width, pixelHeight: hiDPI ? height * 2 : height });
+        answers[pathname] = shown;
+      } else if (shown && req.method === 'DELETE') {
+        posts.push([pathname, 'DELETE']);
+        displays.splice(displays.indexOf(shown), 1);
+      }
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify(answers[pathname] || { ok: true }));
       return;

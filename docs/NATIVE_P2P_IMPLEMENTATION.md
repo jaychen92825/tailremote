@@ -1153,6 +1153,26 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.5.28: full screen, and seven things around the picture
+
+- Report (Jay): the browser window can't show the picture on the whole screen
+  (ego lite). The viewer already used the browser's full screen, but said
+  nothing when it was refused, kept a pinned toolbar over the picture and left
+  bars where the display's shape differed. See "Full screen on a computer" in
+  DEVELOPMENT.md. In ego lite every try ended with "not granted", but only from
+  a page under automatic control, where Chrome refuses it as well; so what
+  an ordinary click does there isn't known yet.
+- Notes stay above the bottom bar in every input mode; they covered it in
+  touch screen mode.
+- After Disconnect only Reconnect (and Switch Mac) are left; the bars went on
+  showing buttons that did nothing.
+- Removing the virtual display takes two presses, on a larger button.
+- Each input mode explains its gestures the first time, not only touch screen.
+- Panels and the More menu are darker, to be read over a white window.
+- The Stream button is called that, with the mode beside it in small.
+- The More menu begins with the way to the Mac and the round trip.
+- Not tried yet: full screen in a real browser window with a real Mac.
+
 ### 2.5.27: several devices, several Macs
 
 - Wish (Jay): several devices on one Mac with only one operating it and

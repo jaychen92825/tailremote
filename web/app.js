@@ -1,7 +1,8 @@
 import { api, readStorage, writeStorage } from './api.js';
 import { inPip, pipSupported, togglePip } from './pip.js';
 import { setAudioOffer } from './codec.js';
-import { bumpDisplayModeVersion, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
+import { bumpDisplayModeVersion, resolveOfferMaxSize, sameOfferMaxSize, viewerIsFullscreen, viewerMatchTarget } from './display-mode.js';
+import { createScreenFit } from './screen-fit.js';
 import { installMouseLens } from './mouse-lens.js';
 import { nearlySameFit, readFitPrefs, TEXT_SIZES, touchFitArea, touchFitTarget } from './touch-fit.js';
 import { installDisplaySwitcher } from './display-switcher.js';
@@ -90,6 +91,7 @@ function startViewer() {
   let computerMore = null; // More on a computer
   let pictureSleep = null;
   let control = null; // who operates, of several devices
+  let screenFit = null; // the virtual display in full screen, on a computer
   let hideTimer;
   let viewerHz = 60;
   let viewerHzPending = true;
@@ -184,12 +186,15 @@ function startViewer() {
     computerMore?.refresh();
     if (!display || !prefs) return;
     const isWin = host?.platform === 'windows';
-    const target = viewerMatchTarget(host?.platform, { virtual: isWin && Boolean(display.isVirtual) });
+    const target = viewerMatchTarget(host?.platform, {
+      virtual: Boolean(display.isVirtual) && (isWin || prefs.view === 'window'), area: fillArea(display, prefs.view),
+    });
     const curW = isWin ? (display.pixelWidth || display.width) : display.width;
     const curH = isWin ? (display.pixelHeight || display.height) : display.height;
     const mismatch = !phoneViewer && (curW !== target.width || curH !== target.height);
     $('displayMismatchDot').hidden = !mismatch;
-    setLabel('qualityButton', prefs.dataSaver ? t('panel.dataSaver') : t('panel.auto'));
+    setLabel('qualityButton', t('toolbar.stream'));
+    $('qualityMode').textContent = prefs.dataSaver ? t('panel.dataSaver') : t('panel.auto');
     $('qualityButton').title = t('toolbar.streamTitle');
   }
 
@@ -265,6 +270,13 @@ function startViewer() {
     !document.fullscreenElement &&
     (window.matchMedia('(display-mode: fullscreen)').matches ||
       (window.innerWidth >= screen.width - 2 && window.innerHeight >= screen.availHeight - 2));
+  // In full screen the picture has all of it: a pinned toolbar goes too, unless
+  // it is pinned again there. Near the top edge its handle shows.
+  let toolbarPinned = false;
+  let pinnedInFull = false;
+  $('viewer').addEventListener('pointermove', (e) => {
+    $('revealBar').classList.toggle('near', e.clientY < 72);
+  }, { passive: true, capture: true });
   const syncFullscreenButton = () => {
     const active = Boolean(document.fullscreenElement);
     // Phones and tablets never showed it (the bottom bar's button style made
@@ -273,12 +285,16 @@ function startViewer() {
     setLabel('full', active ? t('toolbar.exitFullscreen') : t('toolbar.fullscreen'));
     $('full').dataset.fullscreen = String(active);
     $('full').hidden = hideFull;
+    $('viewer').classList.toggle('full', active);
     const prev = $('full').previousElementSibling;
     if (prev?.classList.contains('divider')) prev.hidden = hideFull;
   };
   document.addEventListener('fullscreenchange', () => {
     const active = Boolean(document.fullscreenElement);
     syncFullscreenButton();
+    pinnedInFull = false;
+    refreshPin();
+    screenFit?.schedule();
     refreshBadges();
     if (active) navigator.keyboard?.lock?.()?.catch?.(() => {});
     else {
@@ -290,13 +306,26 @@ function startViewer() {
     syncFullscreenButton();
     refreshBadges();
     scheduleTouchFit();
+    screenFit?.schedule();
   };
   window.addEventListener('resize', onViewportChange);
   screen?.orientation?.addEventListener?.('change', onViewportChange);
   syncFullscreenButton();
   $('full').onclick = async () => {
     if (document.fullscreenElement) await document.exitFullscreen();
-    else if (!isMacStandalone() && !isOsFullscreen()) await $('viewer').requestFullscreen();
+    else if (!isMacStandalone() && !isOsFullscreen()) {
+      try {
+        await $('viewer').requestFullscreen();
+      } catch {
+        // Some browsers offer full screen and then refuse it.
+        // What is left is the window: the Mac's display can fill that.
+        const canFill = display?.isVirtual && prefs?.view !== 'window' && !control?.watching;
+        transfer?.showToast(t('full.refused'), {
+          autoHideMs: 12000,
+          ...(canFill && { actionLabel: t('panel.fillWindow'), onAction: () => { transfer.hideToast?.(); setView('window'); } }),
+        });
+      }
+    }
     stage.focus({ preventScroll: true });
   };
 
@@ -304,8 +333,9 @@ function startViewer() {
   let initialHideUntil = 0;
   // Touch screens keep the toolbar in the bottom bar: no pin button there.
   if (touchViewer) $('pinBarButton').hidden = true;
-  let toolbarPinned = readStorage('localStorage', 'tailremote.pinBar') === '1';
+  let pinnedForGood = readStorage('localStorage', 'tailremote.pinBar') === '1';
   function refreshPin() {
+    toolbarPinned = document.fullscreenElement ? pinnedInFull : pinnedForGood;
     const btn = $('pinBarButton');
     btn.setAttribute('aria-pressed', String(toolbarPinned));
     btn.title = toolbarPinned ? t('toolbar.unpinTitle') : t('toolbar.pinTitle');
@@ -318,8 +348,11 @@ function startViewer() {
     }
   }
   $('pinBarButton').onclick = () => {
-    toolbarPinned = !toolbarPinned;
-    writeStorage('localStorage', 'tailremote.pinBar', toolbarPinned ? '1' : '0');
+    if (document.fullscreenElement) pinnedInFull = !pinnedInFull;
+    else {
+      pinnedForGood = !pinnedForGood;
+      writeStorage('localStorage', 'tailremote.pinBar', pinnedForGood ? '1' : '0');
+    }
     refreshPin();
     restoreStageFocus($('pinBarButton'));
   };
@@ -446,11 +479,27 @@ function startViewer() {
     if (status && !status.loginWindow && host?.loginWindow) load();
   }
 
+  // The room a virtual display is to fill, when that isn't the whole screen.
+  function fillArea(shown, view) {
+    return !touchViewer && shown?.isVirtual && view === 'window' ? touchFitArea() : null;
+  }
+  function savedView(id) {
+    try { return JSON.parse(readStorage('localStorage', 'tailremote.display.' + id) || '{}')?.view; } catch { return ''; }
+  }
+  function setView(view) {
+    if (!prefs) return;
+    prefs.view = view;
+    save();
+    zoom.setViewMode(view);
+    refreshBadges();
+    screenFit?.schedule(0);
+  }
+
   // A virtual display takes the size of this screen (on phones: applyTouchFit).
   async function matchViewerSize(shown) {
     if (!shown.isVirtual || phoneViewer) return shown;
     const isWin = host.platform === 'windows';
-    const target = viewerMatchTarget(host.platform, { virtual: true });
+    const target = viewerMatchTarget(host.platform, { virtual: true, area: fillArea(shown, savedView(shown.id)) });
     const curW = isWin ? (shown.pixelWidth || shown.width) : shown.width;
     const curH = isWin ? (shown.pixelHeight || shown.height) : shown.height;
     const curHiDPI = !isWin && (shown.pixelWidth || shown.width) > shown.width;
@@ -628,6 +677,7 @@ function startViewer() {
       } else {
         scheduleHide();
       }
+      screenFit?.schedule();
       if (host?.loginWindow) atLoginWindow();
       else {
         diskUnlock ??= installDiskUnlock({
@@ -686,7 +736,11 @@ function startViewer() {
   };
   $('switchDirection').onclick = () => session.connect(true);
   $('keepDirection').onclick = () => overlay.showConnection(t('conn.kept'), true);
-  $('reconnect').onclick = () => load();
+  $('reconnect').onclick = () => {
+    document.body.classList.remove('disconnected');
+    load();
+  };
+  $('switchMacHere').onclick = () => $('switchMacButton').click();
   $('dataSaverButton').onclick = () => {
     if (overlay.hostUpdating || !display || !prefs) return;
     session.resetStartupRecovery();
@@ -904,6 +958,7 @@ function startViewer() {
     setSwapCtrlCmd,
     getCurrent,
     save,
+    setView,
     streamMode,
     selectDisplay,
     beginSelection,
@@ -939,6 +994,7 @@ function startViewer() {
   if (!touchViewer) {
     computerMore = installComputerMore({
       input,
+      getLink: overlay.getLink,
       getHost,
       isWatching: () => control.watching,
       openApps: panels.openApps,
@@ -950,6 +1006,7 @@ function startViewer() {
   }
   const { refreshTouchMode, introduceGestures } = installMobileUI({
     touchViewer,
+    getLink: overlay.getLink,
     tempMouse,
     showToast: (msg, ms) => transfer?.showToast(msg, ms),
     openApps: (trigger, start) => panels.openApps(trigger, start),
@@ -1058,27 +1115,47 @@ function startViewer() {
     }
     if (fitPrefs.lock && lockedFit && lockedFit.display === display.id &&
         lockedFit.portrait === portrait && lockedFit.text === fitPrefs.text) return;
-    const generation = selectionGeneration;
     touchFitBusy = true;
+    const updated = await resizeDisplay(target, reconnect);
+    if (updated) lockedFit = { display: updated.id, portrait, text: fitPrefs.text };
+    touchFitBusy = false;
+  }
+  /** The display as it became; nothing if the Mac kept the mode it had. */
+  async function resizeDisplay(target, reconnect = true) {
+    const generation = selectionGeneration;
     try {
       bumpDisplayModeVersion();
       const updated = await api('/api/displays/' + encodeURIComponent(display.id) + '/mode', 'POST', target, { timeoutMs: MODE_TIMEOUT_MS });
       bumpDisplayModeVersion();
-      if (!isSelectionCurrent(generation) || display?.id !== updated.id) return;
+      if (!isSelectionCurrent(generation) || display?.id !== updated.id) return null;
       input?.releaseAll?.();
       if (host?.displays) {
         host = { ...host, displays: host.displays.map((d) => (d.id === updated.id ? updated : d)) };
       }
       setDisplay(updated);
-      lockedFit = { display: updated.id, portrait, text: fitPrefs.text };
       refreshBadges();
       const connState = getCurrent()?.pc?.connectionState;
       if (reconnect && (updated.reconnectRequired || ['failed', 'disconnected', 'closed'].includes(connState))) session.connect();
+      return updated;
     } catch {
-      // Keep the current mode if the host cannot apply this geometry.
-    } finally {
-      touchFitBusy = false;
+      return null; // It cannot apply this geometry.
     }
+  }
+  if (!touchViewer) {
+    const inPixels = () => host?.platform === 'windows'; // a Mac is told points
+    screenFit = createScreenFit({
+      isFull: () => viewerIsFullscreen(),
+      follows: () => prefs?.view === 'window',
+      canResize: () => ['macos', 'windows'].includes(host?.platform) && !control.watching &&
+        document.visibilityState === 'visible' && getCurrent()?.pc?.connectionState === 'connected',
+      getDisplay: () => display,
+      getArea: () => touchFitArea(),
+      target: (hiDPI) => viewerMatchTarget(host.platform, { hiDPI, virtual: true, area: touchFitArea() }),
+      current: (d) => (inPixels()
+        ? { width: d.pixelWidth || d.width, height: d.pixelHeight || d.height, hiDPI: false }
+        : { width: d.width, height: d.height, hiDPI: (d.pixelWidth || d.width) > d.width }),
+      resize: resizeDisplay,
+    });
   }
 
   // The device that operated before this one fitted the Mac to itself.
@@ -1093,6 +1170,7 @@ function startViewer() {
       host = status;
       setDisplay(shown);
       autoFitSent = lockedFit = null;
+      screenFit?.forget();
       syncAutoFit();
       if (touchFitBody()) return scheduleTouchFit(0);
       const updated = await matchViewerSize(shown);

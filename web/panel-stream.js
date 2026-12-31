@@ -28,12 +28,14 @@ export function segmentedField(parent, label, choices, selected, onChange) {
   group.setAttribute('role', 'group');
   group.setAttribute('aria-label', label);
   const buttons = [];
+  row.select = (value) => { for (const item of buttons) item.setAttribute('aria-pressed', String(item.dataset.value === String(value))); };
   for (const [value, title] of choices) {
     const button = el('button', title);
     button.type = 'button';
     button.setAttribute('aria-pressed', String(value === selected));
+    button.dataset.value = value;
     button.onclick = () => {
-      for (const item of buttons) item.setAttribute('aria-pressed', String(item === button));
+      row.select(value);
       onChange(value);
     };
     buttons.push(button);

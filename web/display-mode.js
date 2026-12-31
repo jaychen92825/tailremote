@@ -26,6 +26,13 @@ function screenOrientation(scr, win) {
   return null;
 }
 
+/** The page has the whole screen, by its own button or the browser's. */
+export function viewerIsFullscreen(win = window, doc = document) {
+  return Boolean(doc.fullscreenElement) ||
+    (win.matchMedia('(display-mode: fullscreen)').matches && win.outerHeight > 0 &&
+      Math.abs(win.outerHeight - win.innerHeight) <= 2);
+}
+
 export function viewerScreenSize() {
   const doc = typeof document !== 'undefined' ? document : null;
   const fsEl = doc?.fullscreenElement || null;
@@ -94,8 +101,9 @@ export function normalizeWindowsVirtualTarget({ width, height, hiDPI }) {
   };
 }
 
-export function viewerMatchTarget(platform, { hiDPI, virtual = false } = {}) {
-  const { width, height } = viewerScreenSize();
+/** `area`: the room to fill, when it isn't the whole screen. */
+export function viewerMatchTarget(platform, { hiDPI, virtual = false, area = null } = {}) {
+  const { width, height } = area || viewerScreenSize();
   const dpr = Math.max(1, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1);
   if (platform === 'windows') {
     const target = { width: Math.round(width * dpr), height: Math.round(height * dpr), hiDPI: false };

@@ -21,10 +21,27 @@ const SLIDE_STEP = 34;
  * Escape or a panel that opens closes it. `onOpen` runs just before it shows,
  * `onClose` after it is gone. A tap on what `holds` says yes to keeps it open.
  */
-export function installMorePopup({ wrap, button, menu, closePanel, onOpen = () => {}, onClose = () => {}, holds = () => false }) {
+export function installMorePopup({ wrap, button, menu, closePanel, onOpen = () => {}, onClose = () => {}, holds = () => false, getLink = () => null }) {
+  // How the Mac is reached right now, above everything else.
+  const link = document.createElement('p');
+  link.className = 'moreLink';
+  menu.prepend(link);
+  let linkTimer = 0;
+  const showLink = () => {
+    const now = getLink();
+    link.hidden = !now;
+    if (!now) return;
+    link.dataset.level = now.level;
+    link.textContent = now.text;
+  };
   const setOpen = (open) => {
     if (open === !menu.hidden) return;
-    if (open) onOpen();
+    clearInterval(linkTimer);
+    if (open) {
+      onOpen();
+      showLink();
+      linkTimer = setInterval(showLink, 1000);
+    }
     menu.hidden = !open;
     button.setAttribute('aria-expanded', String(open));
     if (!open) onClose();
@@ -69,7 +86,7 @@ export function installMorePopup({ wrap, button, menu, closePanel, onOpen = () =
 }
 
 /** The menu on a computer. `refresh` when it is known what is on the other end. */
-export function installComputerMore({ input, getHost, isWatching = () => false, openApps, closePanel, restoreStageFocus, showToast = () => {} }) {
+export function installComputerMore({ input, getLink, getHost, isWatching = () => false, openApps, closePanel, restoreStageFocus, showToast = () => {} }) {
   const $ = (id) => document.getElementById(id);
   const toolbar = $('toolbar');
   const wrap = $('moreWrap');
@@ -136,7 +153,7 @@ export function installComputerMore({ input, getHost, isWatching = () => false, 
   const say = (node, text) => { node.querySelector('.btnLabel').textContent = text; };
 
   const popup = installMorePopup({
-    wrap, button, menu, closePanel,
+    wrap, button, menu, closePanel, getLink,
     holds: (target) => layout.holds(target),
     onClose: () => {
       setArranging(false);

@@ -2,8 +2,9 @@ import { localStore } from './api.js';
 import { t } from './i18n.js';
 
 // What the fingers do on the picture, for the input mode in use. Shown once
-// when the touch screen mode is first used, and from More at any time.
+// when a mode is first used, and from More at any time.
 const TOLD_KEY = 'tailremote.gesturesTold';
+const toldKey = (mode) => (mode === 'touchscreen' ? TOLD_KEY : `${TOLD_KEY}.${mode}`);
 
 const LISTS = {
   touchscreen: ['tap', 'swipe', 'hold', 'holdDrag', 'twoTap', 'pinchMac', 'three'],
@@ -34,7 +35,7 @@ export function installGestureCard({ viewer, getMode, isMac, closeOthers = () =>
     close();
   }
   function noteTold() {
-    try { storage?.setItem(TOLD_KEY, '1'); } catch {}
+    try { storage?.setItem(toldKey(getMode()), '1'); } catch {}
   }
 
   function open() {
@@ -75,10 +76,10 @@ export function installGestureCard({ viewer, getMode, isMac, closeOthers = () =>
     open,
     close,
     get isOpen() { return Boolean(card); },
-    /** The first time only. */
+    /** The first time in this mode only. */
     openOnce() {
       let told = true;
-      try { told = !storage || storage.getItem(TOLD_KEY) === '1'; } catch {}
+      try { told = !storage || storage.getItem(toldKey(getMode())) === '1'; } catch {}
       if (told) return false;
       open();
       return true;

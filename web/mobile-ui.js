@@ -23,6 +23,7 @@ const PRESS_WAIT_MS = 90;
 
 export function installMobileUI({
   touchViewer,
+  getLink,
   zoom,
   input,
   getHost,
@@ -934,15 +935,15 @@ export function installMobileUI({
     };
     if ($('widenButton')) $('widenButton').onclick = () => widenApp?.();
     if ($('shortcutsButton')) $('shortcutsButton').onclick = () => openApps(moreButton, 'shortcuts');
-    installMorePopup({ wrap: moreWrap, button: moreButton, menu: moreMenu, closePanel, onOpen: refreshGroups });
+    installMorePopup({ wrap: moreWrap, button: moreButton, menu: moreMenu, closePanel, getLink, onOpen: refreshGroups });
   }
 
   const gestureButton = $('gestureButton');
   let gestureCard = null;
-  // Once, with the first picture or on the first change to touch screen: say
-  // what the fingers do.
+  // Once in each mode, with the first picture or on the first change to it:
+  // say what the fingers do.
   function introduceGestures() {
-    if (getPrefs()?.touch === 'touchscreen') gestureCard?.openOnce();
+    gestureCard?.openOnce();
   }
   if (touchViewer && gestureButton) {
     gestureCard = installGestureCard({

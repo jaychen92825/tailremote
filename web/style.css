@@ -403,7 +403,7 @@ body.view-mode {
   background: #1d4ed8;
   border-color: #60a5fa;
 }
-#connection :is(#addVirtualButton, #keepDirection, #copyForAI) {
+#connection :is(#addVirtualButton, #keepDirection, #copyForAI, #switchMacHere) {
   display: inline-flex;
   align-items: center;
   padding: 8px 16px;
@@ -417,7 +417,14 @@ body.view-mode {
   opacity: 0.86;
   transition: opacity 0.15s ease, transform 0.08s ease;
 }
-#connection :is(#addVirtualButton, #keepDirection, #copyForAI):hover {
+#connection :is(#addVirtualButton, #keepDirection, #copyForAI, #switchMacHere)[hidden] {
+  display: none;
+}
+/* Disconnected on purpose: nothing here reaches the Mac any more. */
+body.disconnected :is(#toolbar, #revealBar, #dockBar, #dockOpen, #mouseDock, #dockKeyboard, #dockApps, #keyBar, .dock-floating, .screenButton, #unlockOverlay) {
+  display: none !important;
+}
+#connection :is(#addVirtualButton, #keepDirection, #copyForAI, #switchMacHere):hover {
   opacity: 1;
 }
 #connection #copyForAI.copied {
@@ -505,6 +512,18 @@ body.view-mode {
 }
 #toolbar #qualityButton .btnLabel {
   font-variant-numeric: tabular-nums;
+}
+#qualityMode {
+  color: rgba(244, 244, 245, 0.6);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+#toolbar #moreMenu #qualityMode {
+  margin-left: auto;
+  font-size: 12.5px;
+}
+.screenButton #qualityMode {
+  display: none;
 }
 #toolbar .divider {
   width: 1px;
@@ -843,12 +862,11 @@ body.view-mode {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* On a phone one line holds a dozen words at most: let messages wrap instead
-   of cutting off their end. */
-body.touch-mode #transferToast:not(.clipboard-surface) {
+/* Messages wrap instead of losing their end. */
+#transferToast:not(.clipboard-surface) {
   border-radius: 20px;
 }
-body.touch-mode #transferToast:not(.clipboard-surface) #transferToastText {
+#transferToast:not(.clipboard-surface) #transferToastText {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
@@ -1720,6 +1738,18 @@ body.dock-strip #mouseDock {
   height: 84px;
   padding-bottom: 8px;
 }
+/* Notes and transfers stay clear of the bar, whatever the input mode. */
+body.touch-mode.dock-active #transferStack {
+  left: 50%;
+  right: auto;
+  align-items: center;
+  width: max-content;
+  transform: translateX(-50%);
+  bottom: calc(var(--dock-strip-pad) + 34px);
+}
+body.touch-mode.dock-strip #transferStack {
+  bottom: calc(var(--dock-strip-pad) + var(--dock-bar-height) + 10px);
+}
 body.touch-mode.dock-strip #viewer:has(#mouseDock:not([hidden]):not(.dock-hidden)) #transferStack {
   bottom: calc(var(--dock-strip-pad) + var(--dock-bar-height) + 92px);
 }
@@ -2222,8 +2252,11 @@ body.watching #stage { cursor: default !important; }
     border-color 0.2s ease,
     box-shadow 0.2s ease;
 }
-#revealBar.visible[data-net='warn'],
-#revealBar.visible[data-net='err'] {
+#viewer.full #revealBar.visible:not(.near, :focus-visible) {
+  opacity: 0;
+}
+#viewer #revealBar.visible[data-net='warn'],
+#viewer #revealBar.visible[data-net='err'] {
   opacity: 0.88;
 }
 @media (hover: hover) and (pointer: fine) {
@@ -2277,7 +2310,7 @@ dialog {
   margin: 0;
   color: var(--ink);
   color-scheme: dark;
-  background: rgba(20, 20, 24, 0.8);
+  background: rgba(20, 20, 24, 0.94);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   backdrop-filter: blur(14px) saturate(140%);
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -2407,8 +2440,8 @@ dialog select:hover {
   flex: none;
 }
 .rowIconBtn {
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   padding: 0 !important;
   min-height: 0 !important;
   display: inline-flex;
@@ -2437,6 +2470,17 @@ dialog select:hover {
 .rowIconBtn:hover {
   background: rgba(255, 255, 255, 0.12) !important;
   color: #f4f4f5 !important;
+}
+body.touch-mode .displayRowActions { gap: 8px; }
+body.touch-mode .rowIconBtn { width: 42px; height: 42px; }
+.rowIconBtn.armed,
+.rowIconBtn.danger.armed:hover {
+  width: auto !important;
+  padding: 0 12px !important;
+  background: #b91c1c !important;
+  color: #fff !important;
+  font-size: 13px;
+  white-space: nowrap;
 }
 .rowIconBtn.danger:hover {
   background: rgba(239, 68, 68, 0.18) !important;
@@ -2837,7 +2881,7 @@ body.touch-mode #toolbar .touch-only:not([hidden]) {
   padding: 6px;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(20, 20, 24, 0.9);
+  background: rgba(20, 20, 24, 0.95);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   backdrop-filter: blur(14px) saturate(140%);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
@@ -2877,10 +2921,35 @@ body.touch-mode #toolbar .touch-only:not([hidden]) {
   padding-top: 6px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
+#moreMenu .moreLink {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 12px 8px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(244, 244, 245, 0.86);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  margin-bottom: 4px;
+}
+#moreMenu .moreLink::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4ade80;
+}
+#moreMenu .moreLink[data-level='warn']::before { background: #f6c177; }
+#moreMenu .moreLink[data-level='err']::before { background: #f87171; }
+#moreMenu .moreLink[hidden],
+#toolbar.arranging .moreLink {
+  display: none;
+}
 #toolbar #moreMenu .moreGroupLabel {
   padding: 2px 12px 2px;
   font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(255, 255, 255, 0.62);
 }
 #toolbar #moreMenu .moreDanger button {
   color: #fca5a5;
@@ -2907,7 +2976,7 @@ body:not(.touch-mode) #toolbar #moreMenu .moreGroupLabel {
 #toolbar #moreMenu .moreKeys {
   margin-left: auto;
   padding-left: 18px;
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(255, 255, 255, 0.62);
   letter-spacing: 1px;
 }
 /* Beside the word, not on it. */
@@ -3693,6 +3762,7 @@ body.touch-mode #kbViewMode { background: rgba(20, 20, 24, 0.97); }
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+  body.touch-mode #moreMenu .moreLink { grid-column: 1 / -1; margin-bottom: 0; }
   body.touch-mode #toolbar #moreMenu .moreGroup:not([hidden]) ~ .moreGroup:not([hidden]) {
     margin-top: 0;
     padding-top: 0;

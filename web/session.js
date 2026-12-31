@@ -308,6 +308,7 @@ export function initSession({
     // The Mac answers once everything is put back, which takes a moment, and
     // over a dead link not at all: say at once that the button did something,
     // and let the remote page know that a link that ends now stays ended.
+    document.body.classList.add('disconnected');
     ov()?.showConnection(t('conn.disconnecting'));
     getTransfer?.()?.stopFiles();
     tellRemotePage({ type: 'tr-disconnecting' });
@@ -326,6 +327,7 @@ export function initSession({
 
   async function connect(switchDirection = false) {
     suppressAutoReconnect = false;
+    document.body.classList.remove('disconnected');
     clearAutoReconnect(false);
     const generation = ++version;
     const hadPicture = Boolean(video.srcObject && video.videoWidth > 0 && $('connection').hidden);

@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from .web_harness import open_cdp_target
+from .web_harness import open_cdp_target, skip_gesture_cards
 
 
 def run_display_panel_scroll_check(
@@ -225,6 +225,7 @@ def run_touch_cursor_pulse_check(
             {"enabled": True, "maxTouchPoints": 5},
             session_id=touch_sid,
         )
+        skip_gesture_cards(cdp, touch_sid)
         cdp.call(
             "Page.addScriptToEvaluateOnNewDocument",
             {
@@ -424,6 +425,7 @@ def run_direct_touch_pan_and_drag_check(
             session_id=sid,
         )
         from .web_desktop_checks import DIRECT_TOUCH_INIT_SCRIPT
+        skip_gesture_cards(cdp, sid, ('.mouse', '.direct'))
         cdp.call(
             "Page.addScriptToEvaluateOnNewDocument",
             {"source": DIRECT_TOUCH_INIT_SCRIPT},

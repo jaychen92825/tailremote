@@ -36,6 +36,7 @@ export function installPanels({
   panel,
   toolbar,
   zoom,
+  setView,
   touchViewer,
   input,
   getHost,
@@ -288,9 +289,25 @@ export function installPanels({
           remove.type = 'button';
           remove.title = t('panel.removeVirtual');
           remove.setAttribute('aria-label', t('panel.removeVirtual'));
-          remove.append(rowIconSvg('M4.5 4.5l7 7M11.5 4.5l-7 7'));
+          const cross = rowIconSvg('M4.5 4.5l7 7M11.5 4.5l-7 7');
+          remove.append(cross);
+          // The windows on it move to another screen: a first tap asks.
+          let armed = 0;
+          const disarm = () => {
+            clearTimeout(armed);
+            armed = 0;
+            remove.classList.remove('armed');
+            remove.replaceChildren(cross);
+          };
           remove.onclick = async () => {
             clearDisplayError();
+            if (!armed) {
+              armed = setTimeout(disarm, 3000);
+              remove.classList.add('armed');
+              remove.replaceChildren(t('panel.removeSure'));
+              return;
+            }
+            disarm();
             remove.disabled = true;
             const removalGeneration = getSelectionGeneration();
             try {
@@ -392,6 +409,12 @@ export function installPanels({
           });
         }
         setDisplay(updated);
+        // A size picked by hand: the window no longer decides it.
+        const picked = applied && getPrefs()?.view === 'window' && (prevDisplay.width !== updated.width || prevDisplay.height !== updated.height);
+        if (picked) {
+          setView('fit');
+          scaleRow?.select('fit');
+        }
         refreshBadges();
         if (!touchViewer && getPrefs() && (applied || resized)) zoom.setViewMode(getPrefs().view);
         if (listBox.isConnected) {
@@ -415,26 +438,27 @@ export function installPanels({
       if (activeMeta) activeMeta.textContent = formatDisplayMeta(updated);
       if (!modeHost?.querySelector('fieldset:disabled')) renderModeControls(getHost());
     };
+    let scaleRow = null;
     if (!touchViewer || showModes) {
       content.append(el('div', null, 'panelDivider'));
 
       const controlsBox = el('div', null, 'controlsSection');
       content.append(controlsBox);
       if (!touchViewer) {
-        segmentedField(
+        scaleRow = segmentedField(
           controlsBox,
           t('panel.scale'),
           [
             ['fit', t('panel.fit')],
+            // Only a virtual display can take the window's shape.
+            ...(getDisplay()?.isVirtual && hostSnapshot.platform !== 'linux' ? [['window', t('panel.fillWindow')]] : []),
             ['actual', t('panel.actual')],
           ],
           zoom.viewMode,
           (mode) => {
             const prefs = getPrefs();
             if (!prefs || (prefs.view === mode && zoom.viewMode === mode)) return;
-            prefs.view = mode;
-            save();
-            zoom.setViewMode(mode);
+            setView(mode);
           },
         );
       }

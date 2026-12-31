@@ -3,7 +3,7 @@ import { copyTextToClipboard } from './clipboard-data.js';
 import { getLanguage, localizeError, t } from './i18n.js';
 import { createLinkWatch, packetsReceived } from './link-watch.js';
 import { formatNetworkPath, initConnectionAuth } from './panels.js';
-import { createPerfTracker, formatPerfLines } from './perf-stats.js';
+import { createPerfTracker, describePath, formatPerfLines } from './perf-stats.js';
 
 export const $ = (id) => document.getElementById(id);
 
@@ -204,6 +204,7 @@ export function initOverlay({
   let hudTimer;
   let hudPrev = null;
   let hudPath = '';
+  let linkPath = null; // the way the picture comes (describePath)
   let hudPathSession = null;
   let hudPathFetchedAt = 0;
   // Detailed HUD (performance): tracker of the last minute, Mac encode time.
@@ -507,6 +508,7 @@ export function initOverlay({
         if (curSession !== getCurrent()) return;
         latestStats = { session: curSession, report, at: performance.now() };
         readLink(curSession, report);
+        linkPath = describePath(report);
         recordRtcStats?.(report, curSession.pc);
         notifyStats(curSession, report, null);
         let perfNow = null;
@@ -675,6 +677,7 @@ export function initOverlay({
     $('dataSaverButton').hidden = true;
     $('fallbackH264Button').hidden = true;
     $('reconnect').hidden = !failed;
+    $('switchMacHere').hidden = !failed || $('switchMacButton').hidden;
     const copyBtn = $('copyForAI');
     clearTimeout(aiCopyResetTimer);
     aiCopyResetTimer = null;
@@ -804,7 +807,21 @@ export function initOverlay({
     if (getPrefs?.()) refreshHud();
   });
 
+  /** The way to the Mac and how long it takes, for the top of the More menu. */
+  function getLink() {
+    if (getCurrent()?.pc?.connectionState !== 'connected' || isStalled()) return { text: t('link.lost'), level: 'err' };
+    if (!linkPath) return null;
+    const { kind, rttMs } = linkPath;
+    const name = kind === 'Tailscale' && hudPath.startsWith('relay:') ? 'link.tailscaleRelay'
+      : { LAN: 'link.lan', Tailscale: 'link.tailscale', Relay: 'link.relay' }[kind] || 'link.direct';
+    return {
+      text: t(name) + (rttMs === null ? '' : ' · ' + t('link.ms', { n: Math.max(1, rttMs) })),
+      level: rttMs >= 260 ? 'err' : rttMs >= 120 ? 'warn' : 'ok',
+    };
+  }
+
   return {
+    getLink,
     get hostUpdating() {
       return hostUpdating;
     },

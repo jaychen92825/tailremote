@@ -44,6 +44,7 @@
     <link rel="modulepreload" href="/transfer-queue.js" />
     <link rel="modulepreload" href="/zoom.js" />
     <link rel="modulepreload" href="/touch-fit.js" />
+    <link rel="modulepreload" href="/screen-fit.js" />
     <link rel="modulepreload" href="/toolbar-layout.js" />
     <link rel="modulepreload" href="/app-manager.js" />
     <link rel="modulepreload" href="/wake-lock.js" />
@@ -244,6 +245,7 @@
             <button id="switchDirection" hidden data-i18n="conn.switchDirection">Disconnect and switch</button>
             <button id="keepDirection" hidden data-i18n="conn.cancel">Cancel</button>
             <button id="reconnect" hidden data-i18n="conn.reconnect">Reconnect</button>
+            <button id="switchMacHere" type="button" hidden data-i18n="toolbar.switchMac">Switch Mac</button>
             <button id="dataSaverButton" type="button" hidden data-i18n="conn.enableDataSaver">Enable Data Saver</button>
             <button id="fallbackH264Button" type="button" hidden data-i18n="conn.tryH264">Switch to H.264</button>
             <button id="copyForAI" type="button" hidden data-i18n="ai.copy">Copy for AI</button>
@@ -302,6 +304,7 @@
             <circle cx="5.25" cy="11.5" r="1.5" />
           </svg>
           <span class="btnLabel" data-i18n="toolbar.stream">Stream</span>
+          <span id="qualityMode"></span>
         </button>
         <button id="sound" aria-pressed="true">
           <svg class="icon icon-off" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

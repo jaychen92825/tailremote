@@ -141,6 +141,17 @@ def launch_chrome(
     raise TimeoutError(f"Timed out waiting for Chrome DevToolsActivePort{_tail_stderr(stderr_file)}")
 
 
+def skip_gesture_cards(cdp: Any, sid: str, modes: tuple[str, ...] = ("", ".mouse", ".direct")) -> None:
+    """The gestures are explained on the first use of each mode, over the picture: not in `modes`."""
+    cdp.call("Page.addScriptToEvaluateOnNewDocument", {
+        "source": f"""for (const mode of ['', '.mouse', '.direct']) try {{
+          const key = 'tailremote.gesturesTold' + mode;
+          if ({json.dumps(modes)}.includes(mode)) localStorage.setItem(key, '1');
+          else localStorage.removeItem(key);
+        }} catch {{}}""",
+    }, session_id=sid)
+
+
 def open_cdp_target(cdp: Any) -> tuple[str, str]:
     target_id = cdp.call("Target.createTarget", {"url": "about:blank"})["targetId"]
     sid = cdp.call("Target.attachToTarget", {"targetId": target_id, "flatten": True})["sessionId"]
@@ -148,6 +159,7 @@ def open_cdp_target(cdp: Any) -> tuple[str, str]:
     cdp.call("Page.enable", session_id=sid)
     cdp.call("Runtime.enable", session_id=sid)
     cdp.call("Network.enable", session_id=sid)
+    skip_gesture_cards(cdp, sid)
     return target_id, sid
 
 
