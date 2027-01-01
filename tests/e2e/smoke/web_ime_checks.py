@@ -239,7 +239,7 @@ def run_ime_checks(cdp, session_id, status_state, wait_until):
                   ]);
                   field.blur();
                   field.focus();
-                  edit('\\u200bhello\\nworld', 'insertFromPaste', 'hello\\nworld');
+                  edit('\\u200bhello\\nworld', 'insertText', 'hello\\nworld');
                   check('multiline insertion keeps embedded newline as text', [{{op: 7, text: 'hello\\nworld'}}]);
                   stage.focus();
                   return failures;
@@ -726,14 +726,15 @@ def run_ime_checks(cdp, session_id, status_state, wait_until):
                   ], shiftBtn);
                   const ctrlBtn = keyBtn('Ctrl');
                   ctrlBtn.click();
-                  preedit('ab');
-                  field.dispatchEvent(new CompositionEvent('compositionend', {data: 'ab', bubbles: true}));
-                  preedit('abx', 'x');
+                  // Not a Latin letter first: that one would be the shortcut's key.
+                  preedit('한b');
+                  field.dispatchEvent(new CompositionEvent('compositionend', {data: '한b', bubbles: true}));
+                  preedit('한bx', 'x');
                   field.dispatchEvent(new CompositionEvent('compositionend', {data: 'x', bubbles: true}));
                   await settle();
                   check('Ctrl+multichar->next composition', [
                     {op: 5, mods: 2, code: 'ControlLeft'},
-                    {op: 7, text: 'ab'},
+                    {op: 7, text: '한b'},
                     {op: 6, mods: 0, code: 'ControlLeft'},
                     {op: 7, text: 'x'},
                   ], ctrlBtn);

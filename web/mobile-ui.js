@@ -1061,7 +1061,9 @@ export function installBarDrag(toolbar, clearHideTimer, scheduleHide, restoreSta
         writeStorage('localStorage', key, String(ratio));
       }
     }
-    restoreStageFocus(bar);
+    // A button that was only clicked sees to the focus itself: the More menu
+    // keeps it, for the arrow keys.
+    if (dragging || !e.target?.closest?.('button')) restoreStageFocus(bar);
     if (e.pointerType === 'mouse' && bar === toolbar && toolbar.matches(':hover')) return;
     scheduleHide();
   }

@@ -99,6 +99,8 @@ def run_bar_checks(cdp: Any, sid: str, wait_until: Any) -> None:
         state = evaluate("""(async () => {
           await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
           const toolbar = document.getElementById("toolbar");
+          // Its buttons settle in size first, and the bar follows.
+          await new Promise(r => setTimeout(r, 150));
           await Promise.allSettled([toolbar, revealBar, panel].flatMap(el => el.getAnimations().map(a => a.finished)));
           const center = el => {
             const r = el.getBoundingClientRect();
@@ -125,7 +127,7 @@ def run_bar_checks(cdp: Any, sid: str, wait_until: Any) -> None:
                    "Viewer did not start loopback playback")
 
     script = cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": LOOPBACK_OFFER_JS}, sid)
-    viewport(1440)
+    viewport(1600)  # room for 180 px each way beside this app's wider toolbar
     reload_viewer()
     check(0)
     check_vertical_release()

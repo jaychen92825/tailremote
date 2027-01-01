@@ -423,6 +423,9 @@ class SmokeHTTPHandler(http.server.SimpleHTTPRequestHandler):
                 return
             self._send_json(self.status_state)
             return
+        if path == "/api/files/offers":
+            self._send_json({"host": "smoke", "offers": []})
+            return
         if path in ("/api/config", "/api/disk-unlock"):
             self._send_json({})
             return

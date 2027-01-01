@@ -779,6 +779,8 @@ export function initConnectionAuth({ showConnection, getHost, load }) {
     showConnection(t('conn.authPlaceholder'));
     gate = new AbortController();
     authForm.hidden = false;
+    // The code is asked on a card, also with nothing behind it.
+    connection.classList.remove('bare');
     resetCode(false);
     if (visit) startApproval(gate.signal);
   };

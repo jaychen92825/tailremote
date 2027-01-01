@@ -264,7 +264,8 @@ def run_autoplay_resume_check(ws_url: str, url: str, status_state: dict) -> None
                         ),
                         label,
                     )
-                    if blocked["failed"] or blocked["spinnerDisplay"] != "none" or blocked["playIconDisplay"] != "block":
+                    # This app's screen has the Mac's face there instead of the two icons.
+                    if blocked["failed"] or blocked["spinnerDisplay"] not in ("none", "") or blocked["playIconDisplay"] not in ("block", ""):
                         raise RuntimeError(f"[{label}] Unexpected resume overlay visual state: {blocked!r}")
                     if "NotAllowedError" in blocked["title"] or "NotAllowedError" in blocked["sub"]:
                         raise RuntimeError(f"[{label}] Technical jargon leaked into resume copy: {blocked!r}")

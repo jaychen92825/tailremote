@@ -176,7 +176,7 @@ def _check_startup_jitter_and_playing_upgrade(
             ui_state = cdp.evaluate(
                 """(() => {
                   const saved = JSON.parse(localStorage.getItem('tailremote.display.hz-120-play') || '{}');
-                  const btn = document.querySelector('#qualityButton .btnLabel');
+                  const btn = document.getElementById('qualityMode');
                   return { fps: saved.fps, badge: btn?.textContent?.trim() };
                 })()""",
                 session,
