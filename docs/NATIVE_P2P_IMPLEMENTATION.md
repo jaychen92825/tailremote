@@ -1153,6 +1153,33 @@ forgotten when push up starts or ends. tests/zoom-push.test.mjs covers it
   browser the camera opens (an iPhone Home Screen app). The viewer's
   connection screen has the same look while there is no picture behind it.
 
+### 2.6.2: upstream 2.6.1 (trial)
+
+- Wish (Jay): bring in what upstream did since 2.5.0. Its 134 commits up to
+  2.6.1 are merged on the branch `merge/upstream-2.6.1`. As after 2.5.0, the
+  number goes on from upstream's.
+- New here: TailVision (the encoder's quality follows the picture and the
+  link, up to 50 Mbps, with Data Saver beside it), HDR without a switch, pen
+  pressure, Direct Network over TLS with a question on the Mac (once, always,
+  no) and a list of trusted devices in the menu, press and hold in the two
+  pointer modes (let go: right click, move: drag), a top bar on computers that
+  can be moved sideways, steadier phone keyboards.
+- Ours where the two disagreed: several devices on one Mac (upstream ends the
+  first when another connects); paired phones don't go through upstream's
+  question, their tunnel already proves who they are; touch screen mode and
+  its gestures; one page in the main window; no official updates.
+- "Allow once" ended with the connection, so a phone that lost it had to be
+  allowed at the Mac again. It now outlives a lost connection by three
+  minutes (`DirectAuthorization.reconnectGrace`); Disconnect ends it at once.
+- On slow links ours stays around TailVision: frames are skipped before the
+  encoder while the send queue is long (`skipWhileQueueIsLong`), and the
+  pacing floor of `tailrtc_pacing_floor_bps` is used inside upstream's pacer.
+- Gone with upstream: the HDR switch and the list of sleeping Macs to wake in
+  the Stream panel, the looking for updates once a day.
+- No remote page change: a Mac rebuild is enough, no Worker redeploy.
+- Not tried yet: the Mac part was merged without a Mac. It has to be built,
+  its XCTest suites run, and a phone tried with it.
+
 ### 2.5.28: full screen, and seven things around the picture
 
 - Report (Jay): the browser window can't show the picture on the whole screen
