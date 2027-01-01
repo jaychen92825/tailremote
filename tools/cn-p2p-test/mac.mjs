@@ -14,7 +14,8 @@ import { createDesk, seal, toMac, unseal } from './lib/envelope.js';
 import { mqttConnect } from './lib/mqtt.js';
 import { addressesOf, tlsTo } from './lib/reach.mjs';
 import { isPrivate, isTailscale, maskIp, rankIPv6Last, stripTailscale } from './lib/net.js';
-import { importPrivate, newSetup, phonePage } from './lib/setup.mjs';
+import { importPrivate, newSetup, phonePage, PLAIN } from './lib/setup.mjs';
+import { workerMac } from './lib/worker.js';
 import { b64url } from '../../web-remote/_tr/crypto.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -167,12 +168,13 @@ export async function serve({ cfg, macKey }, { brokers, peerBin, stun = MAC_STUN
       return peer.answer;
     },
   });
+  const key = await importPrivate(macKey);
   const join = async (broker, first) => {
     if (stopped) return;
     const topic = toMac(cfg.topic);
     try {
-      const client = await mqttConnect(broker.url, {
-        WebSocketImpl: broker.WebSocketImpl,
+      const connect = broker.worker ? (handlers) => workerMac(broker.url, cfg, key, { topic, ...handlers }) : (handlers) => mqttConnect(broker.url, { WebSocketImpl: broker.WebSocketImpl, ...handlers });
+      const client = await connect({
         onMessage: async (m) => {
           if (m.topic !== topic || m.retained) return;
           const at = Date.now();
@@ -180,7 +182,7 @@ export async function serve({ cfg, macKey }, { brokers, peerBin, stun = MAC_STUN
           if (recent.has(m.text)) return;
           if (recent.size < 200) recent.set(m.text, at);
           const { verdict, detail, reply } = await desk(m.text);
-          if (reply) client.publish(reply.topic, reply.wire);
+          if (reply) m.reply ? m.reply(reply.wire) : client.publish(reply.topic, reply.wire);
           if (verdict === 'answered') log(`手机从 ${broker.name} 找来了，已回应，正在直连…`);
           else if (verdict === 'report') log('收到手机传回的结果');
           else if (verdict === 'clock') log('✗ 手机和 Mac 的时间差超过 5 分钟，没有接受');
@@ -211,10 +213,40 @@ export async function serve({ cfg, macKey }, { brokers, peerBin, stun = MAC_STUN
   return { dropped, stop() { stopped = true; peer?.stop(); for (const c of clients) c.end(); } };
 }
 
+/** The app's signaling address on this Mac, as wss://…/v1/ws; '' when there is none. */
+export function signalAddress(given = '', read = readAppSetting) {
+  for (const text of given ? [given] : read()) {
+    try {
+      const u = new URL(text.trim());
+      const local = ['localhost', '127.0.0.1'].includes(u.hostname);
+      if (['https:', 'wss:'].includes(u.protocol)) return `wss://${u.host}/v1/ws`;
+      if (local && ['http:', 'ws:'].includes(u.protocol)) return `ws://${u.host}/v1/ws`;
+    } catch {}
+  }
+  return '';
+}
+
+function readAppSetting() {
+  if (process.platform !== 'darwin') return [];
+  return ['io.github.jaychen92825.tailremote.touch', 'com.reddawn.tailremote'].flatMap((app) => {
+    try { return [execFileSync('defaults', ['read', app, 'nativeP2PSignalURL'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })]; } catch { return []; }
+  });
+}
+
+async function checkSite(url) {
+  const t0 = performance.now();
+  try {
+    await fetch(url, { signal: AbortSignal.timeout(8000) });
+    return `✓ ${new URL(url).hostname}：${Math.round(performance.now() - t0)} ms`;
+  } catch (e) {
+    return `✗ ${new URL(url).hostname}：${e.cause?.code || e.message}`;
+  }
+}
+
 async function main(argv) {
   const option = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : ''; };
   if (argv.includes('--help')) {
-    console.log('node mac.mjs [--check] [--new] [--entry https://你现在的信令网址]\n\n--check  只检查这台 Mac 能不能用公共消息服务器\n--new    换一套新密钥，旧的手机测试页作废\n--entry  顺便让手机测一下现在正式用的网址在国内打不打得开');
+    console.log('node mac.mjs [--check] [--new] [--signal https://你的信令网址]\n\n--check  只检查这台 Mac 能不能用公共消息服务器\n--new    换一套新密钥，旧的手机测试页作废\n--signal 现在正式用的信令网址，不写就从这台 Mac 上的 TailRemote 设置里读');
     return 0;
   }
   if (typeof WebSocket !== 'function') {
@@ -240,8 +272,13 @@ async function main(argv) {
   const apart = ips.flatMap((i) => ips.filter((j) => j > i && !pairs.some(([x, y]) => x === i && y === j)).map((j) => [i, j]));
   for (const [i, j] of apart) console.log(`  ${routes[i].ip} 和 ${routes[j].ip} 互不传消息，所以 Mac 两边都等`);
   for (const r of routes.filter((r, i) => r.ip && !up[i])) console.log(`  ${r.ip} 连不上`);
+  const signal = signalAddress(option('--signal') || option('--entry'));
+  console.log('\n拿来对比的 Cloudflare');
+  const sites = await Promise.all([...(signal ? [signal.replace(/^ws/, 'http').replace(/\/v1\/ws$/, '/healthz')] : []), ...PLAIN].map(checkSite));
+  if (!signal) console.log('  没查到 TailRemote 现在用的信令网址，这一项不测。要测就加 --signal https://你的信令网址');
+  sites.forEach((line, i) => console.log(`  ${line}${signal && i === 0 ? '（现在用的信令网址）' : ''}`));
   if (argv.includes('--check')) return emq ? 0 : 1;
-  if (!up.some(Boolean)) return 1;
+  if (!up.some(Boolean) && !signal) return 1;
 
   const out = path.join(HERE, 'out');
   const peerBin = path.join(out, 'peer');
@@ -257,13 +294,11 @@ async function main(argv) {
     setup = await newSetup();
     await writeFile(stateFile, JSON.stringify(setup), { mode: 0o600 });
   }
-  const entry = option('--entry');
-  if (entry && !/^https:\/\/[^\s/?#]+/.test(entry)) { console.error('--entry 要是 https:// 开头的网址'); return 1; }
   const pageFile = path.join(out, 'TailRemote国内测试.html');
-  await writeFile(pageFile, await phonePage(setup, { brokers: BROKERS, stun: PHONE_STUN, entry: entry ? new URL(entry).origin : '' }), { mode: 0o600 });
+  await writeFile(pageFile, await phonePage(setup, { brokers: BROKERS, stun: PHONE_STUN, signal }), { mode: 0o600 });
   console.log(`\n手机测试页：${pageFile}\n把这个文件发给试用的人，只发给信得过的人，${new Date(setup.cfg.exp).toLocaleDateString('zh-CN')} 之前有效。\n这个窗口别关，Mac 别睡眠。按 Ctrl+C 结束。\n`);
   const server = await serve(setup, {
-    brokers: routes, peerBin,
+    brokers: signal ? [...routes, { name: '现在的 Cloudflare 信令', url: signal, worker: true }] : routes, peerBin,
     log: (text) => console.log(`[${clock()}] ${text}`),
     onReport: async (text) => {
       const file = path.join(out, 'results', new Date().toISOString().replace(/[:.]/g, '-') + '.txt');

@@ -10,7 +10,7 @@ import { mqttConnect, mqttPacket, mqttParser, mqttPublished, mqttString } from '
 import { isTailscale, maskIp, pathKind, rankIPv6Last, stripTailscale } from '../lib/net.js';
 import { importPrivate, newSetup, phonePage } from '../lib/setup.mjs';
 import { addressesOf, tlsTo } from '../lib/reach.mjs';
-import { checkBroker, findRoutes, linkedRoutes } from '../mac.mjs';
+import { checkBroker, findRoutes, linkedRoutes, signalAddress } from '../mac.mjs';
 import { startBroker } from './broker.mjs';
 
 async function parties(extra = {}) {
@@ -136,6 +136,7 @@ test('the phone page holds the phone\'s key, never the Mac\'s', async () => {
   const html = await phonePage(setup, { brokers: [], stun: [] });
   assert.ok(html.includes(setup.phoneKey.d) && !html.includes(setup.macKey.d));
   assert.doesNotMatch(html, /\b(src|href)=|^import |^export /m);
+  assert.match(html, /registry\.npmjs\.org/);
 });
 
 test('the Mac waits on every address of a broker, also the ones only China is given', async () => {
@@ -194,4 +195,11 @@ test('MQTT over TLS to one address, only with a certificate for the broker\'s na
   await assert.rejects(connect('b.example'), (e) => e.stage === 'open');
   server.close();
   rmSync(dir, { recursive: true });
+});
+
+test('the signaling address comes from the app\'s setting or the command line', () => {
+  assert.equal(signalAddress('', () => ['wss://tr.me.workers.dev/v1/ws\n']), 'wss://tr.me.workers.dev/v1/ws');
+  assert.equal(signalAddress('https://signal.example.com/', () => ['wss://other/v1/ws']), 'wss://signal.example.com/v1/ws');
+  assert.equal(signalAddress('', () => ['nonsense', 'http://plain.example', 'ws://127.0.0.1:8787/v1/ws']), 'ws://127.0.0.1:8787/v1/ws');
+  assert.equal(signalAddress('', () => []), '');
 });

@@ -11,7 +11,9 @@ import { startChrome } from '../../../tests/helpers/chrome.mjs';
 import { toMac } from '../lib/envelope.js';
 import { isPrivate } from '../lib/net.js';
 import { newSetup, phonePage } from '../lib/setup.mjs';
+import { startServer } from '../../../signaling/server.mjs';
 import { serve } from '../mac.mjs';
+import http from 'node:http';
 import { startBroker } from './broker.mjs';
 
 const peerBin = fileURLToPath(new URL('../out/peer', import.meta.url));
@@ -25,9 +27,16 @@ test('phone page', { timeout: 180000 }, async (t) => {
   const setup = await newSetup();
   const good = { name: '本地', url: broker.url };
   const logs = [], reports = [];
-  const run = async (brokers) => {
+  // Stands in for a site behind Cloudflare; the worker is the real signaling server, run here.
+  const site = http.createServer((_, res) => res.writeHead(200, { 'access-control-allow-origin': '*' }).end('h=x\nloc=SG\n'));
+  await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
+  const plain = [`http://127.0.0.1:${site.address().port}/cdn-cgi/trace`, 'http://127.0.0.1:9/'];
+  const control = 'http://127.0.0.1:9/';
+  const worker = await startServer({ port: 0, log: () => {} });
+  const signal = `ws://127.0.0.1:${worker.port}/v1/ws`;
+  const run = async (brokers, signal = '') => {
     const file = path.join(dir, 'page.html');
-    await writeFile(file, await phonePage({ ...setup }, { brokers, stun: [] }).then((h) => h.replace('startPage(SETUP)', 'startPage({ ...SETUP, timing: { holdMs: 3000, askMs: 1000, connectMs: 8000 } })')));
+    await writeFile(file, await phonePage({ ...setup }, { brokers, stun: [], signal, plain, control }).then((h) => h.replace('startPage(SETUP)', 'startPage({ ...SETUP, timing: { holdMs: 3000, askMs: 1000, connectMs: 8000 } })')));
     await chrome.send('Page.navigate', { url: pathToFileURL(file).href });
     await chrome.wait("document.readyState === 'complete' && !!document.getElementById('wifi').onclick");
     await chrome.evaluate("window.testResult = null; document.getElementById('wifi').click()");
@@ -54,15 +63,39 @@ test('phone page', { timeout: 180000 }, async (t) => {
       console.log(r.lines.join('\n') + '\n--\n' + logs.join('\n'));
       server.stop();
     });
+    await t.test('still tests the direct connection when only the present server works', async () => {
+      const server = await serve(setup, { brokers: [{ name: '现在的', url: signal, worker: true }], peerBin, stun: [], hosts: [lan], log: () => {}, onReport: (r) => reports.push(r) });
+      const before = reports.length;
+      const r = await run([dead], signal);
+      assert.match(r.lines.join('\n'), /经 现在的 Cloudflare 网址 找到/);
+      assert.match(r.lines[1], /公共消息服务器 0\/1 台能用；现在的 Cloudflare 网址能用/);
+      assert.match(r.code, /^(lan|direct-ok)$/);
+      assert.equal(reports.length, before + 1);
+      server.stop();
+    });
+    await t.test('a present server that can\'t be reached doesn\'t stop the rest', async () => {
+      const server = await mac([lan]);
+      const r = await run([good], 'ws://127.0.0.1:9/v1/ws');
+      assert.match(r.lines[1], /1\/1 台能用；现在的 Cloudflare 网址不通/);
+      assert.match(r.code, /^(lan|direct-ok)$/);
+      server.stop();
+    });
+    await t.test('tells a server that works from a Mac that isn\'t there', async () => {
+      const r = await run([dead], signal);
+      assert.equal(r.failedAt, 'signal');
+      assert.match(r.verdict, /能连上，但 Mac 不在那里/);
+    });
     await t.test('says so when the broker is out of reach', async () => {
       const r = await run([dead]);
-      assert.equal(r.failedAt, 'broker');
+      assert.equal(r.failedAt, 'signal');
+      assert.match(r.lines[1], /^牵线对比：公共消息服务器 0\/1 台能用；现在的 Cloudflare 网址没测；普通域名的 Cloudflare 1\/2 个能用$/);
+      assert.match(r.lines.join('\n'), /它看到你在 SG/);
       assert.equal(r.sent, false);
     });
     await t.test('says so when the Mac doesn\'t answer', async () => {
       const r = await run([good]);
       assert.equal(r.failedAt, 'mac');
-      assert.match(r.verdict, /能用消息服务器，但没碰到 Mac/);
+      assert.match(r.verdict, /能牵线，但没碰到 Mac/);
     });
     await t.test('says the same when the Mac waits on a machine that isn\'t linked', async () => {
       const elsewhere = await startBroker();
@@ -82,6 +115,8 @@ test('phone page', { timeout: 180000 }, async (t) => {
   } finally {
     await chrome.close();
     broker.close();
+    site.close();
+    await worker.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

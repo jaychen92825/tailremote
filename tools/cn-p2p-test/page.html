@@ -22,6 +22,7 @@
   li small { display: block; opacity: .75; overflow-wrap: anywhere; }
   li::before { content: '○ '; }
   li.ok::before { content: '✓ '; } li.bad::before { content: '✗ '; } li.wait::before { content: '… '; }
+  li.skip::before { content: '– '; }
   .ok { color: var(--good); } .bad { color: var(--bad); } .wait { color: var(--wait); }
   li small { color: CanvasText; }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; background: var(--panel); padding: 12px; border-radius: 10px; }
@@ -29,7 +30,7 @@
 </head>
 <body>
 <h1>TailRemote 国内直连测试</h1>
-<p>看看这部手机能不能从国内直接连到新加坡的一台 Mac。先关掉手机上的 VPN 和 Tailscale，再选你现在用的网络。大约一分钟。</p>
+<p>看看这部手机能不能从国内直接连到新加坡的一台 Mac。先关掉手机上的 VPN 和 Tailscale，再选你现在用的网络。大约一分半钟。</p>
 <div class="row">
   <button class="go" id="wifi">我在用 Wi-Fi</button>
   <button class="go" id="mobile">我在用流量</button>
@@ -38,7 +39,7 @@
 <ol id="stages"></ol>
 <button id="copy" hidden>复制结果</button>
 <pre id="report" hidden></pre>
-<p>结果会加密传回那台 Mac，里面只有网络信息，公网地址只留前半段。查地址时会用到小米、芒果 TV、Cloudflare 和 Google 的公共服务器，它们能看到你的公网 IP。</p>
+<p>结果会加密传回那台 Mac，里面只有网络信息，公网地址只留前半段。测试时会打开几个公共网站（Cloudflare、npm、unpkg、Google），查地址时会用到小米、芒果 TV、Cloudflare 和 Google 的公共服务器，它们能看到你的公网 IP。</p>
 <noscript>这个页面需要在浏览器里打开。</noscript>
 <script>/*SCRIPT*/</script>
 </body>

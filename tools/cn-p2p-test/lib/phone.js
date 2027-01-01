@@ -2,6 +2,7 @@
 import { makeOffer, makeReport, readReply, toMac, toPhone } from './envelope.js';
 import { nonce } from '../../../web-remote/_tr/crypto.js';
 import { mqttConnect } from './mqtt.js';
+import { workerPhone } from './worker.js';
 import { maskIp, pathKind, stripTailscale } from './net.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -25,15 +26,29 @@ async function askStun(server, timeoutMs = 5000) {
   }
 }
 
-/** Can the page's own network open this site at all? */
-async function askSite(origin) {
-  const t0 = performance.now();
-  try {
-    await fetch(origin + '/', { mode: 'no-cors', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(10000) });
-    return Math.round(performance.now() - t0);
-  } catch {
-    return null;
+/** Opens an address three times; blocked ones often work now and then. */
+async function askSite(url, tries = 3) {
+  const times = [];
+  for (let i = 0; i < tries; i++) {
+    const t0 = performance.now();
+    try {
+      await fetch(url, { mode: 'no-cors', cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(6000) });
+      times.push(Math.round(performance.now() - t0));
+    } catch {}
   }
+  return { ok: times.length * 2 > tries, text: times.length ? `${times.length}/${tries} 次打得开，最快 ${Math.min(...times)} ms` : '打不开' };
+}
+
+/** The country Cloudflare takes this phone to be in, where a site lets a page read that. */
+async function countrySeen(urls) {
+  for (const url of urls) {
+    try {
+      const text = await (await fetch(url, { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(6000) })).text();
+      const m = text.match(/^loc=([A-Z]{2})$/m);
+      if (m) return m[1];
+    } catch {}
+  }
+  return '';
 }
 
 async function gathered(pc, limitMs) {
@@ -59,10 +74,10 @@ export async function runTest(setup, network, stage, { holdMs = 20000, askMs = 4
   const { cfg } = setup;
   const lines = [`网络：${network}`, `时间：${new Date().toISOString()}`, `浏览器：${navigator.userAgent}`];
   const clients = [];
-  let pc = null;
-  const note = (id, state, text) => { stage(id, state, text); if (state !== 'wait') lines.push(`${STAGES[id]}：${state === 'ok' ? '✓' : '✗'} ${text}`); };
+  let pc = null, compared = '';
+  const note = (id, state, text) => { stage(id, state, text); if (state !== 'wait') lines.push(`${STAGES[id]}：${{ ok: '✓ ', bad: '✗ ' }[state] || ''}${text}`); };
   const finish = async (code, verdict, failedAt = '') => {
-    lines.unshift(`结论：${verdict}`);
+    lines.unshift(`结论：${verdict}`, ...(compared ? [`牵线对比：${compared}`] : []));
     const text = lines.join('\n');
     const open = clients.filter((c) => c.open);
     if (open.length) {
@@ -89,19 +104,57 @@ export async function runTest(setup, network, stage, { holdMs = 20000, askMs = 4
   }
   note('page', 'ok', '已打开，浏览器支持');
 
+  /** The app's signaling server as it is: the page, then a sign-in over its WebSocket. */
+  async function tryWorker() {
+    if (!setup.signal) {
+      note('worker', 'skip', '没测：Mac 上没查到现在用的网址');
+      return { summary: '现在的 Cloudflare 网址没测' };
+    }
+    stage('worker', 'wait', '正在连接…');
+    const page = askSite(setup.signal.replace(/^ws/, 'http').replace(/\/v1\/ws$/, '/healthz'));
+    let client = null, reached = false, said = '';
+    for (let i = 0; i < 2 && !reached; i++) {
+      const t0 = performance.now();
+      try {
+        client = await workerPhone(setup.signal, cfg, await key, { onText: (w) => inbox.deliver(w, WORKER) });
+        clients.push(client);
+        reached = true;
+        said = `信令连得上（${Math.round(performance.now() - t0)} ms），Mac 在线`;
+      } catch (e) {
+        reached = e.stage === 'login';
+        said = reached ? `信令连得上，但没找到 Mac（${e.message}）` : `信令连不上（${e.message}）`;
+      }
+    }
+    const site = await page;
+    note('worker', reached ? 'ok' : 'bad', `${said}；网页 ${site.text}`);
+    return { client, reached, summary: `现在的 Cloudflare 网址${reached ? '能用' : site.ok ? '网页打得开，信令不通' : '不通'}` };
+  }
+
+  /** Cloudflare behind ordinary names, as a stand-in for a domain of our own. */
+  async function compareSites() {
+    stage('plain', 'wait', '正在打开…');
+    stage('control', 'wait', '正在打开…');
+    const [country, control, ...results] = await Promise.all([countrySeen(setup.plain), askSite(setup.control), ...setup.plain.map((u) => askSite(u))]);
+    const good = results.filter((r) => r.ok).length;
+    note('plain', good ? 'ok' : 'bad', setup.plain.map((u, i) => `${new URL(u).hostname} ${results[i].text}`).join('；') + (country ? `；它看到你在 ${country}` : ''));
+    note('control', 'skip', control.ok ? '打得开，说明手机开着 VPN，或不在大陆的网络' : '打不开，和大陆的网络相符');
+    return `普通域名的 Cloudflare ${good}/${results.length} 个能用`;
+  }
+
   // 2. What this network lets through. None of these decides the result alone.
   stage('stun', 'wait', '正在查这部手机的公网地址…');
   stage('broker', 'wait', '正在连接…');
-  const site = setup.entry ? askSite(setup.entry) : null;
-  const stunAnswers = Promise.all(setup.stun.map((s) => askStun(s).catch(() => null)));
+  const sites = compareSites();
   const inbox = { n: nonce(), deliver: () => {} };
+  const byWorker = tryWorker();
+  const stunAnswers = Promise.all(setup.stun.map((s) => askStun(s).catch(() => null)));
   const echoes = new Map();
   const joined = await Promise.all(setup.brokers.map(async (b) => {
     const t0 = performance.now();
     try {
       const client = await mqttConnect(b.url, { onMessage: (m) => {
         if (m.retained) return;
-        if (m.topic === toPhone(cfg.topic, inbox.n)) inbox.deliver(m.text);
+        if (m.topic === toPhone(cfg.topic, inbox.n)) inbox.deliver(m.text, b.name);
         else if (m.topic.endsWith('/self')) echoes.get(client)?.(true);
       } });
       clients.push(client);
@@ -123,18 +176,22 @@ export async function runTest(setup, network, stage, { holdMs = 20000, askMs = 4
   const answering = setup.stun.filter((_, i) => stun[i]);
   note('stun', answering.length || !setup.stun.length ? 'ok' : 'bad', setup.stun.map((s, i) => `${s.split(':')[0]} ${stun[i] ? stun[i].ms + ' ms' : '没回应'}`).join('；') +
     (answering.length ? `；公网地址 ${maskIp(stun.find(Boolean).ip)}` : ''));
-  if (site) {
-    const ms = await site;
-    lines.push(`现在的正式网址：${ms === null ? '✗ 打不开' : `✓ 打得开，${ms} ms`}`);
-  }
-  if (!usable.length) return finish('broker', '卡在公共消息服务器：这个网络一个也用不了，还没轮到直连', 'broker');
+  const worker = await byWorker;
+  const plain = await sites;
+  compared = `公共消息服务器 ${usable.length}/${joined.length} 台能用；${worker.summary}；${plain}`;
+  if (worker.client) usable.push({ b: { name: WORKER }, client: worker.client });
+  if (!usable.length) return finish('signal', worker.reached ? '现在的 Cloudflare 能连上，但 Mac 不在那里；公共消息服务器一台都用不了' : '卡在牵线：公共消息服务器和现在的 Cloudflare 都用不了，还没轮到直连', 'signal');
 
   // 3. Find the Mac.
   stage('mac', 'wait', '正在找新加坡的 Mac…');
   pc = new RTCPeerConnection({ iceServers: answering.slice(0, 3).map((s) => ({ urls: 'stun:' + s })) });
   const mine = [];
   pc.onicecandidate = ({ candidate: c }) => { if (c) mine.push(c); };
-  pc.addTransceiver('video', { direction: 'recvonly' });
+  // The engine wants a video line. One codec keeps the offer small: the
+  // present signaling server takes 16 KB a message.
+  const video = pc.addTransceiver('video', { direction: 'recvonly' });
+  const h264 = (RTCRtpReceiver.getCapabilities?.('video')?.codecs || []).filter((c) => /h264/i.test(c.mimeType));
+  if (h264.length) try { video.setCodecPreferences(h264); } catch {}
   const channel = pc.createDataChannel('input');
   let opened = null, sent = 0, macGot = 0, fromMac = 0, seen = '';
   const trips = [];
@@ -152,7 +209,8 @@ export async function runTest(setup, network, stage, { holdMs = 20000, askMs = 4
   const ipv6 = mine.some((c) => /^[23][0-9a-f]{3}:/i.test(c.address || ''));
   lines.push(`手机地址：${kinds}，公网 IPv6 ${ipv6 ? '有' : '没有'}${publicPorts.size > 1 ? '；对每个目标换一个端口（对称 NAT，很难直连）' : ''}`);
   const offer = await makeOffer(cfg, await key, stripTailscale(pc.localDescription.sdp), inbox.n);
-  const reply = new Promise((resolve) => { inbox.deliver = async (wire) => { const r = await readReply(cfg, inbox.n, wire); if (r) resolve(r); }; });
+  lines.push(`连接信息：${offer.wire.length} 字节`);
+  const reply = new Promise((resolve) => { inbox.deliver = async (wire, by) => { const r = await readReply(cfg, inbox.n, wire); if (r) resolve({ ...r, by }); }; });
   const asked = performance.now();
   let answer = null;
   // The preferred broker first; from the second try on, all of them.
@@ -162,14 +220,14 @@ export async function runTest(setup, network, stage, { holdMs = 20000, askMs = 4
   }
   if (!answer) {
     note('mac', 'bad', `${Math.round(askMs * 5 / 1000)} 秒没有回应`);
-    return finish('mac', '手机能用消息服务器，但没碰到 Mac：Mac 上的测试程序没开或睡眠了，或者两边分在互不相通的两台服务器上', 'mac');
+    return finish('mac', '手机能牵线，但没碰到 Mac：Mac 上的测试程序没开或睡眠了，或者两边分在互不相通的两台服务器上', 'mac');
   }
   if (answer.error) {
     const why = { clock: '手机时间不准，请打开自动设置时间再试', busy: '刚测过，过几秒再试', 'answer-failed': 'Mac 上的测试程序出错了' }[answer.error] || answer.error;
     note('mac', 'bad', why);
     return finish('mac', '找到了 Mac，但它没接受：' + why, 'mac');
   }
-  note('mac', 'ok', `已找到，签名正确，${Math.round(performance.now() - asked)} ms`);
+  note('mac', 'ok', `经 ${answer.by} 找到，签名正确，${Math.round(performance.now() - asked)} ms`);
 
   // 4. The direct connection.
   stage('direct', 'wait', '正在直连…');
@@ -202,7 +260,8 @@ export async function runTest(setup, network, stage, { holdMs = 20000, askMs = 4
   return finish('direct-ok', `成功：手机和 Mac 公网直连，往返一般 ${ms(0.5)} ms`);
 }
 
-const STAGES = { page: '打开测试页', broker: '公共消息服务器', stun: '查公网地址', mac: '找到 Mac', direct: '直连', data: '双向传数据' };
+const WORKER = '现在的 Cloudflare 网址';
+const STAGES = { page: '打开测试页', broker: '公共消息服务器', worker: WORKER, plain: '用普通域名的 Cloudflare', control: '对照：Google', stun: '查公网地址', mac: '找到 Mac', direct: '直连', data: '双向传数据' };
 
 export function startPage(setup) {
   const $ = (id) => document.getElementById(id);
