@@ -16,6 +16,7 @@ extension AppLanguage {
             for (key, value) in code == "en" ? englishOnlyStrings : errorStrings[code] ?? [:] {
                 table[key] = value
             }
+            for (key, value) in zip(pairKeys, pairStrings[code] ?? []) { table[key] = value }
             result[code] = table
         }
         return result
@@ -142,7 +143,7 @@ extension AppLanguage {
     ai.copy
     ai.copied
     devices.wake
-    devices.wakeSentVia
+    devices.waking
     devices.wakeNoRelay
     devices.wakeFailed
     time.justNow
@@ -220,7 +221,7 @@ extension AppLanguage {
         Copy for AI
         Copied · Paste to AI
         Wake
-        Wake packet sent via {host}
+        Waking up…
         No LAN relay
         Wake failed
         just now
@@ -296,7 +297,7 @@ extension AppLanguage {
         复制给 AI 排错
         已复制 · 粘贴给 AI
         唤醒
-        已通过 {host} 发送唤醒包
+        正在唤醒…
         无局域网中继
         唤醒失败
         刚刚
@@ -372,7 +373,7 @@ extension AppLanguage {
         複製給 AI 診斷
         已複製 · 貼給 AI
         喚醒
-        已透過 {host} 傳送喚醒封包
+        正在喚醒…
         無同區網中繼
         喚醒失敗
         剛剛
@@ -448,7 +449,7 @@ extension AppLanguage {
         AI 診断用にコピー
         コピー済み · AI に貼り付け
         スリープ解除
-        {host} 経由で起動パケットを送信しました
+        起動中…
         LAN 中継なし
         スリープ解除に失敗
         たった今
@@ -524,7 +525,7 @@ extension AppLanguage {
         AI용으로 복사
         복사됨 · AI에 붙여넣기
         깨우기
-        {host} 경유로 깨우기 패킷을 보냈습니다.
+        깨우는 중…
         동일 LAN 릴레이 없음
         깨우기 실패
         방금 전
@@ -600,7 +601,7 @@ extension AppLanguage {
         Für KI kopieren
         Kopiert · In KI einfügen
         Aufwecken
-        Wecksignal über {host} gesendet
+        Wird aufgeweckt…
         Kein LAN-Relay
         Aufwecken fehlgeschlagen
         gerade eben
@@ -676,7 +677,7 @@ extension AppLanguage {
         Copier pour l’IA
         Copié · Coller dans l’IA
         Réveiller
-        Signal de réveil envoyé via {host}
+        Réveil en cours…
         Aucun relais LAN
         Échec du réveil
         à l’instant
@@ -752,7 +753,7 @@ extension AppLanguage {
         Copiar para IA
         Copiado · Pegar en IA
         Despertar
-        Paquete de activación enviado vía {host}
+        Despertando…
         Sin relay LAN
         Error al despertar
         ahora mismo
@@ -828,7 +829,7 @@ extension AppLanguage {
         Copiar para IA
         Copiado · Cole na IA
         Acordar
-        Pacote de ativação enviado via {host}
+        Acordando…
         Sem relay LAN
         Falha ao acordar
         agora

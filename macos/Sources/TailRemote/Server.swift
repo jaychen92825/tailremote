@@ -10,12 +10,13 @@ struct HostRequest: Sendable {
     let body: Data
     let local: Bool
     let direct: Bool
-    let directToken: String?
+    let authorization: DirectAuthorization?
+    let isTLS: Bool
     let clientIP: String?
     let hostHeader: String?
     let query: [String: String]
     /// Paired phone id when the request came through the native P2P tunnel
-    /// (then direct is true and directToken nil).
+    /// (then direct is true and there is no authorization).
     let remotePeer: String?
     /// That tunnel runs over Tailscale, because no direct path worked.
     let remoteOverTailscale: Bool
@@ -26,7 +27,8 @@ struct HostRequest: Sendable {
         body: Data,
         local: Bool,
         direct: Bool,
-        directToken: String?,
+        authorization: DirectAuthorization? = nil,
+        isTLS: Bool = false,
         clientIP: String?,
         hostHeader: String?,
         query: [String: String] = [:],
@@ -38,7 +40,8 @@ struct HostRequest: Sendable {
         self.body = body
         self.local = local
         self.direct = direct
-        self.directToken = directToken
+        self.authorization = authorization
+        self.isTLS = isTLS
         self.clientIP = clientIP
         self.hostHeader = hostHeader
         self.query = query
@@ -104,8 +107,14 @@ actor HostHTTPServer {
     private var directListener: TailHTTPServer?
     private var directTask: Task<Void, Never>?
     private let directAdvertiser = DirectNetworkAdvertiser()
+    var auth: DirectAuth
+    let credentials: DirectCredentials
+    let prompt: PairPrompt
+    let onDeny: @MainActor @Sendable (String) -> Void
+    let onRevoke: @MainActor @Sendable (String) -> Void
+    private(set) var identity: DirectIdentity?
     var directConfig = DirectNetworkConfig()
-    private var directBoundPort: UInt16 = 0
+    private(set) var directBoundPort: UInt16 = 0
     private var directGeneration: UInt64 = 0
     var authFailures: [String: [Date]] = [:]
 
@@ -178,8 +187,18 @@ actor HostHTTPServer {
             TailscaleProxyPeer.isTrustedLoopbackProxy(clientIP: $0, clientPort: $1, serverPort: $2)
         },
         localKey: String = LocalKeyStore.generateKey(),
-        localKeyURL: URL? = nil
+        localKeyURL: URL? = nil,
+        settings: URL = SettingsStore.defaultURL,
+        prompt: PairPrompt = .system,
+        denied: DirectDenyList = .process,
+        onDeny: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        onRevoke: @escaping @MainActor @Sendable (String) -> Void = { _ in }
     ) {
+        self.credentials = DirectCredentials(settings: settings)
+        self.prompt = prompt
+        self.auth = DirectAuth(denied: denied)
+        self.onDeny = onDeny
+        self.onRevoke = onRevoke
         self.pacer = pacer
         self.listener = TailHTTPServer(host: "127.0.0.1", port: port, pacer: pacer)
         self.webRoot = webRoot
@@ -195,6 +214,12 @@ actor HostHTTPServer {
         self.localKeyURL = localKeyURL
     }
 
+    func revoke(_ id: String) async throws {
+        try credentials.revoke(id)
+        auth.revoke(id)
+        await onRevoke(id)
+    }
+
     func setRemoteURL(_ url: URL?) {
         remoteOrigin = url?.absoluteString
         remoteAvailable = url != nil
@@ -206,10 +231,18 @@ actor HostHTTPServer {
         syncAdvertiser()
     }
 
+    private func loadIdentity() throws -> DirectIdentity {
+        if let identity { return identity }
+        if credentials.settings == SettingsStore.defaultURL { return try DirectIdentity.shared.get() }
+        return try DirectIdentity(settings: credentials.settings)
+    }
+
     private func syncAdvertiser() {
+        if identity == nil, remoteAvailable { identity = try? loadIdentity() }
         directAdvertiser.sync(
             remoteURL: remoteAvailable ? remoteOrigin : nil,
-            directPort: directConfig.enabled ? directBoundPort : nil
+            directPort: directConfig.enabled ? directBoundPort : nil,
+            deviceId: identity?.deviceID ?? SettingsStore.localDeviceID, hostKey: identity?.hostKey
         )
     }
     func waitUntilListening() async throws { try await listener.waitUntilListening() }
@@ -222,6 +255,7 @@ actor HostHTTPServer {
 
     func stop() async {
         stopped = true
+        auth.reset()
         directGeneration &+= 1
         directConfig.enabled = false
         remoteOrigin = nil
@@ -259,6 +293,7 @@ actor HostHTTPServer {
         let gen = directGeneration
 
         if !config.enabled {
+            auth.reset()
             directConfig = config
             clearAllAuthFailures()
             await stopDirect()
@@ -275,6 +310,7 @@ actor HostHTTPServer {
 
         let needsRestart = !listenerAlive || directConfig.port != config.port
         guard needsRestart else {
+            if directConfig.token != config.token { auth.reset() }
             directConfig = config
             clearAllAuthFailures()
             directBoundPort = await directListener?.listeningPort ?? config.port
@@ -284,7 +320,8 @@ actor HostHTTPServer {
         }
 
         // Start the new listener before stopping the existing one.
-        let newServer = TailHTTPServer(host: "0.0.0.0", port: config.port, reuse: true, pacer: pacer)
+        let key = try loadIdentity()
+        let newServer = TailHTTPServer(host: "0.0.0.0", port: config.port, reuse: true, pacer: pacer, identity: key)
         let newTask = Task {
             do { try await newServer.run { request in await self.httpResponseDirect(to: request) } }
             catch is CancellationError { }
@@ -309,6 +346,8 @@ actor HostHTTPServer {
 
         let oldServer = directListener
         let oldTask = directTask
+        identity = key
+        if directConfig.token != config.token { auth.reset() }
         directListener = newServer
         directTask = newTask
         directConfig = config
@@ -614,7 +653,6 @@ actor HostHTTPServer {
                     body: request.body,
                     local: false,
                     direct: true,
-                    directToken: nil,
                     clientIP: clientIP,
                     hostHeader: nil,
                     query: request.query,
@@ -641,7 +679,7 @@ actor HostHTTPServer {
         if resource.file == "index.html",
            let statusResp = try? await handler(HostRequest(
                method: "GET", path: "/api/status", body: Data(), local: false, direct: true,
-               directToken: nil, clientIP: clientIP, hostHeader: nil, remotePeer: request.phoneId
+               clientIP: clientIP, hostHeader: nil, remotePeer: request.phoneId
            )),
            statusResp.status == 200,
            let inlined = Self.inlineStatusHTML(body, statusJSON: statusResp.body) {
@@ -653,7 +691,7 @@ actor HostHTTPServer {
         return HostResponse(status: 200, type: resource.mime, body: body, extraHeaders: ["Cache-Control": "no-cache"])
     }
 
-    func response(to request: HTTPRequest, local: Bool, direct: Bool, origin: String, clientIP: String?, hostHeader: String?, inlineStatus: Bool = true) async -> HostResponse {
+    func response(to request: HTTPRequest, local: Bool, direct: Bool, origin: String, clientIP: String?, hostHeader: String?, inlineStatus: Bool = true, authorization: DirectAuthorization? = nil) async -> HostResponse {
         if request.path == "/api/files/upload" && request.method == "POST" {
             guard originMatches(request.headers["origin"], expected: origin) else {
                 return .error("Open this action from TailRemote.", status: 403)
@@ -671,15 +709,24 @@ actor HostHTTPServer {
             // JSON can encode each clipboard byte as a six-byte Unicode escape.
             let maxBytes = request.path == "/api/clipboard" ? (12 * 1024 * 1024 + 4096)
                 : request.path == "/api/host-blank/picture" ? (9 * 1024 * 1024) : (512 * 1024)
-            let token = direct ? directConfig.token : nil
             do {
+                let body = try await request.readBodyData(maxBytes: maxBytes)
+                if direct {
+                    guard let clientIP, !auth.denied.contains(clientIP) else { return .error("Direct access denied.", status: 403) }
+                    guard authorization?.active == true else { return .error("Direct access expired.", status: 401) }
+                }
+                if local, request.method == "DELETE", request.path.hasPrefix("/api/direct/credentials/") {
+                    let id = String(request.path.dropFirst("/api/direct/credentials/".count))
+                    try await revoke(id)
+                    return try .json(["ok": true])
+                }
                 let input = HostRequest(
                     method: request.method,
                     path: request.path,
-                    body: try await request.readBodyData(maxBytes: maxBytes),
+                    body: body,
                     local: local,
                     direct: direct,
-                    directToken: token,
+                    authorization: authorization, isTLS: request.isTLS,
                     clientIP: clientIP,
                     hostHeader: hostHeader,
                     query: request.query
@@ -687,6 +734,8 @@ actor HostHTTPServer {
                 return try await handler(input)
             } catch HTTPBodyError.payloadTooLarge {
                 return .error("Request body too large.", status: 413)
+            } catch let error as PlatformError {
+                return .error(error.localizedDescription, status: error.status)
             } catch {
                 return .error(error.localizedDescription, status: 400)
             }
@@ -707,7 +756,7 @@ actor HostHTTPServer {
                    body: Data(),
                    local: local,
                    direct: direct,
-                   directToken: direct ? directConfig.token : nil,
+                   authorization: authorization, isTLS: request.isTLS,
                    clientIP: clientIP,
                    hostHeader: hostHeader
                )),

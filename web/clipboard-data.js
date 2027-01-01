@@ -49,6 +49,64 @@ export function extractClipboardData(dt) {
   return { kind: 'empty' };
 }
 
+export async function readClipboardPayload(clipboard) {
+  if (!clipboard) return null;
+  try {
+    if (typeof clipboard.read === 'function') {
+      const items = await clipboard.read();
+      for (const item of items) {
+        const imgType =
+          item.types.find((type) => type === 'image/png') ||
+          item.types.find((type) => type === 'image/jpeg') ||
+          item.types.find((type) => type.startsWith('image/'));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          const ext = mimeToExt(imgType);
+          const file = new File([blob], `clipboard-${Date.now()}.${ext}`, { type: imgType });
+          return { kind: 'files', files: [file] };
+        }
+      }
+      let cachedPlainText;
+      const getPlainText = async (preferredItem) => {
+        if (preferredItem?.types.includes('text/plain')) {
+          return await (await preferredItem.getType('text/plain')).text();
+        }
+        if (cachedPlainText === undefined) {
+          const textItem = items.find((i) => i.types.includes('text/plain'));
+          cachedPlainText = textItem ? await (await textItem.getType('text/plain')).text() : '';
+        }
+        return cachedPlainText;
+      };
+      let firstText = '';
+      for (const item of items) {
+        if (item.types.includes('text/html')) {
+          const html = await (await item.getType('text/html')).text();
+          const text = await getPlainText(item);
+          if (html && (hasHtmlMedia(html) || !text)) {
+            return { kind: 'html', html, text };
+          }
+          if (!firstText && text) firstText = text;
+        }
+      }
+      const text = firstText || await getPlainText();
+      if (text) return { kind: 'text', text };
+      if (typeof clipboard.readText === 'function') {
+        try {
+          const fallbackText = await clipboard.readText();
+          if (fallbackText) return { kind: 'text', text: fallbackText };
+        } catch {}
+      }
+      return { kind: 'empty' };
+    }
+    if (typeof clipboard.readText !== 'function') return null;
+    const text = await clipboard.readText();
+    if (text) return { kind: 'text', text };
+    return { kind: 'empty' };
+  } catch {
+    return null;
+  }
+}
+
 export function copyTextViaExecCommand(text) {
   if (typeof document === 'undefined' || typeof document.execCommand !== 'function' || typeof document.createElement !== 'function') {
     return false;
@@ -68,6 +126,18 @@ export function copyTextViaExecCommand(text) {
   ta.value = '';
   ta.remove?.();
   return ok;
+}
+
+export async function copyPendingText(text) {
+  if (navigator.clipboard?.write && typeof ClipboardItem === 'function') {
+    try {
+      const blob = text.then(value => new Blob([value], { type: 'text/plain' }));
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+      return true;
+    } catch {}
+  }
+  const value = await text.catch(() => null);
+  return value != null && copyTextToClipboard(value);
 }
 
 export async function copyTextToClipboard(text) {

@@ -91,6 +91,10 @@ export function resolveSoftShortcut(value, mods) {
 
 const hangulDegradedKeys = new Set(['', 'HangulMode', 'Process', 'Unidentified', 'Alt', 'AltGraph']);
 const hangulDegradedKeyCodes = new Set([21, 18, 229]);
+export function isZenkakuHankaku(key) {
+  return key === 'Hankaku' || key === 'Zenkaku' || key === 'ZenkakuHankaku';
+}
+
 const imeKeyCodes = new Map([
   ['HangulMode', 'Lang1'],
   ['HanjaMode', 'Lang2'],
@@ -150,7 +154,7 @@ function resolveAndroidFallbackCode(event) {
   return '';
 }
 
-export function createKeyCodeResolver(held, { androidFallback = false } = {}) {
+export function createKeyCodeResolver(held, { androidFallback = false, getHostPlatform } = {}) {
   const resolvedCodes = new Map();
   const unresolvedShifts = new Map();
   const androidFallbackHeld = new Map();
@@ -175,7 +179,10 @@ export function createKeyCodeResolver(held, { androidFallback = false } = {}) {
   }
 
   function resolveStaticCode(raw, event) {
-    if (event.key === 'HangulMode') return 'Lang1';
+    if (event.key === 'HangulMode') {
+      return getHostPlatform?.() === 'macos' ? 'HangulMode' : 'Lang1';
+    }
+    if ((!raw || raw === 'Lang5' || raw === 'ZenkakuHankaku') && isZenkakuHankaku(event.key)) return 'Backquote';
     if (raw) return raw;
     const ime = imeKeyCodes.get(event.key);
     if (ime) return ime;
@@ -185,6 +192,7 @@ export function createKeyCodeResolver(held, { androidFallback = false } = {}) {
   function matchesResolvedEntry(raw, event, entry) {
     if (!entry) return false;
     if (raw) return true;
+    if (entry.code === 'Backquote' && isZenkakuHankaku(event.key)) return true;
     if (!hangulDegradedKeys.has(event.key || '')) return false;
     const kc = event.keyCode || 0;
     if (kc && kc !== entry.keyCode && !hangulDegradedKeyCodes.has(kc)) return false;
@@ -326,18 +334,15 @@ export function createKeyCodeResolver(held, { androidFallback = false } = {}) {
       if (fbKey && androidFallbackHeld.has(fbKey)) {
         code = androidFallbackHeld.get(fbKey);
         androidFallbackHeld.delete(fbKey);
-        if (entry?.code === code) resolvedCodes.delete(raw);
       }
     }
-    if (!code) {
-      if (matchesResolvedEntry(raw, event, entry)) {
-        code = entry.code;
-        resolvedCodes.delete(raw);
-      } else {
-        code = resolveStaticCode(raw, event);
-      }
-    }
+    if (!code) code = matchesResolvedEntry(raw, event, entry) ? entry.code : resolveStaticCode(raw, event);
     if (code) {
+      if (resolvedCodes.size) {
+        for (const [source, resolved] of resolvedCodes) {
+          if (resolved.code === code) resolvedCodes.delete(source);
+        }
+      }
       const fallback = matchHeldShiftFallback(code);
       if (fallback) {
         unresolvedShifts.delete(fallback);
@@ -384,6 +389,8 @@ export function installSoftKeyboard({
   let compositionTimer = 0;
   let compositionCancelled = false;
   let composing = false;
+  let committed = '';
+  let fieldLength = spacer.length;
   let softKbOpen = false;
   let switchingMode = false;
   let proxyRefocusTimer = 0;
@@ -396,10 +403,81 @@ export function installSoftKeyboard({
   }
 
   function resetField() {
-    softKeyboard.value = spacer;
-    if (typeof softKeyboard.setSelectionRange === 'function') {
+    committed = '';
+    fieldLength = spacer.length;
+    if (softKeyboard.value !== spacer) {
+      softKeyboard.value = spacer;
+    }
+    if (
+      typeof softKeyboard.setSelectionRange === 'function' &&
+      (softKeyboard.selectionStart !== 1 || softKeyboard.selectionEnd !== 1)
+    ) {
       softKeyboard.setSelectionRange(1, 1);
     }
+  }
+
+  function clearCompositionTimer() {
+    if (compositionTimer) {
+      clearTimeout(compositionTimer);
+      compositionTimer = 0;
+    }
+  }
+
+  const graphemeSegmenter =
+    typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+      ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+      : null;
+
+  function fieldText() {
+    return softKeyboard.value.replaceAll(spacer, '');
+  }
+
+  function diffText(prev, next) {
+    if (prev === next) return { deletes: 0, added: '' };
+    if (graphemeSegmenter) {
+      const prevIt = graphemeSegmenter.segment(prev)[Symbol.iterator]();
+      const nextIt = graphemeSegmenter.segment(next)[Symbol.iterator]();
+      let p = prevIt.next();
+      let n = nextIt.next();
+      while (!p.done && !n.done && p.value.segment === n.value.segment) {
+        p = prevIt.next();
+        n = nextIt.next();
+      }
+      let deletes = 0;
+      while (!p.done) {
+        deletes++;
+        p = prevIt.next();
+      }
+      return { deletes, added: n.done ? '' : next.slice(n.value.index) };
+    }
+    const prevIt = prev[Symbol.iterator]();
+    const nextIt = next[Symbol.iterator]();
+    let p = prevIt.next();
+    let n = nextIt.next();
+    let nextOffset = 0;
+    while (!p.done && !n.done && p.value === n.value) {
+      nextOffset += n.value.length;
+      p = prevIt.next();
+      n = nextIt.next();
+    }
+    let deletes = 0;
+    while (!p.done) {
+      deletes++;
+      p = prevIt.next();
+    }
+    return { deletes, added: n.done ? '' : next.slice(nextOffset) };
+  }
+
+  function sendTextChunks(text) {
+    let chunk = '';
+    for (const character of text) {
+      if (chunk.length + character.length > 1024) {
+        send({ type: 'text', text: chunk });
+        chunk = '';
+      }
+      chunk += character;
+    }
+    if (chunk) send({ type: 'text', text: chunk });
   }
 
   function focusProxy() {
@@ -422,10 +500,7 @@ export function installSoftKeyboard({
   function cancelSoftKeyboard() {
     compositionCancelled = true;
     composing = false;
-    if (compositionTimer) {
-      clearTimeout(compositionTimer);
-      compositionTimer = 0;
-    }
+    clearCompositionTimer();
     if (softKeyboard) resetField();
   }
 
@@ -437,47 +512,95 @@ export function installSoftKeyboard({
     });
   }
 
-  function flushText(value = softKeyboard.value.replace(/^\u200b/, '')) {
-    if (value) {
+  function emitSoftShortcut(shortcut, mods) {
+    const { code, shift } = shortcut;
+    const clipAction = isClipboardShortcut(code, mods);
+    if (clipAction === 'paste' && onBeforePaste) {
+      const consumed = consumeLatched ? consumeLatched() : [];
+      const emit = emitKey || ((action, kcode, flags) => transmit({ type: 'key', action, code: kcode, modifiers: flags, repeat: false }));
+      paste(
+        () => {
+          emit('down', code, mods);
+          emit('up', code, mods);
+          if (consumed.length) releaseLatchedCodes?.(consumed, emit);
+        },
+        undefined,
+        () => {
+          if (consumed.length) releaseLatchedCodes?.(consumed, emit);
+        },
+      );
+      return;
+    }
+    if (clipAction === 'copy' && onRemoteClipboardAction) {
+      enqueue(() => onRemoteClipboardAction());
+    }
+    keyTap(code, shift);
+  }
+
+  function flushText({ reset = false, inputType } = {}) {
+    clearCompositionTimer();
+    const current = fieldText();
+    if (inputType === 'deleteContentBackward' && current === committed && softKeyboard.value.length < fieldLength) {
+      keyTap('Backspace');
+      resetField();
+      return;
+    }
+    fieldLength = softKeyboard.value.length;
+    const { deletes, added } = diffText(committed, current);
+    if (deletes || added) {
       const mods = latched.size ? modifiers() : 0;
-      const shortcut = mods ? resolveSoftShortcut(value, mods) : null;
+      const shortcut = !deletes && mods ? resolveSoftShortcut(added, mods) : null;
       if (shortcut) {
-        const { code, shift } = shortcut;
-        const clipAction = isClipboardShortcut(code, mods);
-        if (clipAction === 'paste' && onBeforePaste) {
-          const consumed = consumeLatched ? consumeLatched() : [];
-          const emit = emitKey || ((action, kcode, flags) => transmit({ type: 'key', action, code: kcode, modifiers: flags, repeat: false }));
-          paste(
-            () => {
-              emit('down', code, mods);
-              emit('up', code, mods);
-              if (consumed.length) releaseLatchedCodes?.(consumed, emit);
-            },
-            undefined,
-            () => {
-              if (consumed.length) releaseLatchedCodes?.(consumed, emit);
-            },
-          );
+        emitSoftShortcut(shortcut, mods);
+        resetField();
+        return;
+      }
+      for (let i = 0; i < deletes; i++) keyTap('Backspace');
+      if (added) {
+        const lineBreak = inputType === 'insertLineBreak' || inputType === 'insertParagraph';
+        const isSingleReturn = added === '\n' || added === '\r' || added === '\r\n';
+        if (isSingleReturn) {
+          keyTap('Enter');
+          reset = true;
+        } else if (lineBreak && (added.endsWith('\n') || added.endsWith('\r'))) {
+          const prefix = added.replace(/\r?\n$|\r$/, '');
+          if (prefix) sendTextChunks(prefix);
+          keyTap('Enter');
+          reset = true;
         } else {
-          if (clipAction === 'copy' && onRemoteClipboardAction) {
-            enqueue(() => onRemoteClipboardAction());
-          }
-          keyTap(code, shift);
+          sendTextChunks(added);
         }
-      } else {
-        let chunk = '';
-        for (const character of value) {
-          if (chunk.length + character.length > 1024) {
-            send({ type: 'text', text: chunk });
-            chunk = '';
-          }
-          chunk += character;
-        }
-        if (chunk) send({ type: 'text', text: chunk });
         if (latched.size) clearLatched?.();
       }
+      committed = current;
     }
-    resetField();
+    if (
+      reset ||
+      (!committed && softKeyboard.value !== spacer) ||
+      (!composing && committed.length > 256 && /\s$/.test(committed))
+    ) {
+      resetField();
+    }
+  }
+
+  function finishSoftKeyboard() {
+    if (!composing && compositionTimer && !compositionCancelled) flushText({ reset: true });
+    cancelSoftKeyboard();
+  }
+
+  function resetSoftKeyboardBuffer({ flushComposition = false } = {}) {
+    if (!softKeyboard || document.activeElement !== softKeyboard) return;
+    if (composing) {
+      if (flushComposition) {
+        compositionCancelled = true;
+        composing = false;
+        flushText({ reset: false });
+      }
+      cancelSoftKeyboard();
+      return;
+    }
+    if (compositionTimer) flushText({ reset: true });
+    else if (committed || softKeyboard.value !== spacer) resetField();
   }
 
   // A paste into the phone's keyboard (its Paste or a clipboard suggestion)
@@ -512,14 +635,22 @@ export function installSoftKeyboard({
       insertLineBreak: 'Enter',
       insertParagraph: 'Enter',
     }[event.inputType];
-    if (special && event.cancelable) {
+    if (!special) return;
+    if (compositionTimer) flushText();
+    if (special === 'Backspace' && committed && !latched.size) {
+      const len = softKeyboard.value.length;
+      const atEnd =
+        typeof softKeyboard.selectionStart === 'number' &&
+        softKeyboard.selectionStart === len &&
+        softKeyboard.selectionEnd === len;
+      if (atEnd && len && !softKeyboard.value.endsWith(spacer)) return;
+    }
+    if (event.cancelable) {
       event.preventDefault();
       if (special === 'Enter') {
-        if (compositionTimer) {
-          clearTimeout(compositionTimer);
-          compositionTimer = 0;
-        }
-        flushText();
+        flushText({ reset: true });
+      } else if (committed) {
+        resetField();
       }
       keyTap(special);
     }
@@ -528,28 +659,35 @@ export function installSoftKeyboard({
     compositionCancelled = false;
   });
   softKeyboard.addEventListener('compositionstart', () => {
+    if (compositionTimer) flushText();
     composing = true;
     compositionCancelled = false;
   });
-  // With Command, Control or Option waiting for its key, a letter is that key,
-  // also on a keyboard that composes (pinyin), where it would only start a
-  // word: the shortcut is sent and the word dropped.
-  function takeComposedShortcut(event) {
-    if (compositionCancelled || !latched.size || !(modifiers() & 14)) return;
-    const letter = (event.data || softKeyboard.value.replace(/^\u200b/, ''))[0] || '';
-    if (!/^[a-z]$/i.test(letter)) return;
-    flushText(letter);
-    cancelSoftKeyboard();
-  }
   softKeyboard.addEventListener('input', (event) => {
     if (event.isComposing) {
-      takeComposedShortcut(event);
+      if (compositionCancelled) {
+        resetField();
+        return;
+      }
+      // With Command, Control or Option waiting for its key, a letter is that
+      // key, also on a keyboard that composes (pinyin), where it would only
+      // start a word: the shortcut is sent and the word dropped.
+      const mods = latched.size ? modifiers() : 0;
+      if (mods & 14) {
+        const { deletes, added } = diffText(committed, fieldText());
+        const key = /^[a-z]/i.test(added) ? added[0] : added;
+        const shortcut = !deletes ? resolveSoftShortcut(key, mods) : null;
+        if (shortcut) {
+          emitSoftShortcut(shortcut, mods);
+          cancelSoftKeyboard();
+        }
+      }
       return;
     }
     // A paste that came without a paste event (some keyboards).
     if (event.inputType === 'insertFromPaste') {
-      const text = softKeyboard.value.replace(/^\u200b/, '');
-      if (text && pasteOnHost({ kind: 'text', text })) {
+      const { deletes, added } = diffText(committed, fieldText());
+      if (added && !deletes && pasteOnHost({ kind: 'text', text: added })) {
         resetField();
         return;
       }
@@ -561,7 +699,7 @@ export function installSoftKeyboard({
       }
       compositionCancelled = false;
     }
-    flushText();
+    flushText({ inputType: event.inputType });
   });
   softKeyboard.addEventListener('compositionend', () => {
     composing = false;
@@ -569,7 +707,7 @@ export function installSoftKeyboard({
       resetField();
       return;
     }
-    if (compositionTimer) clearTimeout(compositionTimer);
+    clearCompositionTimer();
     compositionTimer = setTimeout(() => {
       compositionTimer = 0;
       if (composing) return;
@@ -579,7 +717,7 @@ export function installSoftKeyboard({
   });
   softKeyboard.addEventListener('blur', (event) => {
     if (switchingMode) return;
-    cancelSoftKeyboard();
+    finishSoftKeyboard();
     if (androidProxy) {
       if (softKbOpen) {
         softKbOpen = false;
@@ -596,22 +734,31 @@ export function installSoftKeyboard({
     const onProxyKey = (event) => {
       const isModKey =
         event.key === 'Shift' || event.key === 'Control' || event.key === 'Alt' || event.key === 'Meta';
-      if (event.type === 'keydown' && !isModKey) {
-        const hasShortcutMod = Boolean(event.ctrlKey || event.altKey || event.metaKey);
-        if (
-          !hasShortcutMod &&
-          (event.isComposing ||
-            composing ||
-            event.keyCode === 229 ||
-            event.key === 'Process' ||
-            event.key === 'Unidentified')
-        ) {
-          return;
+      const isShortcutModKey = event.key === 'Control' || event.key === 'Alt' || event.key === 'Meta';
+      if (event.type === 'keydown') {
+        if (isShortcutModKey) {
+          resetSoftKeyboardBuffer();
+        } else if (!isModKey) {
+          const hasShortcutMod = Boolean(event.ctrlKey || event.altKey || event.metaKey);
+          if (
+            !hasShortcutMod &&
+            (event.isComposing ||
+              composing ||
+              event.keyCode === 229 ||
+              event.key === 'Process' ||
+              event.key === 'Unidentified')
+          ) {
+            return;
+          }
+          if (composing) cancelSoftKeyboard();
+          else if (compositionTimer) flushText();
         }
       }
       onHardwareKey(event);
-      if (event.type === 'keydown' && !isModKey && !event.repeat && event.defaultPrevented && latched.size) {
-        clearLatched?.();
+      if (event.type === 'keydown' && !isModKey && event.defaultPrevented) {
+        if (composing) cancelSoftKeyboard();
+        else if (committed || softKeyboard.value !== spacer) resetField();
+        if (!event.repeat && latched.size) clearLatched?.();
       }
     };
     softKeyboard.addEventListener('keydown', onProxyKey);
@@ -620,6 +767,7 @@ export function installSoftKeyboard({
 
   return {
     cancelSoftKeyboard,
+    resetSoftKeyboardBuffer,
     openSoftKeyboard() {
       compositionCancelled = false;
       if (androidProxy) {
@@ -649,7 +797,7 @@ export function installSoftKeyboard({
         const wasOpen = softKbOpen;
         softKbOpen = false;
         setInputMode('none');
-        cancelSoftKeyboard();
+        finishSoftKeyboard();
         if (document.activeElement === softKeyboard) {
           switchingMode = true;
           softKeyboard.blur?.();

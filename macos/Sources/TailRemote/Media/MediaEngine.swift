@@ -5,6 +5,7 @@ import Foundation
 struct MediaTransportOfferOptions {
     var sdp: String
     var fps: Int
+    var dataSaver: Bool = false
     var maxBitrateMbps: Int? = nil
     var codec: String? = nil
     var preferredCodec: String? = nil
@@ -15,6 +16,7 @@ struct MediaTransportOfferOptions {
     var direct: Bool = false
     /// Remote (native P2P) viewer: add a STUN public candidate to the answer.
     var publicCandidate: Bool = false
+    var allowLAN: Bool = false
     var fixedBenchmarkBitrateBps: Int? = nil
 }
 
@@ -31,6 +33,9 @@ struct MediaTransportSessionSnapshot {
     let height: Int?
     let framesEncoded: Int?
     let fps: Double?
+    var dataSaver: Bool?
+    var encoderFallbackReason: String?
+    var qualityFields: [String: Any] = [:]
 }
 
 @MainActor
@@ -239,7 +244,7 @@ final class MediaEngine {
     /// Whether a request from this address may change something on the Mac: not
     /// while another device operates it.
     func mayOperate(callerIP: String?, direct: Bool) -> Bool {
-        let keys = sessions.filter { sessionAccess(sessionID: $0.key, callerIP: callerIP, direct: direct) == .allowed }.values.map(\.deviceKey)
+        let keys = sessions.values.filter { $0.direct == direct && $0.isReached(from: callerIP) }.map(\.deviceKey)
         return desk.mayOperate(address: callerIP, keys: Set(keys))
     }
 
@@ -264,10 +269,11 @@ final class MediaEngine {
     }
 
     var supportedCodecs: [String] { backend.supportedCodecs }
+    func capture(sessionID: String) -> MediaCapture? { sessions[sessionID]?.capture }
     var sessionCount: Int { sessions.count }
     var lastSessionError: String?
 
-    func sessionSummaries() async -> [[String: Any]] {
+    func sessionSummaries(displayKey: (CGDirectDisplayID) -> String) async -> [[String: Any]] {
         var summaries: [[String: Any]] = []
         for (id, session) in Array(sessions).insertionSorted(by: { $0.key < $1.key }) {
             let snap = await session.transport.snapshot()
@@ -278,6 +284,14 @@ final class MediaEngine {
                 "connectionState": snap.connectionState,
                 "iceState": snap.iceState
             ]
+            summary.merge(snap.qualityFields) { _, new in new }
+            summary["displayId"] = displayKey(session.displayID)
+            if session.capture.nativePixelSize.width > 0 {
+                summary["sourceWidth"] = session.capture.nativePixelSize.width
+                summary["sourceHeight"] = session.capture.nativePixelSize.height
+            }
+            if let saver = snap.dataSaver { summary["dataSaver"] = saver }
+            if let reason = snap.encoderFallbackReason { summary["encoderFallbackReason"] = reason }
             if let encoder = snap.encoder { summary["encoder"] = encoder }
             if let width = snap.width { summary["width"] = width }
             if let height = snap.height { summary["height"] = height }
@@ -302,10 +316,17 @@ final class MediaEngine {
         return sessions.values.contains { $0.viewer?.TailscaleIPs?.contains(address) == true }
     }
 
+    func revoke(_ id: String) {
+        for (sessionID, session) in sessions where session.authorization?.credentialID == id {
+            close(sessionID: sessionID)
+        }
+    }
+
     /// Viewers on the Mac's direct address (not paired phones on remote
     /// access, whose sessions are marked direct too).
-    func endDirectViewers() {
-        for (id, session) in sessions where session.direct && session.ownerClientIP?.hasPrefix(Self.remoteOwner) != true {
+    func endDirectViewers(from ip: String? = nil) {
+        for (id, session) in sessions where session.direct && session.ownerClientIP?.hasPrefix(Self.remoteOwner) != true
+            && (ip == nil || session.ownerClientIP == ip) {
             close(sessionID: id)
         }
     }
@@ -338,22 +359,32 @@ final class MediaEngine {
         case forbidden
     }
 
-    func sessionAccess(sessionID: String, callerIP: String?, direct: Bool) -> SessionAccess {
+    func sessionAccess(sessionID: String, callerIP: String?, direct: Bool, authorization: DirectAuthorization?) -> SessionAccess {
         guard let session = sessions[sessionID] else { return .notFound }
-        guard session.direct == direct, let callerIP else { return .forbidden }
-        if session.ownerClientIP == callerIP { return .allowed }
-        if session.viewer?.TailscaleIPs?.contains(where: { $0.lowercased() == callerIP }) == true {
+        guard session.direct == direct else { return .forbidden }
+        // A paired phone on remote access has no Direct Network permission:
+        // its tunnel says which phone it is.
+        if direct, session.ownerClientIP?.hasPrefix(Self.remoteOwner) != true {
+            guard let authorization, authorization.active, session.authorization?.id == authorization.id else { return .forbidden }
             return .allowed
         }
-        return .forbidden
+        return session.isReached(from: callerIP) ? .allowed : .forbidden
     }
 
-    func answer(sdp: String, displayID: CGDirectDisplayID, fps: Int, maxBitrateMbps: Int? = nil, showCursor: Bool = false, codec: String?,
-                preferredCodec: String? = nil, hdr: Bool = false, hevcLevel: Int? = nil, maxCaptureSize: (width: Int, height: Int)? = nil, audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, publicCandidate: Bool = false, ownerClientIP: String? = nil, switchDirection: Bool, clientID: String? = nil, trace: Bool = false) async throws -> (sessionID: String, sdp: String) {
+    func answer(sdp: String, displayID: CGDirectDisplayID, fps: Int, dataSaver: Bool = false,
+                maxBitrateMbps: Int? = nil, showCursor: Bool = false, codec: String?,
+                preferredCodec: String? = nil, hdr: Bool = false, hevcLevel: Int? = nil, maxCaptureSize: (width: Int, height: Int)? = nil, audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, publicCandidate: Bool = false, ownerClientIP: String? = nil,
+                authorization: DirectAuthorization? = nil, allowLAN: Bool = false, switchDirection: Bool, clientID: String? = nil, trace: Bool = false) async throws -> (sessionID: String, sdp: String) {
         let id = UUID().uuidString
         let deviceKey = Self.deviceKey(viewer: viewer, owner: ownerClientIP, clientID: clientID)
         guard !desk.isFull(for: deviceKey) || desk.spare != nil else { throw TooManyDevices() }
         let transport = try backend.makeSession()
+        // One whose connection broke without the Mac being told yet makes way
+        // for the one its viewer makes now.
+        if let old = authorization?.boundSession, let stale = sessions[old], stale.transport.silentSeconds > 3 {
+            close(sessionID: old, as: .replaced)
+        }
+        try authorization?.bind(id)
         let capture = MediaCapture(transport: transport)
         #if !TAILREMOTE_RELEASE_APP
         if trace, FrameTrace.directory != nil {
@@ -366,7 +397,7 @@ final class MediaEngine {
             displayID: displayID,
             viewer: viewer,
             direct: direct,
-            ownerClientIP: ownerClientIP,
+            ownerClientIP: ownerClientIP, authorization: authorization,
             deviceKey: deviceKey
         )
         session.didFinish = { [weak self] in Task { @MainActor in self?.close(sessionID: id) } }
@@ -400,6 +431,7 @@ final class MediaEngine {
             let options = MediaTransportOfferOptions(
                 sdp: sdp,
                 fps: fps,
+                dataSaver: dataSaver,
                 maxBitrateMbps: maxBitrateMbps,
                 codec: codec,
                 preferredCodec: preferredCodec,
@@ -409,6 +441,7 @@ final class MediaEngine {
                 hostIPs: hostIPs,
                 direct: direct,
                 publicCandidate: publicCandidate,
+                allowLAN: allowLAN,
                 fixedBenchmarkBitrateBps: fixedRateBps
             )
             let result = try await transport.negotiateOffer(options) { limits in
@@ -426,13 +459,13 @@ final class MediaEngine {
         }
     }
 
-    func updateStream(sessionID: String, maxBitrateMbps: Int?, updateBitrate: Bool, fps: Int?, showCursor: Bool? = nil,
+    func updateStream(sessionID: String, dataSaver: Bool? = nil, maxBitrateMbps: Int?, updateBitrate: Bool, fps: Int?, showCursor: Bool? = nil,
                       updateMaxSize: Bool = false, maxSize: (width: Int, height: Int)? = nil) async throws -> Bool {
         guard let session = sessions[sessionID] else { return false }
         if fps != nil || showCursor != nil || updateMaxSize {
             return try await session.serializedSwitch { [weak self] in
                 guard let self, self.sessions[sessionID] === session else { return false }
-                guard session.transport.updateStream(maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate, fps: fps) else {
+                guard session.transport.updateStream(dataSaver: dataSaver, maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate, fps: fps) else {
                     return false
                 }
                 try await session.waitUntilPrepared()
@@ -441,10 +474,11 @@ final class MediaEngine {
                 return true
             }
         }
-        return session.transport.updateStream(maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate, fps: fps)
+        return session.transport.updateStream(dataSaver: dataSaver, maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate, fps: fps)
     }
 
-    func switchDisplay(sessionID: String, displayID: CGDirectDisplayID, maxBitrateMbps: Int?, updateBitrate: Bool,
+    func switchDisplay(sessionID: String, displayID: CGDirectDisplayID, dataSaver: Bool? = nil,
+                       maxBitrateMbps: Int?, updateBitrate: Bool,
                        fps: Int?, showCursor: Bool? = nil) async throws -> Bool {
         guard let session = sessions[sessionID] else { return false }
         return try await session.serializedSwitch { [weak self] in
@@ -460,7 +494,7 @@ final class MediaEngine {
                 try await session.capture.switchDisplay(to: displayID, fps: fps, showCursor: showCursor)
             }
             guard self.sessions[sessionID] === session else { return false }
-            guard session.transport.updateStream(maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate, fps: fps) else {
+            guard session.transport.updateStream(dataSaver: dataSaver, maxBitrateMbps: maxBitrateMbps, updateBitrate: updateBitrate, fps: fps) else {
                 return false
             }
             session.setDisplay(displayID)
@@ -485,6 +519,11 @@ final class MediaEngine {
             }
         }
         return ok
+    }
+
+    func modeNeedsReconnect(sessionID: String, displayID: CGDirectDisplayID, width: Int, height: Int) -> Bool {
+        guard let session = sessions[sessionID], session.displayID == displayID else { return false }
+        return session.capture.exceedsCodecLevel(width: width, height: height)
     }
 
     func refreshDisplayGeometry(displayID: CGDirectDisplayID) async {
@@ -602,6 +641,9 @@ final class MediaEngine {
             case .finished: "ended on purpose"
             }
             remoteLog.notice("picture session: ended after \(Int(Date().timeIntervalSince(removed.startedAt)), privacy: .public) s, round trip \(Int(removed.transport.lastRttMs), privacy: .public) ms: \(why, privacy: .public)")
+            // A connection that broke, or makes way for a new one, comes back on
+            // the same permission; one that ended on purpose used it up.
+            removed.authorization?.end(sessionID, grace: kind == .finished ? .zero : DirectAuthorization.reconnectGrace)
         }
         removed?.shutdown()
         let lastOne = removed != nil && sessions.isEmpty
@@ -636,6 +678,7 @@ private final class ActiveSession {
     let viewer: TSAccess.Node?
     let direct: Bool
     let ownerClientIP: String?
+    let authorization: DirectAuthorization?
     let deviceKey: String
     private let controls: PlatformInputSession
 
@@ -671,17 +714,24 @@ private final class ActiveSession {
     private var prepareTask: Task<Void, Error>?
     private var lastSwitchTask: Task<Void, Never>?
     private var cursorTask: Task<Void, Never>?
-    private var lastCursorShape: String = "default"
+    private var lastCursorShape: String?
 
-    init(transport: TailRTCSession, capture: MediaCapture, displayID: CGDirectDisplayID, viewer: TSAccess.Node?, direct: Bool, ownerClientIP: String? = nil, deviceKey: String) {
+    init(transport: TailRTCSession, capture: MediaCapture, displayID: CGDirectDisplayID, viewer: TSAccess.Node?, direct: Bool, ownerClientIP: String? = nil, authorization: DirectAuthorization?, deviceKey: String) {
         self.transport = transport
         self.capture = capture
         self.displayID = displayID
         self.viewer = viewer
         self.direct = direct
         self.ownerClientIP = ownerClientIP
+        self.authorization = authorization
         self.deviceKey = deviceKey
         self.controls = PlatformInputSession(display: displayID)
+    }
+
+    /// Whether requests from this address are its viewer's.
+    func isReached(from callerIP: String?) -> Bool {
+        guard let callerIP else { return false }
+        return ownerClientIP == callerIP || viewer?.TailscaleIPs?.contains { $0.lowercased() == callerIP } == true
     }
 
     /// The addresses its requests come from.
@@ -915,7 +965,6 @@ private final class ActiveSession {
         transport.onConnected = { [weak self] in
             guard let self, !self.closed, !self.connected else { return }
             self.connected = true
-            self.startCursorPolling()
             if self.captureStarted {
                 self.capture.requestKeyframe()
                 self.didStart?()
@@ -931,6 +980,10 @@ private final class ActiveSession {
             }
         }
         transport.inputSession = controls
+        transport.onDataChannelOpen = { [weak self] label in
+            guard let self, !self.closed, label == "input" else { return }
+            self.startCursorPolling()
+        }
         transport.onDataChannelMessage = { [weak self] data in
             guard let self, !self.closed else { return }
             if self.watching, PlatformRemoteMic.isMessage(data) {
@@ -995,21 +1048,34 @@ private final class ActiveSession {
         }
     }
 
+    private func syncCursorShape() {
+        let shape = MediaEngine.currentCursorShape()
+        if shape != lastCursorShape,
+           let frame = MediaEngine.cursorFrames[shape],
+           transport.sendDataChannelBinary(frame) {
+            lastCursorShape = shape
+        }
+    }
+
     /// The pointer mostly changes shape as it moves over something. Looking
     /// means reading and comparing its image on the main thread, so that is
     /// done quickly only while it moves and for a moment after, and a few
     /// times a second otherwise.
     private func startCursorPolling() {
-        guard cursorTask == nil else { return }
+        lastCursorShape = nil
         MediaEngine.resetCursorShapeCache()
+        syncCursorShape()
+        guard cursorTask == nil else { return }
         cursorTask = Task { @MainActor [weak self] in
             var place = NSEvent.mouseLocation
             var tick = 0
             var movedAt = 0
-            while let self, !Task.isCancelled, !self.closed {
-                defer { tick += 1 }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(25))
+                guard let self, !self.closed else { return }
+                tick += 1
                 if self.asleep {
-                    try? await Task.sleep(for: .milliseconds(500))
+                    try? await Task.sleep(for: .milliseconds(475))
                     continue
                 }
                 let now = NSEvent.mouseLocation
@@ -1017,16 +1083,8 @@ private final class ActiveSession {
                     place = now
                     movedAt = tick
                 }
-                if tick - movedAt > 20, tick % 8 != 0 {
-                    try? await Task.sleep(for: .milliseconds(25))
-                    continue
-                }
-                let shape = MediaEngine.currentCursorShape()
-                if shape != self.lastCursorShape {
-                    self.lastCursorShape = shape
-                    self.sendBinary(BinaryControlFrame.encodeCursorShape(shape))
-                }
-                try? await Task.sleep(for: .milliseconds(25))
+                if tick - movedAt > 20, tick % 8 != 0 { continue }
+                self.syncCursorShape()
             }
         }
     }

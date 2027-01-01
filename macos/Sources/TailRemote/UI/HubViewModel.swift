@@ -96,7 +96,7 @@ struct HubState: Equatable {
         Self.activeDirectIP(
             enabled: directEnabled, token: directToken,
             interfaces: directInterfaces, selectedAddress: selectedDirectAddress
-        ).map { DirectNetwork.qrURL(ip: $0, port: directPort, token: directToken) }
+        ).flatMap { DirectNetwork.qrURL(ip: $0, port: directPort, token: directToken) }
     }
 }
 
@@ -183,7 +183,14 @@ final class HubViewModel {
         didSet { if connections != oldValue { notifyChange() } }
     }
     var peers: [DesktopPeer] = [] {
-        didSet { if peers != oldValue { notifyChange() } }
+        didSet {
+            guard peers != oldValue else { return }
+            if let id = copiedPeerID, !peers.contains(where: { $0.id == id && $0.available && $0.url != nil }) {
+                copiedPeerID = nil
+            } else {
+                notifyChange()
+            }
+        }
     }
     var connectingPeerIDs: [String] = [] {
         didSet { if connectingPeerIDs != oldValue { notifyChange() } }
@@ -290,7 +297,17 @@ final class HubViewModel {
         HubState.activeDirectIP(
             enabled: directEnabled, token: directToken,
             interfaces: directInterfaces, selectedAddress: selectedDirectAddress
-        ).map { DirectNetwork.qrURL(ip: $0, port: directPort, token: directToken) }
+        ).flatMap { DirectNetwork.qrURL(ip: $0, port: directPort, token: directToken) }
+    }
+
+    var wantsTailscalePolling: Bool {
+        Self.shouldPoll(host: host, hasPeers: !peers.isEmpty)
+    }
+
+    /// Whether Tailscale is worth looking at in the background. Not for a Mac
+    /// that only uses Direct Network.
+    static func shouldPoll(host: HostController, hasPeers: Bool) -> Bool {
+        !host.directConfig.enabled || host.access != nil || host.retainsRemoteOrigin || hasPeers
     }
 
     init(
@@ -526,34 +543,35 @@ final class HubViewModel {
     private var viewingEpoch: UInt64 = 0
     private var peerViewingUpdates: [String: (viewing: Bool, epoch: UInt64)] = [:]
     private var refreshInFlight = false
+    private var pendingPeerRefreshSkipSync: Bool?
+    private var pendingPeerRefreshCompletions: [@MainActor () -> Void] = []
 
-    func refreshPeers(
-        skipSync: Bool = false,
-        background: Bool = false,
-        completion: (@MainActor () -> Void)? = nil
-    ) {
-        if background && host.access == nil && directEnabled {
-            completion?()
-            return
-        }
-        updater.checkIfStale()
+    func refreshPeers(skipSync: Bool = false, background: Bool = false, completion: (@MainActor () -> Void)? = nil) {
+        if background && !wantsTailscalePolling { completion?(); return }
+        if !background { updater.checkIfStale() }
         guard !refreshInFlight else {
-            completion?()
+            if !background {
+                pendingPeerRefreshSkipSync = (pendingPeerRefreshSkipSync ?? true) && skipSync
+                if let completion { pendingPeerRefreshCompletions.append(completion) }
+            } else {
+                completion?()
+            }
             return
         }
         refreshInFlight = true
         let silentRetry = background && discoveryError != nil && peers.isEmpty
         let startEpoch = viewingEpoch
-        if !silentRetry {
-            performBatch {
-                discovering = true
-                discoveryError = nil
-            }
-        }
+        if !silentRetry { performBatch { discovering = true; discoveryError = nil } }
         let finish: @MainActor () -> Void = { [weak self] in
-            self?.refreshInFlight = false
-            self?.discovering = false
+            guard let self else { completion?(); return }
+            self.refreshInFlight = false
+            self.discovering = false
             completion?()
+            guard let nextSkipSync = self.pendingPeerRefreshSkipSync else { return }
+            self.pendingPeerRefreshSkipSync = nil
+            let waiters = self.pendingPeerRefreshCompletions
+            self.pendingPeerRefreshCompletions = []
+            self.refreshPeers(skipSync: nextSkipSync, background: false) { waiters.forEach { $0() } }
         }
         let afterSync: @MainActor () -> Void = { [weak self] in
             guard let self else {
@@ -711,7 +729,7 @@ final class HubViewModel {
     }
 
     func copyPeerURL(_ peer: DesktopPeer) {
-        guard let url = peer.url else { return }
+        guard peer.available, let url = peer.url else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url.absoluteString, forType: .string)
         copiedPeerID = peer.id
@@ -877,6 +895,7 @@ final class HubViewModel {
     }
 
     func refreshViewingPeers() {
+        guard wantsTailscalePolling else { return }
         let targets = peers.compactMap { peer -> (String, URL)? in
             guard peer.available, peer.viewing, let url = peer.url else { return nil }
             return (peer.id, url)
@@ -925,8 +944,8 @@ final class HubViewModel {
                 guard let self else { return }
                 self.wakingPeerIDs.removeAll { $0 == peerID }
                 switch wakeResult {
-                case .success(let result):
-                    let msg = AppLanguage.shared.t("devices.wakeSentVia", ["host": result.via])
+                case .success:
+                    let msg = AppLanguage.shared.t("devices.waking")
                     self.peerWakeFeedback[peerID] = WakeFeedback(message: msg, isError: false)
                     let work = DispatchWorkItem { [weak self] in
                         guard let self else { return }

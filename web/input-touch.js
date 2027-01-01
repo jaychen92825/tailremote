@@ -169,7 +169,7 @@ export function installTouchInput({
       mouseDock?.classList.remove('cursor-under');
     }
     updateHudAvoidance(viewport.left + x, viewport.top + y);
-    if (state.buttons !== 0) {
+    if (state.buttons !== 0 || gesture?.holdReady) {
       touchCursor.classList.add('pressed');
     } else if (!clickPulseTimer) {
       touchCursor.classList.remove('pressed');
@@ -182,7 +182,7 @@ export function installTouchInput({
     touchCursor.classList.add('pressed');
     clickPulseTimer = setTimeout(() => {
       clickPulseTimer = null;
-      if (state.buttons === 0) touchCursor.classList.remove('pressed');
+      if (!state.buttons && !gesture?.holdReady) touchCursor.classList.remove('pressed');
     }, 45);
   }
   if (touchViewer && 'onChange' in zoom) zoom.onChange = renderCursor;
@@ -284,6 +284,7 @@ export function installTouchInput({
   const INERTIA_MAX_IDLE_MS = 65;
   const INERTIA_BOUNCE_MIN = 220;
   const INERTIA_BOUNCE_CAP = 520;
+  const PAIR_TAP_RADIUS = 12;
   const TOUCH_PRESS_MS = 420;
   const TOUCH_SLOP = 8;
   const TOUCH_PAIR_SLOP = 12;
@@ -345,13 +346,13 @@ export function installTouchInput({
     if (!tap || !tap.target) return;
     state.pos = tap.target;
     pulseCursorClick();
-    pointer('move', 0, tap.mods, 0, direct);
+    pointer('move', 0, tap.mods, 0, direct, false);
     const button = tap.button ?? 0;
     // clicks: 2 sends a double click (the Mac counts quick clicks at one spot),
     // which selects the word there.
     for (let i = 0; i < (tap.clicks || 1); i += 1) {
-      pointer('down', button, tap.mods, 0, direct);
-      pointer('up', button, tap.mods, 0, direct);
+      pointer('down', button, tap.mods, 0, direct, false);
+      pointer('up', button, tap.mods, 0, direct, false);
     }
   }
 
@@ -548,6 +549,22 @@ export function installTouchInput({
     }
   }
 
+  function pressGestureButton(button, mods) {
+    if (gesture.direct) {
+      state.pos = gesture.target;
+      pointer('move', 0, mods);
+    }
+    pointer('down', button, mods);
+  }
+
+  function clickGesture(button) {
+    if (gesture.direct && !gesture.target) return;
+    const mods = modifiers();
+    pulseCursorClick();
+    pressGestureButton(button, mods);
+    pointer('up', button, mods);
+  }
+
   function endDrag() {
     stopEdgeAutoPan();
     if (gesture?.drag) {
@@ -705,18 +722,21 @@ export function installTouchInput({
     } else if (remaining === 0 && g.target && !g.caughtInertia && g.kind === 'touchPress') {
       lastTapClient = { x: g.start.x, y: g.start.y };
       showTapRipple(g.start.x, g.start.y);
+      softKb.resetSoftKeyboardBuffer();
       commitTap({ target: g.target, mods: modifiers(), button: 0 }, emitPendingTap);
     } else if (remaining === 0 && g.target && !g.caughtInertia && g.kind === 'touchHold') {
       // Long press, as on a phone: select the word under the finger (a
       // double click). Long press and drag still selects a range.
       lastTapClient = { x: g.start.x, y: g.start.y };
       showTapRipple(g.start.x, g.start.y);
+      softKb.resetSoftKeyboardBuffer();
       commitTap({ target: g.target, mods: modifiers(), button: 0, clicks: 2 }, emitPendingTap);
     } else if (g.kind === 'touchPair' && g.pairTap && !g.caughtInertia && (g.restPos || g.target)) {
       // Two-finger tap anywhere: right click where the cursor is (where the
       // last tap left it), so the fingers needn't cover what they open.
       const ripple = g.restPos && g.restClient ? g.restClient : g.start;
       showTapRipple(ripple.x, ripple.y);
+      softKb.resetSoftKeyboardBuffer();
       commitTap({ target: g.restPos || g.target, mods: modifiers(), button: 2 }, emitPendingTap);
     }
     // Do not reinterpret the one finger left after a multi-touch gesture as a tap.
@@ -777,7 +797,10 @@ export function installTouchInput({
         direct,
         touchscreen,
         moved: false,
+        startedAt: prior?.startedAt ?? now,
+        swiped: false,
         drag: false,
+        holdReady: false,
         caughtInertia,
         zoomArm,
         zoomAnchor: null,
@@ -806,35 +829,32 @@ export function installTouchInput({
         gesture.kind = 'pan';
       } else if (count === 2) {
         gesture.kind = 'pair';
-        gesture.span = span(touches);
-        gesture.startSpan = gesture.span;
+        gesture.startSpan = span(touches);
+        gesture.moved = Boolean(prior && (
+          prior.count > 1 || prior.holdReady || prior.drag || prior.swiped ||
+          (prior.moved && now - prior.startedAt >= 200)
+        ));
+        if (prior?.holdReady) renderCursor();
         gesture.target = direct ? pointAt(p.x, p.y) : state.pos;
         if (gesture.target) state.pos = gesture.target;
-      } else if (direct) {
-        const target = pointAt(p.x, p.y);
-        gesture.target = target;
-        if (target) {
-          state.pos = target;
-          holdTimer = setTimeout(() => {
-            if (!gesture || !gesture.direct || gesture.moved || state.buttons) return;
-            gesture.drag = true;
-            gesture.zoomArm = false;
-            clearPendingTap();
-            pointer('move', 0, modifiers());
-            pointer('down', 0, modifiers());
-            try { navigator.vibrate?.(4); } catch {}
-          }, 380);
-        }
       } else {
-        moveMouse(0, 0);
-        pointer('move', 0, modifiers());
-        if (!state.buttons) {
-          holdTimer = setTimeout(() => {
-            if (!gesture) return;
-            gesture.drag = true;
-            pointer('down', 0, modifiers());
-          }, 480);
+        if (direct) {
+          gesture.target = pointAt(p.x, p.y);
+          if (!gesture.target) return;
+          state.pos = gesture.target;
+        } else {
+          moveMouse(0, 0);
+          pointer('move', 0, modifiers());
+          if (state.buttons) return;
         }
+        holdTimer = setTimeout(() => {
+          if (gesture.moved || state.buttons) return;
+          gesture.holdReady = true;
+          gesture.zoomArm = false;
+          clearPendingTap();
+          renderCursor();
+          try { navigator.vibrate?.(4); } catch {}
+        }, direct ? 380 : 480);
       }
     },
     { passive: false },
@@ -864,7 +884,7 @@ export function installTouchInput({
         if (g.kind === 'pair') {
           const totalSpread = Math.abs(distance - g.startSpan);
           const totalTravel = Math.hypot(p.x - g.start.x, p.y - g.start.y);
-          if (Math.max(totalSpread, totalTravel) < 12) return;
+          if (Math.max(totalSpread, totalTravel) < PAIR_TAP_RADIUS) return;
           // Lock once using cumulative motion: spread zooms, parallel motion scrolls.
           g.kind = totalSpread >= totalTravel * 0.7 && totalSpread >= 10 ? 'pinch' : 'scroll';
           if (g.kind === 'pinch') {
@@ -881,13 +901,19 @@ export function installTouchInput({
           send({ type: 'wheel', touch: true, ...state.pos, dx: -dx, dy: -dy, modifiers: modifiers() });
           trackVelocity(g, dx, dy);
         }
-        g.span = distance;
       } else {
-        if (g.zoomArm && !g.drag) {
+        if (!g.moved && travel < (g.count === 1 ? 5 : 3)) return;
+        if (!g.moved) clearTimeout(holdTimer);
+        if (g.count === 1 && !g.swiped) g.swiped = Math.hypot(p.x - g.start.x, p.y - g.start.y) >= PAIR_TAP_RADIUS;
+        if (g.holdReady) {
+          g.holdReady = false;
+          g.drag = true;
+          pressGestureButton(0, modifiers());
+        }
+        if (g.zoomArm) {
           const totalDx = p.x - g.start.x;
           const totalDy = p.y - g.start.y;
           if (Math.hypot(totalDx, totalDy) < 8) return;
-          clearTimeout(holdTimer);
           g.zoomArm = false;
           if (Math.abs(totalDy) >= Math.abs(totalDx) * 0.7) {
             clearPendingTap();
@@ -909,8 +935,6 @@ export function installTouchInput({
           g.last = p;
           return;
         }
-        if (!g.moved && !g.drag && travel < 3) return;
-        clearTimeout(holdTimer);
         if (g.count >= 3 && (g.kind === 'swipe3' || g.kind === 'swipe3Done' || (g.kind === 'pan' && !g.moved && swipe3Allowed()))) {
           if (g.kind === 'pan') g.kind = 'swipe3';
           swipe3Move(g, p);
@@ -960,19 +984,16 @@ export function installTouchInput({
           clampCursorToViewport();
           pointer('move', 0, modifiers());
         }
-      } else if (!gesture.moved && !gesture.caughtInertia) {
-        if (gesture.direct && gesture.count === 1) {
+      } else if (gesture.holdReady || (!gesture.moved && !gesture.caughtInertia)) {
+        if (gesture.holdReady || gesture.kind === 'pair') {
+          gesture.holdReady = false;
+          if (gesture.kind !== 'pair' || performance.now() - gesture.startedAt < 600) clickGesture(2);
+        } else if (gesture.direct) {
           if (gesture.zoomArm) {
             flushPendingTap();
-            if (gesture.target) {
-              const mods = modifiers();
-              state.pos = gesture.target;
-              pulseCursorClick();
-              pointer('move', 0, mods);
-              pointer('down', 0, mods);
-              pointer('up', 0, mods);
-            }
+            clickGesture(0);
           } else {
+            softKb.resetSoftKeyboardBuffer();
             pendingTap = {
               target: gesture.target,
               mods: modifiers(),
@@ -981,11 +1002,8 @@ export function installTouchInput({
             };
             pendingTapTimer = setTimeout(flushPendingTap, THUMB_ZOOM_WINDOW_MS);
           }
-        } else if (gesture.direct ? Boolean(gesture.target) : (gesture.count === 1 || gesture.target)) {
-          const button = gesture.count === 2 ? 2 : 0;
-          pulseCursorClick();
-          pointer('down', button, modifiers());
-          pointer('up', button, modifiers());
+        } else {
+          clickGesture(0);
         }
         if (zoom.isOutOfBounds?.()) zoom.settle?.();
       } else if (gesture.kind === 'scroll' && gesture.moved) {
@@ -1020,6 +1038,7 @@ export function installTouchInput({
     endDrag();
     finishTouchMagnify(gesture);
     gesture = null;
+    renderCursor();
   });
 
   const softKb = installSoftKeyboard({
@@ -1061,6 +1080,7 @@ export function installTouchInput({
       stopEdgeAutoPan();
       clearTimeout(holdTimer);
       gesture = null;
+      renderCursor();
     },
     isTouchGestureActive: () => Boolean(gesture),
     ...softKb,

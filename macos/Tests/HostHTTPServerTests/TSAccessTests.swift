@@ -287,6 +287,7 @@ final class TSAccessTests: XCTestCase {
             onPeersUpdated: { _ in },
             readRecent: { [:] }
         )
+        host.directConfig.enabled = true
         model.directEnabled = true
         model.discoveryError = "Connect Tailscale to continue."
         model.onChange = { state in
@@ -327,6 +328,7 @@ final class TSAccessTests: XCTestCase {
             readRecent: { [:] }
         )
         modelRef = model
+        host.directConfig.enabled = false
         model.directEnabled = false
         model.discoveryError = "Connect Tailscale to continue."
         model.onChange = { state in
@@ -367,6 +369,7 @@ final class TSAccessTests: XCTestCase {
             readRecent: { [:] }
         )
         modelRef = model
+        host.directConfig.enabled = true
         model.directEnabled = true
 
         await withCheckedContinuation { cont in
