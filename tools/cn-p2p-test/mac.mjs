@@ -1,0 +1,221 @@
+#!/usr/bin/env node
+// The Mac's side of the China P2P test. See README.md.
+//   node mac.mjs --check   can this Mac use the public brokers?
+//   node mac.mjs           the same, then waits for the phone
+import { spawn, execFileSync } from 'node:child_process';
+import { lookup } from 'node:dns/promises';
+import { existsSync, statSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import tls from 'node:tls';
+import { fileURLToPath } from 'node:url';
+import { createDesk, seal, toMac, unseal } from './lib/envelope.js';
+import { mqttConnect } from './lib/mqtt.js';
+import { isPrivate, isTailscale, maskIp, rankIPv6Last, stripTailscale } from './lib/net.js';
+import { importPrivate, newSetup, phonePage } from './lib/setup.mjs';
+import { b64url } from '../../web-remote/_tr/crypto.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+// The brokers don't share messages, so this Mac waits on both.
+export const BROKERS = [
+  { name: '上海 broker-cn.emqx.io', url: 'wss://broker-cn.emqx.io:8084/mqtt' },
+  { name: '海外 broker.emqx.io', url: 'wss://broker.emqx.io:8084/mqtt' },
+];
+export const MAC_STUN = ['stun.cloudflare.com:3478', 'stun.l.google.com:19302'];
+// The page tries each and says which ones answer in China.
+export const PHONE_STUN = ['stun.cloudflare.com:3478', 'stun.l.google.com:19302', 'stun.miwifi.com:3478', 'stun.hitv.com:3478'];
+
+const clock = () => new Date().toLocaleTimeString('zh-CN', { hour12: false });
+
+function tlsCheck(host, port, timeoutMs = 10000) {
+  return new Promise((resolve, reject) => {
+    const t0 = performance.now();
+    const s = tls.connect({ host, port, servername: host });
+    const fail = (e) => { s.destroy(); reject(e); };
+    s.setTimeout(timeoutMs, () => fail(new Error('超时')));
+    s.once('error', fail);
+    s.once('secureConnect', () => { resolve(Math.round(performance.now() - t0)); s.destroy(); });
+  });
+}
+
+/**
+ * Stage by stage: DNS, TLS with a valid certificate, MQTT login, and its own
+ * encrypted message back on a random topic. `say(ok, text)` gets each stage.
+ */
+export async function checkBroker(url, say) {
+  const { hostname, port, protocol } = new URL(url);
+  let step = '域名解析';
+  let client = null;
+  try {
+    say(true, `${step}：${(await lookup(hostname)).address}`);
+    if (protocol === 'wss:') {
+      step = 'TLS 加密连接';
+      say(true, `${step}：证书有效，${await tlsCheck(hostname, Number(port))} ms`);
+    }
+    step = '登录 MQTT';
+    let t0 = performance.now();
+    const secret = b64url(crypto.getRandomValues(new Uint8Array(32)));
+    const topic = b64url(crypto.getRandomValues(new Uint8Array(18)));
+    let arrived;
+    const back = new Promise((resolve) => { arrived = resolve; });
+    client = await mqttConnect(url, { onMessage: (m) => { if (m.topic === topic) arrived(m.text); } });
+    say(true, `${step}：${Math.round(performance.now() - t0)} ms`);
+    step = '自己发、自己收一条加密消息';
+    await client.subscribe(topic);
+    t0 = performance.now();
+    client.publish(topic, await seal(secret, topic, { hello: 1 }));
+    const text = await Promise.race([back, new Promise((_, no) => setTimeout(() => no(new Error('10 秒没收到')), 10000).unref())]);
+    if ((await unseal(secret, topic, text))?.hello !== 1) throw new Error('收到的内容不对');
+    say(true, `${step}：往返 ${Math.round(performance.now() - t0)} ms`);
+    return true;
+  } catch (e) {
+    say(false, `${step}：${e.message}`);
+    return false;
+  } finally {
+    client?.end();
+  }
+}
+
+/** Runs the TailRTC helper for one offer. Resolves with its answer. */
+export function startPeer(bin, offer, { stun = [], hosts = [], onEvent = () => {} } = {}) {
+  const args = [...stun.flatMap((s) => ['--stun', s]), ...hosts.flatMap((h) => ['--host', h])];
+  const child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'inherit'] });
+  const answer = new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('exit', () => reject(new Error('测试程序没有给出应答')));
+    createInterface({ input: child.stdout }).on('line', (line) => {
+      let event;
+      try { event = JSON.parse(line); } catch { return; }
+      if (event.e === 'answer') resolve(rankIPv6Last(stripTailscale(event.sdp)));
+      else if (event.e === 'error') reject(new Error(event.why));
+      onEvent(event);
+    });
+  });
+  child.stdin.on('error', () => {});
+  child.stdin.end(stripTailscale(offer));
+  return { answer, stop: () => child.kill('SIGTERM') };
+}
+
+/** Waits for the phone on every broker and answers it, until stop(). */
+export async function serve({ cfg, macKey }, { brokers, peerBin, stun = MAC_STUN, hosts = [], log = () => {}, onReport = () => {} }) {
+  let peer = null, stopped = false;
+  const clients = new Set();
+  const dropped = new Map();
+  const desk = createDesk(cfg, await importPrivate(macKey), {
+    onReport,
+    answer: (offer) => {
+      peer?.stop();
+      peer = startPeer(peerBin, offer, {
+        stun, hosts,
+        onEvent: (e) => {
+          if (e.e === 'stun') log(e.server ? `Mac 的公网地址已查到（${e.server}）` : '⚠ Mac 没查到公网地址，这次多半连不通');
+          else if (e.e === 'connected') {
+            const ip = e.peer.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+            log(`✓ 直连打通，用时 ${e.s} 秒，对方 ${maskIp(ip)}${isTailscale(ip) ? '（走了 Tailscale，不算）' : isPrivate(ip) ? '（同一局域网，不算）' : ''}`);
+          } else if (e.e === 'open') log('✓ 数据通道打开，正在双向传数据');
+          else if (e.e === 'end') log(e.connected ? `连接结束：持续 ${e.s} 秒，Mac 收到 ${e.received} 条` : '✗ 45 秒内没有打通直连');
+        },
+      });
+      return peer.answer;
+    },
+  });
+  const join = async (broker, first) => {
+    if (stopped) return;
+    const topic = toMac(cfg.topic);
+    try {
+      const client = await mqttConnect(broker.url, {
+        onMessage: async (m) => {
+          if (m.topic !== topic || m.retained) return;
+          const { verdict, detail, reply } = await desk(m.text);
+          if (reply) client.publish(reply.topic, reply.wire);
+          if (verdict === 'answered') log(`手机从 ${broker.name} 找来了，已回应，正在直连…`);
+          else if (verdict === 'report') log('收到手机传回的结果');
+          else if (verdict === 'clock') log('✗ 手机和 Mac 的时间差超过 5 分钟，没有接受');
+          else if (verdict === 'failed') log('✗ 没能回应手机：' + detail);
+          else if (verdict !== 'repeated' && verdict !== 'busy') {
+            const n = (dropped.get(verdict) || 0) + 1;
+            dropped.set(verdict, n);
+            if (n === 1 || n % 100 === 0) log(`丢掉了无关或伪造的消息（${verdict}，共 ${n} 条）`);
+          }
+        },
+        onClose: (why) => {
+          clients.delete(client);
+          if (stopped) return;
+          log(`${broker.name} 断开（${why}），5 秒后重连`);
+          setTimeout(() => join(broker, false), 5000);
+        },
+      });
+      await client.subscribe(topic);
+      if (stopped) return client.end();
+      clients.add(client);
+      log(`在 ${broker.name} 等手机`);
+    } catch (e) {
+      if (first) log(`${broker.name} 连不上（${e.message}），每 30 秒再试`);
+      if (!stopped) setTimeout(() => join(broker, false), 30000).unref();
+    }
+  };
+  await Promise.all(brokers.map((b) => join(b, true)));
+  return { dropped, stop() { stopped = true; peer?.stop(); for (const c of clients) c.end(); } };
+}
+
+async function main(argv) {
+  const option = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : ''; };
+  if (argv.includes('--help')) {
+    console.log('node mac.mjs [--check] [--new] [--entry https://你现在的信令网址]\n\n--check  只检查这台 Mac 能不能用公共消息服务器\n--new    换一套新密钥，旧的手机测试页作废\n--entry  顺便让手机测一下现在正式用的网址在国内打不打得开');
+    return 0;
+  }
+  if (typeof WebSocket !== 'function') {
+    console.error(`需要 Node 22 或更新的版本，现在是 ${process.version}`);
+    return 1;
+  }
+  console.log('第 1 步：这台 Mac 能不能连上公共消息服务器');
+  const good = [];
+  for (const broker of BROKERS) {
+    console.log('\n' + broker.name);
+    if (await checkBroker(broker.url, (ok, text) => console.log(`  ${ok ? '✓' : '✗'} ${text}`))) good.push(broker);
+  }
+  const shanghai = good.includes(BROKERS[0]);
+  console.log(`\n结论：${shanghai ? '通过，这台 Mac 能用上海的服务器' : '不通过，这台 Mac 用不了上海的服务器'}${!shanghai && good.length ? '，海外那台可以' : ''}`);
+  if (argv.includes('--check')) return shanghai ? 0 : 1;
+  if (!good.length) return 1;
+
+  const out = path.join(HERE, 'out');
+  const peerBin = path.join(out, 'peer');
+  await mkdir(path.join(out, 'results'), { recursive: true });
+  if (!existsSync(peerBin) || statSync(peerBin).mtimeMs < statSync(path.join(HERE, 'peer.c')).mtimeMs) {
+    console.log('\n第 2 步：编译直连测试程序');
+    execFileSync(path.join(HERE, 'build-peer.sh'), { stdio: 'inherit' });
+  }
+  const stateFile = path.join(out, 'setup.json');
+  let setup = null;
+  if (!argv.includes('--new')) try { setup = JSON.parse(await readFile(stateFile, 'utf8')); } catch {}
+  if (!(setup?.cfg?.exp > Date.now() + 3600e3)) {
+    setup = await newSetup();
+    await writeFile(stateFile, JSON.stringify(setup), { mode: 0o600 });
+  }
+  const entry = option('--entry');
+  if (entry && !/^https:\/\/[^\s/?#]+/.test(entry)) { console.error('--entry 要是 https:// 开头的网址'); return 1; }
+  const pageFile = path.join(out, 'TailRemote国内测试.html');
+  await writeFile(pageFile, await phonePage(setup, { brokers: BROKERS, stun: PHONE_STUN, entry: entry ? new URL(entry).origin : '' }), { mode: 0o600 });
+  console.log(`\n手机测试页：${pageFile}\n把这个文件发给试用的人，只发给信得过的人，${new Date(setup.cfg.exp).toLocaleDateString('zh-CN')} 之前有效。\n这个窗口别关，Mac 别睡眠。按 Ctrl+C 结束。\n`);
+  const server = await serve(setup, {
+    brokers: BROKERS, peerBin,
+    log: (text) => console.log(`[${clock()}] ${text}`),
+    onReport: async (text) => {
+      const file = path.join(out, 'results', new Date().toISOString().replace(/[:.]/g, '-') + '.txt');
+      // The phone wrote this text: printed without control characters.
+      const clean = text.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, ' ');
+      await writeFile(file, clean + '\n');
+      console.log(`\n---- 手机的结果 ----\n${clean}\n---- 已存到 ${file} ----\n`);
+    },
+  });
+  await new Promise((resolve) => { process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
+  server.stop();
+  return 0;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).then((code) => { process.exitCode = code; setTimeout(() => process.exit(code), 500).unref(); });
+}

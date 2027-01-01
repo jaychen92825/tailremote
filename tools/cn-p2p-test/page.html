@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>TailRemote 国内直连测试</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --panel: #8881; --good: #15803d; --bad: #b91c1c; --wait: #a16207; }
+  @media (prefers-color-scheme: dark) { :root { --good: #4ade80; --bad: #f87171; --wait: #facc15; } }
+  body { font: 16px/1.55 system-ui, sans-serif; margin: 0 auto; padding: 20px 16px 48px; max-width: 560px; }
+  h1 { font-size: 21px; margin: 0 0 6px; }
+  p { margin: 6px 0 14px; }
+  button { font: inherit; padding: 13px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+  button.go { background: #2563eb; color: #fff; border-color: #2563eb; }
+  button:disabled { opacity: .5; }
+  .row { display: flex; gap: 10px; }
+  .row button { flex: 1; }
+  #verdict { margin: 18px 0; padding: 14px; border-radius: 10px; background: var(--panel); font-weight: 600; }
+  ol { list-style: none; margin: 0 0 18px; padding: 0; }
+  li { padding: 9px 0; border-bottom: 1px solid var(--line); }
+  li small { display: block; opacity: .75; overflow-wrap: anywhere; }
+  li::before { content: '○ '; }
+  li.ok::before { content: '✓ '; } li.bad::before { content: '✗ '; } li.wait::before { content: '… '; }
+  .ok { color: var(--good); } .bad { color: var(--bad); } .wait { color: var(--wait); }
+  li small { color: CanvasText; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; background: var(--panel); padding: 12px; border-radius: 10px; }
+</style>
+</head>
+<body>
+<h1>TailRemote 国内直连测试</h1>
+<p>看看这部手机能不能从国内直接连到新加坡的一台 Mac。先关掉手机上的 VPN 和 Tailscale，再选你现在用的网络。大约一分钟。</p>
+<div class="row">
+  <button class="go" id="wifi">我在用 Wi-Fi</button>
+  <button class="go" id="mobile">我在用流量</button>
+</div>
+<div id="verdict" role="status">还没开始</div>
+<ol id="stages"></ol>
+<button id="copy" hidden>复制结果</button>
+<pre id="report" hidden></pre>
+<p>结果会加密传回那台 Mac，里面只有网络信息，公网地址只留前半段。查地址时会用到小米、芒果 TV、Cloudflare 和 Google 的公共服务器，它们能看到你的公网 IP。</p>
+<noscript>这个页面需要在浏览器里打开。</noscript>
+<script>/*SCRIPT*/</script>
+</body>
+</html>
