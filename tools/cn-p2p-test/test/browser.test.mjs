@@ -62,6 +62,15 @@ test('phone page', { timeout: 180000 }, async (t) => {
     await t.test('says so when the Mac doesn\'t answer', async () => {
       const r = await run([good]);
       assert.equal(r.failedAt, 'mac');
+      assert.match(r.verdict, /能用消息服务器，但没碰到 Mac/);
+    });
+    await t.test('says the same when the Mac waits on a machine that isn\'t linked', async () => {
+      const elsewhere = await startBroker();
+      const server = await serve(setup, { brokers: [{ name: '别处', url: elsewhere.url }], peerBin, stun: [], log: () => {} });
+      const r = await run([good]);
+      assert.equal(r.failedAt, 'mac');
+      server.stop();
+      elsewhere.close();
     });
     await t.test('says so when only the direct connection fails', async () => {
       const server = await mac(['198.51.100.1']);

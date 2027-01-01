@@ -12,17 +12,26 @@ import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { createDesk, seal, toMac, unseal } from './lib/envelope.js';
 import { mqttConnect } from './lib/mqtt.js';
+import { addressesOf, tlsTo } from './lib/reach.mjs';
 import { isPrivate, isTailscale, maskIp, rankIPv6Last, stripTailscale } from './lib/net.js';
 import { importPrivate, newSetup, phonePage } from './lib/setup.mjs';
 import { b64url } from '../../web-remote/_tr/crypto.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
-// The brokers don't share messages, so this Mac waits on both.
+// Free public test brokers, no account. EMQ's blog of 2021 puts broker-cn in
+// Shanghai; on 2027-01-01 it was the same machine as broker.emqx.io, in
+// Ireland. None of these is known to be in China.
 export const BROKERS = [
-  { name: '上海 broker-cn.emqx.io', url: 'wss://broker-cn.emqx.io:8084/mqtt' },
-  { name: '海外 broker.emqx.io', url: 'wss://broker.emqx.io:8084/mqtt' },
+  { name: 'broker-cn.emqx.io', url: 'wss://broker-cn.emqx.io:8084/mqtt', tls: 8883 },
+  { name: 'broker.emqx.io', url: 'wss://broker.emqx.io:8084/mqtt', tls: 8883 },
+  { name: 'broker.hivemq.com', url: 'wss://broker.hivemq.com:8884/mqtt' },
+  { name: 'test.mosquitto.org', url: 'wss://test.mosquitto.org:8081/mqtt' },
+  { name: 'mqtt.eclipseprojects.io', url: 'wss://mqtt.eclipseprojects.io:443/mqtt' },
 ];
+// What EMQ's names stood for in public DNS records (November 2026), in case
+// nobody can be asked. A wrong one only fails its certificate check.
+const KNOWN = ['34.243.217.54', '44.232.241.40'];
 export const MAC_STUN = ['stun.cloudflare.com:3478', 'stun.l.google.com:19302'];
 // The page tries each and says which ones answer in China.
 export const PHONE_STUN = ['stun.cloudflare.com:3478', 'stun.l.google.com:19302', 'stun.miwifi.com:3478', 'stun.hitv.com:3478'];
@@ -98,11 +107,48 @@ export function startPeer(bin, offer, { stun = [], hosts = [], onEvent = () => {
   return { answer, stop: () => child.kill('SIGTERM') };
 }
 
-/** Waits for the phone on every broker and answers it, until stop(). */
+/** One entry per machine to wait on: EMQ's by address, the others by name. */
+export async function findRoutes(brokers, { addresses = addressesOf } = {}) {
+  const routes = [];
+  for (const b of brokers) {
+    if (!b.tls) { routes.push(b); continue; }
+    const host = new URL(b.url).hostname;
+    const { here, china, asked } = await addresses(host);
+    for (const ip of new Set([...china, ...here, ...KNOWN])) {
+      if (routes.some((r) => r.ip === ip)) continue;
+      const seenFrom = [china.includes(ip) && '国内看到的', here.includes(ip) && '这里看到的'].filter(Boolean).join('、');
+      routes.push({ name: `${host} ${ip}${seenFrom ? `（${seenFrom}）` : ''}`, url: b.url, ip, china: china.includes(ip), asked, WebSocketImpl: tlsTo(ip, host, b.tls) });
+    }
+  }
+  return routes;
+}
+
+/**
+ * Do these machines pass messages on to each other? Sends one message on each
+ * and sees where it arrives. Returns pairs [from, to] of indexes that do.
+ */
+export async function linkedRoutes(routes, { waitMs = 3000 } = {}) {
+  const topic = b64url(crypto.getRandomValues(new Uint8Array(18)));
+  const pairs = [];
+  const clients = await Promise.all(routes.map(async (r, to) => {
+    try {
+      const c = await mqttConnect(r.url, { WebSocketImpl: r.WebSocketImpl, onMessage: (m) => { if (m.topic === topic && Number(m.text) !== to) pairs.push([Number(m.text), to]); } });
+      await c.subscribe(topic);
+      return c;
+    } catch { return null; }
+  }));
+  clients.forEach((c, i) => c?.publish(topic, String(i)));
+  await new Promise((resolve) => setTimeout(resolve, waitMs));
+  for (const c of clients) c?.end();
+  return { pairs, up: clients.map(Boolean) };
+}
+
+/** Waits for the phone on every route and answers it, until stop(). */
 export async function serve({ cfg, macKey }, { brokers, peerBin, stun = MAC_STUN, hosts = [], log = () => {}, onReport = () => {} }) {
   let peer = null, stopped = false;
   const clients = new Set();
   const dropped = new Map();
+  const recent = new Map(); // the same message over two linked machines
   const desk = createDesk(cfg, await importPrivate(macKey), {
     onReport,
     answer: (offer) => {
@@ -126,8 +172,13 @@ export async function serve({ cfg, macKey }, { brokers, peerBin, stun = MAC_STUN
     const topic = toMac(cfg.topic);
     try {
       const client = await mqttConnect(broker.url, {
+        WebSocketImpl: broker.WebSocketImpl,
         onMessage: async (m) => {
           if (m.topic !== topic || m.retained) return;
+          const at = Date.now();
+          for (const [text, when] of recent) if (at - when > 900) recent.delete(text);
+          if (recent.has(m.text)) return;
+          if (recent.size < 200) recent.set(m.text, at);
           const { verdict, detail, reply } = await desk(m.text);
           if (reply) client.publish(reply.topic, reply.wire);
           if (verdict === 'answered') log(`手机从 ${broker.name} 找来了，已回应，正在直连…`);
@@ -170,16 +221,27 @@ async function main(argv) {
     console.error(`需要 Node 22 或更新的版本，现在是 ${process.version}`);
     return 1;
   }
-  console.log('第 1 步：这台 Mac 能不能连上公共消息服务器');
+  console.log('第 1 步：这台 Mac 能不能用公共消息服务器');
   const good = [];
-  for (const broker of BROKERS) {
-    console.log('\n' + broker.name);
-    if (await checkBroker(broker.url, (ok, text) => console.log(`  ${ok ? '✓' : '✗'} ${text}`))) good.push(broker);
-  }
-  const shanghai = good.includes(BROKERS[0]);
-  console.log(`\n结论：${shanghai ? '通过，这台 Mac 能用上海的服务器' : '不通过，这台 Mac 用不了上海的服务器'}${!shanghai && good.length ? '，海外那台可以' : ''}`);
-  if (argv.includes('--check')) return shanghai ? 0 : 1;
-  if (!good.length) return 1;
+  await Promise.all(BROKERS.map(async (broker) => {
+    const lines = [broker.name];
+    if (await checkBroker(broker.url, (ok, text) => lines.push(`  ${ok ? '✓' : '✗'} ${text}`))) good.push(broker);
+    console.log('\n' + lines.join('\n'));
+  }));
+  const emq = good.some((b) => b.tls);
+  console.log(`\n结论：${emq ? '通过' : '不通过'}，${BROKERS.length} 个里有 ${good.length} 个能用。这只说明 Mac 这边，国内手机通不通要手机来测。`);
+
+  console.log('\n从国内看，EMQ 的服务器是哪些机器');
+  const routes = await findRoutes(BROKERS);
+  for (const r of routes.filter((r) => r.ip)) console.log('  ' + r.name);
+  if (!routes.some((r) => r.china)) console.log('  没查到国内看到的地址，用的是已知的地址');
+  const { pairs, up } = await linkedRoutes(routes);
+  const ips = routes.map((r, i) => i).filter((i) => routes[i].ip && up[i]);
+  const apart = ips.flatMap((i) => ips.filter((j) => j > i && !pairs.some(([x, y]) => x === i && y === j)).map((j) => [i, j]));
+  for (const [i, j] of apart) console.log(`  ${routes[i].ip} 和 ${routes[j].ip} 互不传消息，所以 Mac 两边都等`);
+  for (const r of routes.filter((r, i) => r.ip && !up[i])) console.log(`  ${r.ip} 连不上`);
+  if (argv.includes('--check')) return emq ? 0 : 1;
+  if (!up.some(Boolean)) return 1;
 
   const out = path.join(HERE, 'out');
   const peerBin = path.join(out, 'peer');
@@ -201,7 +263,7 @@ async function main(argv) {
   await writeFile(pageFile, await phonePage(setup, { brokers: BROKERS, stun: PHONE_STUN, entry: entry ? new URL(entry).origin : '' }), { mode: 0o600 });
   console.log(`\n手机测试页：${pageFile}\n把这个文件发给试用的人，只发给信得过的人，${new Date(setup.cfg.exp).toLocaleDateString('zh-CN')} 之前有效。\n这个窗口别关，Mac 别睡眠。按 Ctrl+C 结束。\n`);
   const server = await serve(setup, {
-    brokers: BROKERS, peerBin,
+    brokers: routes, peerBin,
     log: (text) => console.log(`[${clock()}] ${text}`),
     onReport: async (text) => {
       const file = path.join(out, 'results', new Date().toISOString().replace(/[:.]/g, '-') + '.txt');

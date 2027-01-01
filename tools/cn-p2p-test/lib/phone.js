@@ -95,12 +95,23 @@ export async function runTest(setup, network, stage, { holdMs = 20000, askMs = 4
   const site = setup.entry ? askSite(setup.entry) : null;
   const stunAnswers = Promise.all(setup.stun.map((s) => askStun(s).catch(() => null)));
   const inbox = { n: nonce(), deliver: () => {} };
+  const echoes = new Map();
   const joined = await Promise.all(setup.brokers.map(async (b) => {
     const t0 = performance.now();
     try {
-      const client = await mqttConnect(b.url, { onMessage: (m) => { if (!m.retained && m.topic === toPhone(cfg.topic, inbox.n)) inbox.deliver(m.text); } });
+      const client = await mqttConnect(b.url, { onMessage: (m) => {
+        if (m.retained) return;
+        if (m.topic === toPhone(cfg.topic, inbox.n)) inbox.deliver(m.text);
+        else if (m.topic.endsWith('/self')) echoes.get(client)?.(true);
+      } });
       clients.push(client);
       await client.subscribe(toPhone(cfg.topic, inbox.n));
+      // Its own message back: the broker really works from here.
+      const probe = toPhone(cfg.topic, inbox.n) + '/self';
+      const back = new Promise((resolve) => { echoes.set(client, resolve); });
+      await client.subscribe(probe);
+      client.publish(probe, 'x');
+      if (!await within(8000, back, false)) { client.end(); throw new Error('连上了但收不到消息'); }
       return { b, client, text: `${b.name} 通（${Math.round(performance.now() - t0)} ms）` };
     } catch (e) {
       return { b, client: null, text: `${b.name} 不通（${e.message}）` };
@@ -116,7 +127,7 @@ export async function runTest(setup, network, stage, { holdMs = 20000, askMs = 4
     const ms = await site;
     lines.push(`现在的正式网址：${ms === null ? '✗ 打不开' : `✓ 打得开，${ms} ms`}`);
   }
-  if (!usable.length) return finish('broker', '卡在公共消息服务器：这个网络连不上它，还没轮到直连', 'broker');
+  if (!usable.length) return finish('broker', '卡在公共消息服务器：这个网络一个也用不了，还没轮到直连', 'broker');
 
   // 3. Find the Mac.
   stage('mac', 'wait', '正在找新加坡的 Mac…');
@@ -151,7 +162,7 @@ export async function runTest(setup, network, stage, { holdMs = 20000, askMs = 4
   }
   if (!answer) {
     note('mac', 'bad', `${Math.round(askMs * 5 / 1000)} 秒没有回应`);
-    return finish('mac', '消息服务器通了，但 Mac 没有回应：确认 Mac 上的测试程序开着、没睡眠', 'mac');
+    return finish('mac', '手机能用消息服务器，但没碰到 Mac：Mac 上的测试程序没开或睡眠了，或者两边分在互不相通的两台服务器上', 'mac');
   }
   if (answer.error) {
     const why = { clock: '手机时间不准，请打开自动设置时间再试', busy: '刚测过，过几秒再试', 'answer-failed': 'Mac 上的测试程序出错了' }[answer.error] || answer.error;

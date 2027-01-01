@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import tls from 'node:tls';
 import { createDesk, makeOffer, makeReport, readReply, seal, toMac, toPhone, unseal, WINDOW_MS } from '../lib/envelope.js';
 import { mqttConnect, mqttPacket, mqttParser, mqttPublished, mqttString } from '../lib/mqtt.js';
 import { isTailscale, maskIp, pathKind, rankIPv6Last, stripTailscale } from '../lib/net.js';
 import { importPrivate, newSetup, phonePage } from '../lib/setup.mjs';
-import { checkBroker } from '../mac.mjs';
+import { addressesOf, tlsTo } from '../lib/reach.mjs';
+import { checkBroker, findRoutes, linkedRoutes } from '../mac.mjs';
 import { startBroker } from './broker.mjs';
 
 async function parties(extra = {}) {
@@ -130,4 +136,62 @@ test('the phone page holds the phone\'s key, never the Mac\'s', async () => {
   const html = await phonePage(setup, { brokers: [], stun: [] });
   assert.ok(html.includes(setup.phoneKey.d) && !html.includes(setup.macKey.d));
   assert.doesNotMatch(html, /\b(src|href)=|^import |^export /m);
+});
+
+test('the Mac waits on every address of a broker, also the ones only China is given', async () => {
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(url);
+    if (url.startsWith('https://dns.google')) throw new Error('blocked');
+    return { json: async () => ({ Answer: [{ type: 5, data: 'x.example.' }, { type: 1, data: '203.0.113.5' }, { type: 1, data: 'nonsense' }] }) };
+  };
+  const lookupImpl = async () => [{ address: '198.51.100.7' }];
+  assert.deepEqual(await addressesOf('b.example', { fetchImpl, lookupImpl }), { here: ['198.51.100.7'], china: ['203.0.113.5'], asked: true });
+  assert.ok(urls.every((u) => u.includes('name=b.example') && u.includes('edns_client_subnet=2')));
+  const nobody = await addressesOf('b.example', { fetchImpl: async () => { throw new Error('no'); }, lookupImpl: async () => { throw new Error('no'); } });
+  assert.deepEqual(nobody, { here: [], china: [], asked: false });
+  const two = [{ name: 'a', url: 'wss://a.example:8084/mqtt', tls: 8883 }, { name: 'b', url: 'wss://b.example:8084/mqtt', tls: 8883 }, { name: 'c', url: 'wss://c.example/mqtt' }];
+  const routes = await findRoutes(two, { addresses: async () => ({ here: ['198.51.100.7'], china: ['203.0.113.5'], asked: true }) });
+  assert.deepEqual(routes.map((r) => r.ip), ['203.0.113.5', '198.51.100.7', '34.243.217.54', '44.232.241.40', undefined], 'each machine once');
+  assert.match(routes[0].name, /国内看到的/);
+});
+
+test('tells linked machines from ones that keep messages to themselves', async () => {
+  const one = await startBroker();
+  const two = await startBroker();
+  const { pairs, up } = await linkedRoutes([{ url: one.url }, { url: one.url }, { url: two.url }, { url: 'ws://127.0.0.1:9/' }], { waitMs: 200 });
+  assert.deepEqual(pairs.sort(), [[0, 1], [1, 0]]);
+  assert.deepEqual(up, [true, true, true, false]);
+  one.close(); two.close();
+});
+
+test('MQTT over TLS to one address, only with a certificate for the broker\'s name', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'cn-tls-'));
+  const [keyFile, certFile] = ['key.pem', 'cert.pem'].map((f) => path.join(dir, f));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=b.example', '-addext', 'subjectAltName=DNS:b.example', '-keyout', keyFile, '-out', certFile], { stdio: 'ignore' });
+  const cert = readFileSync(certFile);
+  const server = tls.createServer({ key: readFileSync(keyFile), cert }, (s) => {
+    s.on('error', () => {});
+    const parse = mqttParser((head, body) => {
+      if (head >> 4 === 1) s.write(mqttPacket(0x20, [0, 0]));
+      else if (head >> 4 === 8) s.write(mqttPacket(0x90, [body[0], body[1], 0]));
+      else if (head >> 4 === 3) s.write(mqttPacket(0x30, body));
+    });
+    s.on('data', parse);
+  });
+  server.on('tlsClientError', () => {});
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const connect = (host, options) => mqttConnect('x', { WebSocketImpl: tlsTo('127.0.0.1', host, port, options), onMessage: (m) => got(m) });
+  let got;
+  const message = new Promise((resolve) => { got = resolve; });
+  const client = await connect('b.example', { ca: cert });
+  await client.subscribe('t');
+  client.publish('t', 'hi');
+  assert.deepEqual(await message, { topic: 't', retained: false, text: 'hi' });
+  client.end();
+  await assert.rejects(connect('other.example', { ca: cert }), (e) => e.stage === 'open');
+  await assert.rejects(connect('b.example'), (e) => e.stage === 'open');
+  server.close();
+  rmSync(dir, { recursive: true });
 });
