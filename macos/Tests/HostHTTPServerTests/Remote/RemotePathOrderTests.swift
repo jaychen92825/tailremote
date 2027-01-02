@@ -3,6 +3,7 @@ import XCTest
 
 /// Tailscale is the last way to the Mac: its address goes to the phone marked,
 /// for later (tests/remote-path-order.test.mjs has the phone's side).
+@MainActor
 final class RemotePathOrderTests: XCTestCase {
     private let lan = "a=candidate:1 1 udp 2122260223 192.168.1.5 50000 typ host"
     private let tailscale = "a=candidate:2 1 udp 2122260222 100.64.1.2 50000 typ host"

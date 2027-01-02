@@ -105,7 +105,7 @@ final class HostHTTPServerServeAvailabilityTests: XCTestCase {
         let restored = expectation(description: "Serve recovers automatically")
         let recovery = TailnetRecoveryController(
             fastRetryInterval: .zero,
-            shouldAutoRecover: { HubViewModel.shouldPoll(host: host, tab: .direct, hasPeers: false) },
+            shouldAutoRecover: { HubViewModel.shouldPoll(host: host, hasPeers: false) },
             sync: {
                 await host.applyTailnetResult(.success(access), server: self.server)
                 restored.fulfill()

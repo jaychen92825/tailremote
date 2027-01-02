@@ -252,7 +252,7 @@ final class DirectSameDeviceTests: XCTestCase {
     }
 
     @MainActor
-    func testSameDeviceCoexistenceAndCrossDeviceTakeover() async throws {
+    func testDevicesCoexistUpToTheLimit() async throws {
         let host = HostController()
         let token = "A3K9M7"
         let grant = DirectAuthorization()
@@ -335,28 +335,22 @@ final class DirectSameDeviceTests: XCTestCase {
         let bResp = try await sendOffer(clientIP: "203.0.113.9", clientId: "device-b-22222222")
         XCTAssertEqual(bResp.status, 200)
         let bID = try XCTUnwrap(try parseJSON(bResp.body)["sessionID"] as? String)
-        XCTAssertEqual(host.media.sessionCount, 1)
+        // Another device joins; the ones before it stay (see ControlDesk).
+        XCTAssertEqual(host.media.sessionCount, 3)
         let a1After = await statsStatus(a1ID, clientIP: "203.0.113.5")
         let a2After = await statsStatus(a2ID, clientIP: "203.0.113.5")
         let bAlive = await statsStatus(bID, clientIP: "203.0.113.9")
-        XCTAssertEqual(a1After, 404)
-        XCTAssertEqual(a2After, 404)
+        XCTAssertEqual(a1After, 200)
+        XCTAssertEqual(a2After, 200)
         XCTAssertEqual(bAlive, 200)
 
         let legacyResp = try await sendOffer(clientIP: "203.0.113.12", clientId: nil)
         XCTAssertEqual(legacyResp.status, 200)
-        let legacyID = try XCTUnwrap(try parseJSON(legacyResp.body)["sessionID"] as? String)
-        XCTAssertEqual(host.media.sessionCount, 2)
+        XCTAssertEqual(host.media.sessionCount, 4)
 
+        // Three devices are the most.
         let cResp = try await sendOffer(clientIP: "203.0.113.15", clientId: "device-c-33333333")
-        XCTAssertEqual(cResp.status, 200)
-        let cID = try XCTUnwrap(try parseJSON(cResp.body)["sessionID"] as? String)
-        XCTAssertEqual(host.media.sessionCount, 1)
-        let bAfter = await statsStatus(bID, clientIP: "203.0.113.9")
-        let legacyAfter = await statsStatus(legacyID, clientIP: "203.0.113.12")
-        let cAlive = await statsStatus(cID, clientIP: "203.0.113.15")
-        XCTAssertEqual(bAfter, 404)
-        XCTAssertEqual(legacyAfter, 404)
-        XCTAssertEqual(cAlive, 200)
+        XCTAssertEqual(cResp.status, 409)
+        XCTAssertEqual(host.media.sessionCount, 4)
     }
 }

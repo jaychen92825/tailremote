@@ -3,6 +3,7 @@ import XCTest
 
 /// The Mac's own IPv6 address goes to the phone too, for networks where IPv4
 /// finds no direct path, and behind the public IPv4 one.
+@MainActor
 final class RemoteIPv6Tests: XCTestCase {
     func testOnlyAddressesThatWorkAcrossTheInternetCount() {
         for good in ["2400:79e0:a01:5c40::b82", "2001:db8::1", "3fff::1"] {
